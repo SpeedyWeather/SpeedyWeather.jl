@@ -30,6 +30,12 @@ Base revision: `dacce5931` (`origin/mg/investigate-reactant-warning` = `origin/m
 - 2026-11-27, user: "in your tests you don't have to use very long rollouts, our benchmarks also don't use long
   rollouts" → timing runs from now on with about 50–100 steps × 3 timed runs (the running phase 0 job uses 200 × 5,
   a few seconds of GPU time against minutes of compilation, so it was not restarted).
+- 2026-11-27, after a session restart ("continue here"): two sessions work on this plan. `speedyweather-jl-a0`
+  (talking to the user) owns this document and the isolated-kernel experiments on the login02 A40;
+  `speedyweather-jl-da` owns the full-model timings on the H100 (`submit_variants.sh`, `step_time.jl`, now with a
+  `VARIANT_FILE` env var) and reports its results to a0. One `gpushort` slot each, no commits by either.
+- 2026-11-27 16:30, after a second "continue": the user talks to the new session `speedyweather-jl-17`, which took
+  over a0's lane (plan document, isolated kernels on the A40, `variants/`); a0 stopped. da keeps the H100 lane.
 
 ## Problem description
 
@@ -128,8 +134,149 @@ debug sweep is within the regression threshold (geometric mean ≥ 0.85) of v0.2
 
 | Phase | State |
 |---|---|
-| 0 Reproduce and attribute at T256L8 | running: jobs 3639228 (Reactant: branch, branch without the scheme, v0.25.0; HLO dumps) and 3639229 (CUDA.jl reference, nsys profiles of the Reactant timed runs); script `$W/step_time.jl` |
-| 1 Locate | – |
+| 0 Reproduce and attribute at T256L8 | **done** (0.1): the scheme is 0.54 of the 0.61 ms/step slowdown |
+| 1 Locate | in progress (1.1–1.3): the raised tridiagonal solves; H1 ruled out, H4 mostly |
+
+### 0.1 Phase 0 results (2026-11-27, jobs 3639228, 3639229)
+
+H100, T256L8, Float32, default `PrimitiveWetModel` (FFT transform on Reactant, no output or feedback), 200 steps × 5
+timed runs after a 200-step warm-up, spread of the runs < 0.2 %. Script `$W/step_time.jl`, logs `$W/logs/phase0_*`.
+
+| | Reactant [ms/step] | CUDA.jl [ms/step] |
+|---|---|---|
+| v0.25.0 (no vertical diffusion) | 2.146 | – |
+| branch, `vertical_diffusion = nothing` | 2.212 | 10.238 |
+| branch, default (`BulkRichardsonDiffusion`) | 2.755 | 10.371 |
+| **cost of the scheme** | **0.543 (+25 %)** | 0.133 (+1.3 %) |
+
+- The branch is 28 % slower than v0.25.0 at T256L8; 0.54 of the 0.61 ms are the scheme, 0.07 ms other changes
+  since v0.25.0 (H4: a small part).
+- On Reactant the scheme costs four times what it costs on CUDA.jl in absolute terms, although Reactant runs the
+  rest of the step 4.6 times faster.
+
+### 1.1 The compiled time step (optimised HLO, `$W/hlo/branch_*`, `$W/hlo_summary.py`, `$W/hlo_body.py`)
+
+- One `while` loop in the whole program, the time loop (known trip count 200). Every layer loop of the scheme is
+  unrolled at trace time, so **H1 (layer loops as XLA while loops) is ruled out.**
+- The time-step body has 112 fusions with the scheme and 98 without, 10 and 9 copies. XLA runs each time step as
+  one CUDA graph (one `cuGraphLaunch` per step), so kernel launches are cheap; the 14 extra kernels themselves are
+  slow.
+
+### 1.2 The scheme alone (`$W/scheme_kernel.jl`, A40 on login02)
+
+The scheme as one kernel over all columns, like the fused column kernel, T256L8, from the initial state with the
+drag and surface wind set to typical values. Reactant: compiled once (raised), called 20 times from the host, which
+avoids XLA hoisting the conductances out of a traced loop as loop-invariant (they were in a first version).
+
+| | µs per call |
+|---|---|
+| CUDA.jl | 337 |
+| Reactant, raised | **3255** (9.7 ×) |
+
+Per kernel (nsys with `--cuda-graph-trace=node`, `$W/kernel_roles.py` joins kernel times with the HLO fusions):
+
+- The conductances are fine: their layer loop has no carried dependence, raising turns it into whole-tensor
+  operations on `f32[7,154368]` (2 `exp`, 1 `log`, 4 `sqrt` in total), one fusion, **123 µs**.
+- The tridiagonal solves are the cost: one fusion writing the whole 73-layer combined tendency array
+  `f32[1,73,154368]` (45 MB; u, v, T and q tendencies are views into it) takes **1243 µs** (41 %), and about ten
+  multi-output fusions of single-layer slices (`f32[1,1,154368]` outputs, full of `gather`, `concatenate` and
+  `slice`) take 40–270 µs each. The fused computations contain the elimination recurrence unrolled over the
+  layers (`add → multiply → subtract → …` layer after layer).
+- Reading of the mechanism: on CUDA.jl one thread walks the 8 layers of its column, O(L). Raised, the unrolled
+  recurrence is a DAG of whole-array operations, and XLA fuses chains of it into elementwise kernels in which every
+  (layer, column) element re-reads and recomputes what it depends on: O(L²) per column, plus rewriting whole
+  combined arrays. This predicts a worse factor at L24 (to be checked).
+- 129 `gather` and 107 `remainder` ops before optimisation: array accesses raised as point-wise gathers with
+  index arithmetic instead of slices, mostly from the packed prognostic arrays `f32[2,33,154368]` and
+  `f32[2,18,154368]` (all prognostic grid variables are views into these). Probably the view offsets reach the
+  kernel as run-time integers. This affects every column parameterization, the scheme reads many layers.
+
+### 1.3 Full time step, per kernel (job 3643952, nsys node trace, H100)
+
+With the scheme 2804 µs of kernel time per step in 308 kernels, without it 2223 µs in 212 kernels: **the scheme adds
+581 µs of kernel time per step** (the ms/step under nsys: 2.935 and 2.326). Kernel classes (names without the
+numeric suffix) by added time:
+
+| Kernel class | added [µs/step] |
+|---|---|
+| `loop_subtract_fusion` (6 instead of 1 per step) | 177 |
+| `input_concatenate_slice_transpose_fusion` | 129 |
+| `loop_divide_gather_multiply_fusion`, `loop_add_divide_gather_multiply_fusion`, `…_subtract_fusion` | 74, 69, 61 |
+| `input_slice_transpose_fusion` | 67 |
+| `loop_add_divide_gather_maximum_multiply_select_fusion` (`exp`, `log`) | 56 |
+| about 15 more classes | 5–43 each |
+
+- The 73-layer concatenate fusion that writes the combined tendency array is in both runs: in the full model it
+  is part of the column kernel anyway, the scheme does not add it.
+- New compared with the isolated kernel: two **transpose** fusions (196 µs together), to be explained.
+
+### 1.4 Variant V1: the solve with carried values (`$W/variants/v1_carried_solve.jl`)
+
+The solver of the range form for a single column, with what a layer needs of the layer above (conductance, upper
+diagonal, right-hand side, diffused value) and of the layer below carried in local variables instead of read back
+from the arrays written in the same loop, as in the per-column form before `edb7675f2`. Conductances unchanged.
+
+| Isolated kernel, A40, T256L8 | µs per call | kernels |
+|---|---|---|
+| package | 3255 | 44 |
+| V1 | **1130** | 16 |
+| CUDA.jl (package) | 337 | 1 |
+
+- **V1 removes two thirds of the raised cost of the scheme**: reading back what was written in the same layer
+  loop (the range form) is a large part of the problem (H6, partly confirmed). It is still 3.4 times CUDA.jl.
+- Largest remaining kernels in V1: the rewrite of the whole 73-layer combined tendency array (404 µs, only in
+  isolation, see 1.3), the conductances (128 µs), three solve/boundary-layer fusions with gathers (101, 87, 77 µs).
+- Full model with V1 (job 3644442, session `da`, H100 csl14c242, T256L8, 100 steps × 3 after a 100-step warm-up,
+  `$W/logs/variants-3644442.log`):
+
+  | [ms/step] | Reactant | CUDA.jl |
+  |---|---|---|
+  | v0.25.0 | 2.146 | – |
+  | branch, no scheme | 2.212 | 10.238 (other node) |
+  | branch, package | 2.755 | 10.371 (other node) |
+  | branch, **V1** | **2.308** | 10.429 |
+
+  **In the full model V1 cuts the scheme's Reactant cost from 0.543 to 0.096 ms/step (−82 %)**: +4.3 % over the
+  step without the scheme, +7.6 % over v0.25.0 (package: +28 %). The CUDA.jl numbers of V1 and the package come from
+  different nodes; a same-job comparison is in the L24 job.
+
+| Isolated kernel, A40, T256**L24** | µs per call, Reactant | CUDA.jl | factor |
+|---|---|---|---|
+| package | **28192** | 1223 | 23 |
+| V1 | 3165 | 1253 | 2.5 |
+
+- **The O(L²) prediction holds**: the factor between Reactant and CUDA.jl grows from 9.7 at L8 to 23 at L24 for the
+  package. V1 is 8.9 times faster than the package at L24.
+
+### 1.5 The gathers: clamped layer indices (`$W/micro_views.jl`, `$W/gather_locations.jl`)
+
+Raised StableHLO (Reactant's CPU backend; raising does not depend on the backend) of small kernels that copy
+`src[ij, f(k)]` to `dest[ij, k]` in a layer loop, `src` once a fused (packed) prognostic view and once a plain
+array:
+
+| access | T32L8 (3168 points) | T256L8 (154368 points = 603 × 256) |
+|---|---|---|
+| `src[ij, k]`, `k + 1` (loop to `nlayers - 1`), reversed loop, recurrence read back from `dest[ij, k - 1]`, recurrence carried in a local | slices | slices |
+| `src[ij, min(k + 1, nlayers)]`, `src[ij, max(k - 1, 1)]` | slices | **gathers** (6–7) with `remainder` index arithmetic |
+
+- Whether the view is fused or a plain array makes no difference: the packed variables are not the cause.
+- **The gathers come from clamped layer indices, and only when the number of grid points is a multiple of the
+  workgroup size (256)**: T86, T256 and T512 of the octahedral Gaussian grid, not T32, T43, T64, T128. The whole
+  package scheme raises to 0 gathers at T32L8 and to 129 gathers and 107 `remainder` at T256L8. The gather fusions
+  read materialised `s64[npoints, nlayers, 1, 3]` index tensors (24 bytes of index per 4-byte value).
+- The package solver clamps both ways (`k_above`, `k_below`), V1 still has `min(k + 1, nlayers)`. Any other raised
+  kernel with clamped layer indices is probably affected the same way (not checked; to report upstream).
+- Whole scheme raised at T256L8 (`$W/run_gathers.sh`, `$W/logs/gathers_*`): package 129 gathers and 107
+  `remainder`, V1 35 and 35.
+
+### 1.6 Variant V2: V1 without clamped indices (`$W/variants/v2_carried_unclamped.jl`)
+
+V1 with the forward elimination over the layers 1 to `nlayers − 1` reading layer k + 1, and the lowermost layer
+eliminated on its own (no conductance below it). The elimination of one row is a pure `@inline` function
+(`eliminate_row`, `eliminated_rhs`), so there is no duplicated code and no closure. Back substitution over
+`(nlayers − 1):-1:1`. Checks queued on the A40: gather count at T256L8; package against V2 at T86L8 (a multiple of
+256) on CUDA.jl and Reactant (`$W/compare_variant.jl`: the scheme twice from a fresh state, the second call with the
+first call's tendencies as source); isolated timing at T256L8 and T256L24.
 | 2 Prototype fixes | – |
 | 3 Implement | – |
 | 4 Confirm (T256L8, T512L24, debug sweep) | – |
