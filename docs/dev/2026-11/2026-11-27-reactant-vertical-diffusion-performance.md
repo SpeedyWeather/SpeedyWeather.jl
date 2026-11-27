@@ -1,13 +1,14 @@
 # Reactant GPU performance of `BulkRichardsonDiffusion`
 
-> Status: **in progress**. Phase 0 (reproduce and attribute the slowdown at T256L8 on the H100) is next; so far
-> only the debug benchmark of the regression check exists.
+> Status: **in progress**. Cause found (raised tridiagonal solves: read-back of the layer above gives O(L²) fusions,
+> clamped layer indices give gathers); fix prototyped as V2 (correct, removes −82 % of the scheme's cost at T256L8
+> as V1 did, the step at T256L24 2.4 times faster); full-model V2 timings running; implementation awaits sign-off.
 
 Date of initial draft: 2026-11-27
 
 Base revision: `dacce5931` (`origin/mg/investigate-reactant-warning` = `origin/main` `a531cdf32` + `fb8723467`
-"vertical diffusion without runtime loops" + changelog). This document is drafted in the main checkout
-(`mg/bulk-richardson-reimplemented`, untracked) and goes to the branch with the fix.
+"vertical diffusion without runtime loops" + changelog). This document lives in the main checkout on
+`mg/performance-investigation` (committed by the user).
 
 ## Originating prompt
 
@@ -36,6 +37,10 @@ Base revision: `dacce5931` (`origin/mg/investigate-reactant-warning` = `origin/m
   `VARIANT_FILE` env var) and reports its results to a0. One `gpushort` slot each, no commits by either.
 - 2026-11-27 16:30, after a second "continue": the user talks to the new session `speedyweather-jl-17`, which took
   over a0's lane (plan document, isolated kernels on the A40, `variants/`); a0 stopped. da keeps the H100 lane.
+- 2026-11-27 ~16:50: session da ended after job 3644975; 17 does both lanes from now on (full-model jobs with
+  `$W/submit_variants.sh` and `$W/submit_attribution.sh`).
+- 2026-11-27 ~17:25, after a third and fourth "continue": sessions `speedyweather-jl-46` and then
+  `speedyweather-jl-f7` took over in turn; f7 now does everything (`$W/submit_runs.sh` for full-model runs).
 
 ## Problem description
 
@@ -135,7 +140,10 @@ debug sweep is within the regression threshold (geometric mean ≥ 0.85) of v0.2
 | Phase | State |
 |---|---|
 | 0 Reproduce and attribute at T256L8 | **done** (0.1): the scheme is 0.54 of the 0.61 ms/step slowdown |
-| 1 Locate | in progress (1.1–1.3): the raised tridiagonal solves; H1 ruled out, H4 mostly |
+| 1 Locate | **done** (1.1–1.5): the raised tridiagonal solves (read-back of the layer above → O(L²) fusions) and clamped layer indices (gathers); H1 ruled out, H4 a small part, H6 confirmed for the read-back |
+| 2 Prototype fixes | V1 (1.4) and **V2** (1.6, final): correct, full-model timings of V2 running (job 3646197) |
+| 3 Implement | – |
+| 4 Confirm (T256L8, T512L24, debug sweep) | – |
 
 ### 0.1 Phase 0 results (2026-11-27, jobs 3639228, 3639229)
 
@@ -247,6 +255,45 @@ from the arrays written in the same loop, as in the per-column form before `edb7
 
 - **The O(L²) prediction holds**: the factor between Reactant and CUDA.jl grows from 9.7 at L8 to 23 at L24 for the
   package. V1 is 8.9 times faster than the package at L24.
+- Full model at T256L24 (job 3644975, session `da`, H100 csl14c252, 100 steps × 3, `$W/logs/variants-3644975.log`):
+
+  | [ms/step] | Reactant | CUDA.jl |
+  |---|---|---|
+  | package | 16.30 | 16.42 |
+  | V1 | **6.68** | 16.40 |
+
+  **At L24 the package scheme makes the Reactant step 2.4 times slower than with V1**, and Reactant is then no
+  faster than CUDA.jl. On CUDA.jl V1 and the package are equal (same job, same node).
+- Without the scheme and v0.25.0 at T256L24 (job 3645984, H100 csl14c247, same settings,
+  `$W/logs/attribution-3645984.log`): Reactant **6.753** ms/step without the scheme, **6.696** for v0.25.0. So at
+  L24 the package scheme costs about 9.6 ms per step on Reactant (2.4 times the whole step without it), and V1
+  (6.684, other node) is within the node-to-node spread (about 1 %) of the step without the scheme.
+  CUDA.jl without the scheme at T256L24: **16.088** ms/step (same job), so there the scheme costs about 0.31–0.33 ms
+  (package 16.42, V1 16.40, other node).
+
+### 1.7 Why the isolated V2 kernel is still slower on Reactant than on CUDA.jl, but the full model is not
+
+Scheme cost in the full model (ms/step, H100; differences between nodes up to about 1 %):
+
+| | Reactant | CUDA.jl |
+|---|---|---|
+| T256L8, V1 | 0.096 | 0.13 (package; V1 has the same arithmetic) |
+| T256L24, V1 | about 0 (−0.07, within the spread) | 0.31–0.33 |
+
+In the full model the scheme with the fix already costs less on Reactant than on CUDA.jl. The isolated V2 kernel
+(A40, T256L8: 1094 µs per call on Reactant, 330 µs on CUDA.jl) is misleading for two reasons that do not exist in
+the model, plus one real difference:
+
+1. **398 µs: rewrite of the whole 73-layer tendency array** (45 MB read and written; u, v, T and q tendencies are
+   views into it). Arrays are values in XLA, so updating 32 of its layers produces a new array. In the full model
+   the column kernel of all parameterizations writes this array anyway (1.3), and the scheme adds nothing to it.
+2. **About 210 µs outside kernels** (1094 µs wall against 885 µs in kernels): one XLA executable launched per call,
+   gaps between its 8 kernels, the synchronisation. In the model a whole time step is one CUDA graph.
+3. **What remains is real, about 490 µs against 330 µs (×1.5)**: CUDA.jl runs one thread per column and keeps the
+   column in registers. XLA splits the raised column into about 7 kernels (conductances, boundary layer height,
+   surface layer, solves, …) and passes their results (conductances, upper diagonal, right-hand sides, virtual
+   temperature) through global memory, and reads inputs such as u, v, T, q in several of them. In the full model
+   XLA fuses parts of this with the other parameterizations, so it does not show as an extra cost there.
 
 ### 1.5 The gathers: clamped layer indices (`$W/micro_views.jl`, `$W/gather_locations.jl`)
 
@@ -266,21 +313,84 @@ array:
   read materialised `s64[npoints, nlayers, 1, 3]` index tensors (24 bytes of index per 4-byte value).
 - The package solver clamps both ways (`k_above`, `k_below`), V1 still has `min(k + 1, nlayers)`. Any other raised
   kernel with clamped layer indices is probably affected the same way (not checked; to report upstream).
-- Whole scheme raised at T256L8 (`$W/run_gathers.sh`, `$W/logs/gathers_*`): package 129 gathers and 107
-  `remainder`, V1 35 and 35.
+- Whole scheme raised at T256L8 (`$W/run_gathers.sh`, `$W/logs/gathers_*`):
+
+  | | gather | remainder | concatenate | pad |
+  |---|---|---|---|---|
+  | package | 129 | 107 | 166 | – |
+  | V1 | 35 | 35 | 37 | 32 |
+  | V2 | **0** | **0** | 2 | 2 |
+
+  All gathers left in V1 came from its `min(k + 1, nlayers)`; V2 has none.
 
 ### 1.6 Variant V2: V1 without clamped indices (`$W/variants/v2_carried_unclamped.jl`)
 
 V1 with the forward elimination over the layers 1 to `nlayers − 1` reading layer k + 1, and the lowermost layer
 eliminated on its own (no conductance below it). The elimination of one row is a pure `@inline` function
 (`eliminate_row`, `eliminated_rhs`), so there is no duplicated code and no closure. Back substitution over
-`(nlayers − 1):-1:1`. Checks queued on the A40: gather count at T256L8; package against V2 at T86L8 (a multiple of
-256) on CUDA.jl and Reactant (`$W/compare_variant.jl`: the scheme twice from a fresh state, the second call with the
-first call's tendencies as source); isolated timing at T256L8 and T256L24.
-| 2 Prototype fixes | – |
-| 3 Implement | – |
-| 4 Confirm (T256L8, T512L24, debug sweep) | – |
+`(nlayers − 1):-1:1`.
+
+- Gathers: none (1.5).
+- Correctness (`$W/compare_variant.jl`, T86L8 because 18688 points are a multiple of 256): a state spun up for 3
+  model steps (after `initialize!` the geopotential is still zero, and the scheme divides by layer distances), copied
+  with `copy!` into a working simulation before each run; the scheme called twice, so that the second call has the
+  first call's tendencies as source. On CUDA.jl the tendencies of u, v, temperature and humidity of V2 are
+  **bitwise identical** to the package's (largest difference 0). That the variant was really used (and not a kernel
+  compiled before it was included) is checked with a deliberately perturbed copy (`$W/checks/v2_perturbed.jl`,
+  upper diagonal × 1.001): it differs from the package by 2·10⁻⁶ relative, so the identity stands. On Reactant (both raised) V2 and the package differ by at most
+  2·10⁻⁷ relative (u 7.6·10⁻⁸, v 2.0·10⁻⁷, temperature 0, humidity 7.4·10⁻⁸), Float32 rounding. Reactant and
+  CUDA.jl were not compared directly (each spins up its own state).
+- Isolated timing (A40, µs per call):
+
+  | | T256L8 | T256L24 |
+  |---|---|---|
+  | package, Reactant | 3255 | 28192 |
+  | V1, Reactant | 1130 | 3165 |
+  | **V2, Reactant** | **1094** | **2947** |
+  | V2, CUDA.jl | 330 | 1191 |
+
+  V2 scales linearly with the layers (8 kernels at L8). Of its kernel time at L8 (885 µs) 398 µs is the rewrite of
+  the 73-layer tendency array, which the full model's column kernel does anyway (1.3); the solves of both pairs are
+  one multi-output fusion of 213 µs, the conductances 123 µs.
+
+## Summary of changes (proposed, for sign-off)
+
+The fix is V2 in the package, nothing else of the scheme changes:
+
+1. `implicit_vertical_diffusion!(columns::SingleColumn, fields::Tuple, …)`: a method for the single column of the
+   GPU/Reactant column kernel. The values of the layer above (conductance, upper diagonal, right-hand sides,
+   diffused values) and below (diffused values) are carried in local variables instead of read back from the
+   arrays, and there are no clamped layer indices: the forward elimination runs over `1:nlayers-1` reading layer
+   `k + 1`, the lowermost layer is eliminated after the loop, back substitution over `(nlayers-1):-1:1`. The
+   elimination of a row is a pure `@inline` function. Per-variable values carried as tuples over `fields` with the
+   existing recursion over the tuple (no closures, so `@inbounds` holds), so any number of variables per solve
+   works, not only the one or two of the prototype.
+2. The range-form method for `AbstractUnitRange` stays for the CPU (all columns at once, vectorised); its docstring
+   gets a note why the GPU/Reactant path has its own method (raising, 1.2–1.5). Arithmetic in the same order in both,
+   so CPU and GPU results stay comparable (V2 is bitwise identical to the package on CUDA.jl).
+3. Tests in `test/parameterizations/vertical_diffusion.jl`: the `SingleColumn` method called column by column
+   against the range form over all columns on the CPU (equal to rounding), for one and two variables per solve.
+4. `CHANGELOG.md`, `SpeedyWeather` version `+DEV` if not already.
+
+Open for the user: on which branch (the PR of `mg/investigate-reactant-warning`, #1447, or a new one), and whether
+the same treatment should also go to `boundary_layer_height!`, whose crossing search reads `height[ij]` back in its
+layer loop (it raises without gathers and is cheap at L8; at L24 not separated yet).
+
+## Testing and verification
+
+- Unit tests above, with `--check-bounds=yes`; the Reactant test suite (CPU backend, as in CI, without
+  `--check-bounds`); the GPU suite on the A40 (CUDA.jl and Reactant).
+- Performance: full model on the H100, package against the fix, Reactant and CUDA.jl, at T256L8, T256L24 and
+  **T512L24**, steps without the scheme and v0.25.0 in the same job; then the debug sweep against v0.25.0 with the
+  patched regression script.
 
 ## Known limitations
 
+- Clamped layer indices raise to gathers whenever the number of grid points is a multiple of 256 (1.5). Other
+  raised kernels with `min(k + 1, nlayers)`/`max(k - 1, 1)` (e.g. vertical advection) were not checked.
+
 ## Future work
+
+- Audit the other raised kernels for clamped indices at T256/T512 and report the gather pattern upstream
+  (Reactant raising), with the reproducer `$W/micro_views.jl`.
+- The two transpose fusions of the full step with the package scheme (1.3), not checked with V2.
