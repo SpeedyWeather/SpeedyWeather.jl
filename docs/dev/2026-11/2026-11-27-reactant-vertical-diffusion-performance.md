@@ -143,7 +143,7 @@ debug sweep is within the regression threshold (geometric mean ≥ 0.85) of v0.2
 | 1 Locate | **done** (1.1–1.5): the raised tridiagonal solves (read-back of the layer above → O(L²) fusions) and clamped layer indices (gathers); H1 ruled out, H4 a small part, H6 confirmed for the read-back |
 | 2 Prototype fixes | V1 (1.4) and **V2** (1.6, final): correct, full-model timings of V2 running (job 3646197) |
 | 3 Implement | – |
-| 4 Confirm (T256L8, T512L24, debug sweep) | – |
+| 4 Confirm (T256L8, T512L24, debug sweep) | same-node T256L8 and T512L24 runs queued (jobs 3646458, 3646459); debug sweep after the implementation |
 
 ### 0.1 Phase 0 results (2026-11-27, jobs 3639228, 3639229)
 
@@ -352,6 +352,18 @@ eliminated on its own (no conductance below it). The elimination of one row is a
   V2 scales linearly with the layers (8 kernels at L8). Of its kernel time at L8 (885 µs) 398 µs is the rewrite of
   the 73-layer tendency array, which the full model's column kernel does anyway (1.3); the solves of both pairs are
   one multi-output fusion of 213 µs, the conductances 123 µs.
+- Full model (job 3646197, H100 csl14c251, 100 steps × 3 after a 100-step warm-up, `$W/logs/runs-3646197.log`):
+
+  | [ms/step] | Reactant V2 | CUDA.jl V2 | CUDA.jl package (same node) |
+  |---|---|---|---|
+  | T256L8 | **2.247** | 10.388 | 10.382 |
+  | T256L24 | **6.509** | 16.467 | – |
+
+  V2 is a little faster than V1 (2.308, 6.684). Against the steps without the scheme measured on other nodes (2.212,
+  6.753) the scheme costs about 0.035 ms at L8 and nothing measurable at L24; V2 being 3.6 % faster than "no
+  scheme" at L24 is more than the usual node spread, so same-node confirmations are running (jobs 3646458: T256L8
+  Reactant no scheme, v0.25.0, package, V2; 3646459: T512L24 the same and CUDA.jl no scheme, package, V2).
+  On CUDA.jl V2 and the package cost the same.
 
 ## Summary of changes (proposed, for sign-off)
 
