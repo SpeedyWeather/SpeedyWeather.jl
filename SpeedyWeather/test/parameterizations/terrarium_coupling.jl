@@ -72,8 +72,8 @@ end
     SpeedyWeather.run!(sim, steps = 3)
 
     # Terrarium sub-steps each SpeedyWeather step and both clocks stay in sync
-    @test sim.variables.prognostic.land.terrarium.clock.iteration > 3
-    @test sim.variables.prognostic.land.terrarium.clock.time == sim.variables.prognostic.clock.time
+    @test sim.variables.prognostic.land.terrarium.state.clock.iteration > 3
+    @test sim.variables.prognostic.land.terrarium.state.clock.time == sim.variables.prognostic.clock.time
 
     @test all(isfinite, sim.variables.prognostic.land.soil_temperature)
     @test all(isfinite, sim.variables.prognostic.land.soil_moisture)
@@ -116,17 +116,17 @@ end
     sim = SpeedyWeather.initialize!(model)
     nsteps = 3
     SpeedyWeather.run!(sim, steps = nsteps)
-    terrarium_clock = sim.variables.prognostic.land.terrarium.clock
+    terrarium_clock = sim.variables.prognostic.land.terrarium.state.clock
     @test terrarium_clock.iteration == nsteps
     @test terrarium_clock.time == sim.variables.prognostic.clock.time
 
     # adapting the variables (e.g. into kernel arguments) adapts the mutable Terrarium state to a NamedTuple
     # (Terrarium's own `adapt_structure`) and keeps everything else
     adapted = SpeedyWeather.Adapt.adapt(Array, sim.variables)
-    @test adapted.prognostic.land.terrarium isa NamedTuple
+    @test adapted.prognostic.land.terrarium.state isa NamedTuple
     @test adapted.prognostic.land.soil_temperature == sim.variables.prognostic.land.soil_temperature
     @test adapted.grid.temperature == sim.variables.grid.temperature
-    @test sim.variables.prognostic.land.terrarium isa Terrarium.StateVariables
+    @test sim.variables.prognostic.land.terrarium.state isa Terrarium.StateVariables
 
     # a maximum sub-step `Δt` splits each SpeedyWeather step into the fewest equal sub-steps not longer than `Δt`
     @test SWTerrarium.terrarium_substeps(nothing, Millisecond(Minute(20))) == 1
@@ -185,8 +185,8 @@ end
 
     SpeedyWeather.run!(sim, steps = 3)
 
-    @test sim.variables.prognostic.land.terrarium.clock.iteration > 3
-    @test sim.variables.prognostic.land.terrarium.clock.time == sim.variables.prognostic.clock.time
+    @test sim.variables.prognostic.land.terrarium.state.clock.iteration > 3
+    @test sim.variables.prognostic.land.terrarium.state.clock.time == sim.variables.prognostic.clock.time
     @test all(isfinite, sim.variables.prognostic.land.soil_temperature)
     @test all(isfinite, sim.variables.grid.temperature)
     @test all(isfinite, sim.variables.grid.pressure)
