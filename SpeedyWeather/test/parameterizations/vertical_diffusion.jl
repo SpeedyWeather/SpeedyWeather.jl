@@ -198,6 +198,48 @@ end
         @test tendency_x[[1, 2, 6, 7], :] == source_x[[1, 2, 6, 7], :]
         @test tendency_y[[1, 2, 6, 7], :] == source_y[[1, 2, 6, 7], :]
     end
+
+    @testset "Single column (GPU, Reactant) as for ranges" begin
+        # the method for a single column carries what a layer needs of the layers above and below in local
+        # variables instead of reading it back from the arrays, with the same arithmetic as the solver for
+        # ranges: the same tendencies column by column, for one and for two variables per solve
+        coordinates = first(coordinate_systems)
+        ncolumns = 5
+        cₚ = 1004.0
+        rng = Xoshiro(4)
+        x = 280 .+ 10 * randn(rng, ncolumns, nlayers)       # with a geopotential term
+        y = 1.0e-2 * rand(rng, ncolumns, nlayers)           # without
+        Φ = repeat(reshape(collect(range(3.0e5, 400.0, length = nlayers)), 1, :), ncolumns) .* (1 .+ 0.1 * rand(rng, ncolumns))
+        conductance = 1.0e-2 * rand(rng, ncolumns, nlayers) .* (100 * rand(rng, ncolumns, nlayers))
+        surface_pressure = 1.0e5 .+ 1.0e3 * randn(rng, ncolumns)
+        source_x = 1.0e-4 * randn(rng, ncolumns, nlayers)
+        source_y = 1.0e-8 * randn(rng, ncolumns, nlayers)
+        Δt, g = 1800.0, 9.81
+
+        for nvariables in (1, 2)
+            function diffuse(single_columns::Bool)
+                tendency_x, tendency_y = copy(source_x), copy(source_y)
+                upper = fill(NaN, size(x))      # scratch, to be written before read
+                fields = ((tendency_x, x, (Φ, 1 / cₚ)), (tendency_y, y, nothing))[1:nvariables]
+                if single_columns
+                    for ij in 1:ncolumns
+                        SpeedyWeather.implicit_vertical_diffusion!(
+                            SpeedyWeather.SingleColumn(ij), fields, conductance, upper, surface_pressure, Δt, g, coordinates,
+                        )
+                    end
+                else
+                    SpeedyWeather.implicit_vertical_diffusion!(1:ncolumns, fields, conductance, upper, surface_pressure, Δt, g, coordinates)
+                end
+                return tendency_x, tendency_y
+            end
+            tendency_x, tendency_y = diffuse(true)
+            reference_x, reference_y = diffuse(false)
+            @test all(isfinite, tendency_x) && all(isfinite, tendency_y)
+            @test tendency_x ≈ reference_x rtol = 1.0e-12
+            @test tendency_y ≈ reference_y rtol = 1.0e-12
+            nvariables == 1 && @test tendency_y == source_y         # a variable not in `fields` is not touched
+        end
+    end
 end
 
 # boundary layer height of a single column (vectors from top to surface) as defined: where the bulk Richardson

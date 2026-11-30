@@ -91,7 +91,8 @@ initialize!(::BulkRichardsonDiffusion, ::PrimitiveEquation) = nothing
 # SpeedyWeather), the inner loop over the layers, so that memory access is coalesced (hopefully).
 #
 # To enable both the parameterization is written for ranges of columns with the GPU just always passing a range
-# of one column.
+# of one column. Only the implicit solve has a method of its own for a single column (`SingleColumn`, GPU and
+# Reactant), see `implicit_vertical_diffusion!`.
 
 """Helper tool for GPU/Reactant. The single column `ij` as a range of columns whose length of one is known at compile
 time, so that every loop over it compiles to straight-line code without run-time bounds."""
@@ -512,7 +513,9 @@ model step x⁺ = x⁻ + Δt y with it lies between x⁻ and x̂: x⁺ = (1 - 1/
 
 The matrix is the same for all variables in `fields`: it is eliminated once, and the right-hand side of every
 variable is stored in its tendency. Layers in the outer, columns in the inner loops: what the elimination of
-layer k needs of the layer above (upper diagonal, right-hand side) is read from the arrays."""
+layer k needs of the layer above (upper diagonal, right-hand side) is read from the arrays. A single column
+(`SingleColumn`, the fused column kernel on GPU and with Reactant) has a method of its own with the same
+arithmetic, see there."""
 @propagate_inbounds function implicit_vertical_diffusion!(
         columns::AbstractUnitRange,
         fields::Tuple,              # (tendency, variable, geopotential_term) of every variable to diffuse
@@ -536,15 +539,10 @@ layer k needs of the layer above (upper diagonal, right-hand side) is read from 
             a_below = ifelse(k < nlayers, conductance[ij, k], zero(NF))
             g_Δp = g / pressure_thickness(k, surface_pressure[ij], vertical_coordinates)
 
-            # row k of (1 - ΔtL): lower, diagonal and upper entry, diagonally dominant
-            α = Δt * g_Δp
-            lower = -α * a_above
-            upper = -α * a_below
-            diagonal = 1 + α * (a_above + a_below)
-
+            # row k of (1 - ΔtL), eliminated with the upper diagonal of the layer above
             upper_above = ifelse(k > 1, tridiagonal_upper[ij, k_above], zero(NF))
-            inv_pivot = inv(diagonal - lower * upper_above)     # pivot ≥ 1
-            tridiagonal_upper[ij, k] = upper * inv_pivot
+            upper, inv_pivot, lower = eliminated_row(g_Δp, Δt, a_above, a_below, upper_above)
+            tridiagonal_upper[ij, k] = upper
             forward_elimination_all!(ij, k, k_above, k_below, fields, a_above, a_below, g_Δp, lower, inv_pivot)
         end
     end
@@ -567,9 +565,8 @@ end
     x = diffused_value(variable, geopotential_term, ij, k)
     x_above = diffused_value(variable, geopotential_term, ij, k_above)
     x_below = diffused_value(variable, geopotential_term, ij, k_below)
-    explicit_tendency = g_Δp * (a_below * (x_below - x) - a_above * (x - x_above))
     rhs_above = ifelse(k > 1, tendency[ij, k_above], zero(x))
-    tendency[ij, k] = (explicit_tendency + tendency[ij, k] - lower * rhs_above) * inv_pivot
+    tendency[ij, k] = eliminated_rhs(x_above, x, x_below, tendency[ij, k], rhs_above, a_above, a_below, g_Δp, lower, inv_pivot)
     return nothing
 end
 
@@ -593,4 +590,114 @@ end
     back_substitution!(ij, k, k_below, first(fields), arguments...)
     back_substitution_all!(ij, k, k_below, Base.tail(fields), arguments...)
     return nothing
+end
+
+# Row k of (1 - ΔtL) with the conductances above and below layer k: lower, diagonal and upper entry (diagonally
+# dominant), eliminated with the upper diagonal of the layer above. Returns the eliminated upper diagonal, the
+# inverse pivot and the lower entry, for both solvers so that they do the same arithmetic in the same order
+@inline function eliminated_row(g_Δp, Δt, a_above, a_below, upper_above)
+    α = Δt * g_Δp
+    lower = -α * a_above
+    upper = -α * a_below
+    diagonal = 1 + α * (a_above + a_below)
+    inv_pivot = inv(diagonal - lower * upper_above)     # pivot ≥ 1
+    return upper * inv_pivot, inv_pivot, lower
+end
+
+# right-hand side of row k after the elimination: the explicit tendency L x⁻ plus the source, minus the lower entry
+# times the eliminated right-hand side of the layer above
+@inline eliminated_rhs(x_above, x, x_below, source, rhs_above, a_above, a_below, g_Δp, lower, inv_pivot) =
+    (g_Δp * (a_below * (x_below - x) - a_above * (x - x_above)) + source - lower * rhs_above) * inv_pivot
+
+"""$(TYPEDSIGNATURES)
+Implicit vertical diffusion of the single column `columns` (GPU and Reactant, one column per thread of the fused
+column kernel), otherwise as the method for ranges of columns, with the same arithmetic in the same order. What
+the elimination of layer k needs of the layer above (conductance, upper diagonal, right-hand sides, diffused
+values) and of the layer below (diffused values) is carried in local variables instead of read back from the
+arrays written in the same loop, and the layer indices are not clamped (the lowermost layer is eliminated after
+the loop). With Reactant the layer loops are unrolled when the kernel is raised: reading back what was written in
+the same loop let XLA fuse the elimination into kernels that recompute the column for every layer (a cost growing
+with the square of the number of layers), and clamped indices like `min(k + 1, nlayers)` are raised to gathers
+when the number of grid points is a multiple of the workgroup size."""
+@propagate_inbounds function implicit_vertical_diffusion!(
+        columns::SingleColumn,
+        fields::Tuple,              # (tendency, variable, geopotential_term) of every variable to diffuse
+        conductance,                # ρK/Δz [kg/m²/s] at the interface below every layer
+        tridiagonal_upper,          # scratch, upper diagonal after forward elimination
+        surface_pressure,           # [Pa] of every column
+        Δt,                         # time step [s] of the implicit solve
+        g,                          # gravity [m/s²]
+        vertical_coordinates,
+    )
+    ij = first(columns)
+    nlayers = size(conductance, 2)
+    NF = eltype(conductance)
+    pₛ = surface_pressure[ij]
+
+    # carried from layer to layer: the conductance and the eliminated upper diagonal of the layer above, and per
+    # variable (tuples) the diffused values of the layer above and of layer k and the right-hand side of the layer above
+    a_above = zero(NF)              # no flux through the top
+    upper_above = zero(NF)
+    x = diffused_values(fields, ij, 1)
+    x_above = x
+    rhs_above = map(zero, x)
+
+    # FORWARD ELIMINATION, from the top to the layer above the lowermost
+    for k in 1:(nlayers - 1)
+        a_below = conductance[ij, k]
+        x_below = diffused_values(fields, ij, k + 1)
+        g_Δp = g / pressure_thickness(k, pₛ, vertical_coordinates)
+        upper_above, inv_pivot, lower = eliminated_row(g_Δp, Δt, a_above, a_below, upper_above)
+        tridiagonal_upper[ij, k] = upper_above
+        rhs_above = forward_elimination_carried!(fields, ij, k, x_above, x, x_below, rhs_above, a_above, a_below, g_Δp, lower, inv_pivot)
+        a_above = a_below
+        x_above = x
+        x = x_below
+    end
+
+    # the lowermost layer: no flux through the surface, so a zero conductance below and its value below unused
+    g_Δp = g / pressure_thickness(nlayers, pₛ, vertical_coordinates)
+    upper_above, inv_pivot, lower = eliminated_row(g_Δp, Δt, a_above, zero(NF), upper_above)
+    tridiagonal_upper[ij, nlayers] = upper_above
+    rhs_above = forward_elimination_carried!(fields, ij, nlayers, x_above, x, x, rhs_above, a_above, zero(NF), g_Δp, lower, inv_pivot)
+
+    # BACK SUBSTITUTION, from the surface to the top: the right-hand side of the lowermost layer is its solution
+    y_below = rhs_above
+    for k in (nlayers - 1):-1:1
+        y_below = back_substitution_carried!(fields, ij, k, tridiagonal_upper[ij, k], y_below)
+    end
+    return nothing
+end
+
+# diffused values of every variable of `fields` in layer k, a tuple (recursion, no closures)
+@inline diffused_values(::Tuple{}, ij, k) = ()
+@propagate_inbounds function diffused_values(fields::Tuple, ij, k)
+    (_, variable, geopotential_term) = first(fields)
+    return (diffused_value(variable, geopotential_term, ij, k), diffused_values(Base.tail(fields), ij, k)...)
+end
+
+# forward elimination of layer k for every variable of `fields`: the right-hand side replaces the tendency and is
+# returned, a tuple to be carried to the next layer
+@inline forward_elimination_carried!(::Tuple{}, ij, k, ::Tuple{}, ::Tuple{}, ::Tuple{}, ::Tuple{}, a_above, a_below, g_Δp, lower, inv_pivot) = ()
+@propagate_inbounds function forward_elimination_carried!(
+        fields::Tuple, ij, k, x_above::Tuple, x::Tuple, x_below::Tuple, rhs_above::Tuple, a_above, a_below, g_Δp, lower, inv_pivot,
+    )
+    tendency = first(first(fields))
+    rhs = eliminated_rhs(first(x_above), first(x), first(x_below), tendency[ij, k], first(rhs_above), a_above, a_below, g_Δp, lower, inv_pivot)
+    tendency[ij, k] = rhs
+    rhs_others = forward_elimination_carried!(
+        Base.tail(fields), ij, k, Base.tail(x_above), Base.tail(x), Base.tail(x_below), Base.tail(rhs_above),
+        a_above, a_below, g_Δp, lower, inv_pivot,
+    )
+    return (rhs, rhs_others...)
+end
+
+# back substitution of layer k for every variable of `fields` with the solution of the layer below, carried as a
+# tuple: the solution replaces the right-hand side in the tendency and is returned
+@inline back_substitution_carried!(::Tuple{}, ij, k, upper, y_below::Tuple{}) = ()
+@propagate_inbounds function back_substitution_carried!(fields::Tuple, ij, k, upper, y_below::Tuple)
+    tendency = first(first(fields))
+    y = tendency[ij, k] - upper * first(y_below)
+    tendency[ij, k] = y
+    return (y, back_substitution_carried!(Base.tail(fields), ij, k, upper, Base.tail(y_below))...)
 end
