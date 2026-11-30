@@ -51,6 +51,10 @@ end
 SpeedyWeather.on_architecture(::SpeedyWeather.CPU, state::Terrarium.StateVariables) =
     Terrarium.on_architecture(Terrarium.CPU(), state)
 
+# ...and so are the coupler-defined `Field`s next to it, see `coupling_fields`
+SpeedyWeather.on_architecture(::SpeedyWeather.CPU, field::Terrarium.Field) =
+    Terrarium.on_architecture(Terrarium.CPU(), field)
+
 """$(TYPEDEF)
 
 Abstract base type for SpeedyWeather land components that delegate land
