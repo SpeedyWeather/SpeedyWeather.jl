@@ -76,9 +76,8 @@ and relaxes current vertical profiles to the adjusted references."""
     pₛ = vars.parameterizations.surface_pressure[ij]        # surface pressure [Pa]
     NF = eltype(temp)
     CAPE_per_layer = vars.parameterizations.CAPE_per_layer  # 3D, one value per layer
-    Pq_per_layer = vars.parameterizations.Pq_per_layer # per-layer precipitation due to drying
-    PT_per_layer = vars.parameterizations.PT_per_layer # per-layer precipitation due to warming
-
+    Pq_per_layer = vars.parameterizations.Pq_per_layer # per-layer precipitation due to humidity relaxation
+    PT_per_layer = vars.parameterizations.PT_per_layer # per-layer precipitation due to temperature relaxation
 
     # thermodynamics
     ρ = atmosphere.water_density                # density of water [kg/m³]
@@ -135,9 +134,9 @@ and relaxes current vertical profiles to the adjusted references."""
     end
 
     # Store diagnostics before convection adjustments
-    vars.parameterizations.Pq[ij] = Pq * τ⁻¹ * pₛ / g                  # precipitation due to drying
-    vars.parameterizations.PT[ij] = PT * τ⁻¹ * cₚ * pₛ / (Lᵥ * g)      # precipitation due to warming
-    vars.parameterizations.CAPE[ij] = CAPE # Convective Available Potential Energy (CAPE) 
+    vars.parameterizations.Pq[ij] = Pq * τ⁻¹ * pₛ / g                  # precipitation due to humidity relaxation
+    vars.parameterizations.PT[ij] = PT * τ⁻¹ * cₚ * pₛ / (Lᵥ * g)      # precipitation due to temperature relaxation
+    vars.parameterizations.CAPE[ij] = CAPE # Convective Available Potential Energy (CAPE)
 
     # ADJUST PROFILES FOLLOWING FRIERSON 2007
     deep_convection = Pq > 0 && PT > 0
@@ -223,8 +222,8 @@ function variables(::BettsMillerConvection)
         ParameterizationVariable(:CAPE_per_layer, GridXYZ(), desc = "Convective Available Potential Energy (CAPE) per vertical layer", units = "J/kg"),
         ParameterizationVariable(:PT, Grid2D(), desc = "Precipitation due to warming", units = "mm/s"),
         ParameterizationVariable(:Pq, Grid2D(), desc = "Precipitation due to drying", units = "mm/s"),
-        ParameterizationVariable(:PT_per_layer, GridXYZ(), desc = "Precipitation due to warming per vertical layer", units = "mm/s"),
-        ParameterizationVariable(:Pq_per_layer, GridXYZ(), desc = "Precipitation due to drying per vertical layer", units = "mm/s"),
+        ParameterizationVariable(:PT_per_layer, GridXYZ(), desc = "Precipitation due to temperature relaxation per vertical layer", units = "mm/s"),
+        ParameterizationVariable(:Pq_per_layer, GridXYZ(), desc = "Precipitation due to humidity relaxation per vertical layer", units = "mm/s"),
     )
 end
 
@@ -273,73 +272,88 @@ column then need no branch to skip those levels, they contribute zero on their o
     CAPE::NF = 0 # Convective Available Potential Energy (CAPE)
 
     # single pass over the column with a fixed trip count (no while loop, see #1193): the parcel
-    # ascent is only computed while buoyant, every level is written exactly once, either with
-    # the ascent or with the environment above the LZB, so that T - T_ref = q - q_ref = 0 there
+    # ascends through all levels for CAPE diagnostics, regardless of buoyancy
+    # reference profiles follow the parcel only while continuously buoyant, switching
+    # to the environment above the LZB, so that T - T_ref = q - q_ref = 0 there
     for k in (nlayers - 1):-1:1             # one level up at a time, surface to top
+
+        # calculate dry/moist adiabatic ascent at every level regardless of buoyancy
+
         temp_env = temp_environment[ij, k]
         humid_env = humid_environment[ij, k]
 
-        if buoyant                          # calculate moist adiabat while buoyant till top
-            # defined on all paths: the compiler can't prove that the `else` below is only reached
-            # via `!saturated` here, a possibly undefined variable leaves an UndefVarError check
-            # in the kernel
-            temp_parcel_dry = temp_parcel
-            if !saturated                   # if not saturated yet follow dry adiabat
-                # dry adiabatic ascent and saturation humidity of that temperature
-                temp_parcel_dry = temp_parcel * (σ[k] / σ[k + 1])^κ
-                sat_humid = saturation_humidity(temp_parcel_dry, σ[k] * pres, atmosphere)
+        # defined on all paths: the compiler can't prove that the `else` below is only reached
+        # via `!saturated` here, a possibly undefined variable leaves an UndefVarError check
+        # in the kernel
+        temp_parcel_dry = temp_parcel
+        if !saturated                   # if not saturated yet follow dry adiabat
+            # dry adiabatic ascent and saturation humidity of that temperature
+            temp_parcel_dry = temp_parcel * (σ[k] / σ[k + 1])^κ
+            sat_humid = saturation_humidity(temp_parcel_dry, σ[k] * pres, atmosphere)
 
-                # set to saturated when the dry adiabatic ascent would reach saturation
-                # then follow moist adiabat instead (see below)
-                saturated = humid_parcel >= sat_humid
+            # set to saturated when the dry adiabatic ascent would reach saturation
+            # then follow moist adiabat instead (see below)
+            saturated = humid_parcel >= sat_humid
+        end
+
+        ΔΦ = geopotential[ij, k] - geopotential[ij, k + 1]        # vertical gradient in geopotential
+
+        if saturated
+            # calculate moist/pseudo adiabatic lapse rate, dT/dΦ = -Γ/cp
+            T, Tᵥ, q = temp_parcel, temp_virt_parcel, humid_parcel  # for brevity
+            A = q * Lᵥ / ((1 - q)^2 * R_dry)
+            B = q * Lᵥ^2 / ((1 - q)^2 * cₚ * R_vapor)
+            Γ = (1 + A / Tᵥ) / (1 + B / T^2)
+
+            temp_parcel = temp_parcel - ΔΦ / cₚ * Γ                     # new temperature of parcel at k
+
+            # at new (lower) temperature condensation occurs immediately
+            # new humidity equals to that saturation humidity
+            humid_parcel = saturation_humidity(temp_parcel, σ[k] * pres, atmosphere)
+            sat_humid = humid_parcel               # reused below for the reference humidity
+
+            if entraining(entrainment)             # compiled away entirely for NoEntrainment
+                # entrainment: mix the rising parcel with environmental air, diluting its
+                # buoyancy and moisture; sat_humid is recomputed at the mixed temperature so
+                # the reference humidity below stays consistent with the (now mixed) T_ref
+                ε = entrainment(σ[k], σ[k + 1] - σ[k])    # fraction mixed over Δσ from k+1 to k
+                temp_parcel = (1 - ε) * temp_parcel + ε * temp_env
+                humid_parcel = (1 - ε) * humid_parcel + ε * humid_env
+                sat_humid = saturation_humidity(temp_parcel, σ[k] * pres, atmosphere)
             end
 
-            ΔΦ = geopotential[ij, k] - geopotential[ij, k + 1]        # vertical gradient in geopotential
-
-            if saturated
-                # calculate moist/pseudo adiabatic lapse rate, dT/dΦ = -Γ/cp
-                T, Tᵥ, q = temp_parcel, temp_virt_parcel, humid_parcel  # for brevity
-                A = q * Lᵥ / ((1 - q)^2 * R_dry)
-                B = q * Lᵥ^2 / ((1 - q)^2 * cₚ * R_vapor)
-                Γ = (1 + A / Tᵥ) / (1 + B / T^2)
-
-                temp_parcel = temp_parcel - ΔΦ / cₚ * Γ                     # new temperature of parcel at k
-
-                # at new (lower) temperature condensation occurs immediately
-                # new humidity equals to that saturation humidity
-                humid_parcel = saturation_humidity(temp_parcel, σ[k] * pres, atmosphere)
-                sat_humid = humid_parcel               # reused below for the reference humidity
-
-                if entraining(entrainment)             # compiled away entirely for NoEntrainment
-                    # entrainment: mix the rising parcel with environmental air, diluting its
-                    # buoyancy and moisture; sat_humid is recomputed at the mixed temperature so
-                    # the reference humidity below stays consistent with the (now mixed) T_ref
-                    ε = entrainment(σ[k], σ[k + 1] - σ[k])    # fraction mixed over Δσ from k+1 to k
-                    temp_parcel = (1 - ε) * temp_parcel + ε * temp_env
-                    humid_parcel = (1 - ε) * humid_parcel + ε * humid_env
-                    sat_humid = saturation_humidity(temp_parcel, σ[k] * pres, atmosphere)
-                end
-            else
-                temp_parcel = temp_parcel_dry       # else parcel temperature following dry adiabat
-                # sat_humid already holds saturation_humidity(temp_parcel_dry, σ[k]*pres, atmosphere)
-            end
-
-            # check whether parcel is still buoyant wrt to environment
-            # use virtual temperature as it's equivalent to density
-            temp_virt_parcel = virtual_temperature(temp_parcel, humid_parcel, atmosphere)
-            temp_virt_ref = virtual_temperature(temp_env, humid_env, atmosphere)
-            buoyant = temp_virt_parcel > temp_virt_ref
-
-            # if buoyant and saturated, compute CAPE contribution for this layer, else set to zero
-            dCAPE = ifelse(buoyant && saturated, (temp_virt_parcel - temp_virt_ref) / temp_virt_ref * ΔΦ, zero(NF))
-            CAPE_per_layer[ij, k] = dCAPE
-            CAPE += dCAPE
-
-            # the LZB is the last buoyant level, i.e. one below the level buoyancy was lost
-            level_zero_buoyancy = ifelse(buoyant, k, k + 1)
-        
         else
-            CAPE_per_layer[ij, k] = 0        # above the LZB: no CAPE contribution
+            temp_parcel = temp_parcel_dry       # else parcel temperature following dry adiabat
+            # sat_humid already holds saturation_humidity(temp_parcel_dry, σ[k]*pres, atmosphere)
+        end
+
+        # check whether parcel is still buoyant wrt to environment
+        # use virtual temperature as it's equivalent to density
+        temp_virt_parcel = virtual_temperature(temp_parcel, humid_parcel, atmosphere)
+        temp_virt_ref = virtual_temperature(temp_env, humid_env, atmosphere)
+
+        # check if the parcel is buoyant at THIS level
+        buoyant_now = temp_virt_parcel > temp_virt_ref
+
+        # check if the parcel was continuously buoyant at the previous level
+        buoyant_prev = buoyant
+
+        # check if the parcel remained buoyant continuously
+        # (important for reference profile and LZB calculation)
+        buoyant = buoyant && buoyant_now
+
+        # if buoyant now and saturated, compute CAPE contribution for this layer, else set to zero
+        dCAPE = ifelse(buoyant_now && saturated, (temp_virt_parcel - temp_virt_ref) / temp_virt_ref * ΔΦ, zero(NF))
+        CAPE_per_layer[ij, k] = dCAPE
+        CAPE += dCAPE
+
+        # LZB (Level of Zero Buoyancy) calculation
+        # marks upper boundary of the parcel-based reference profile
+        # reference profile will follow environment above the LZB
+        # update LZB while parcel is continuously buoyant before this level
+        # at the first loss of buoyancy, freeze LZB at the last buoyant level
+        if buoyant_prev
+            level_zero_buoyancy = ifelse(buoyant, k, k+1)
         end
 
         # use dry/moist adiabatic ascent for reference profile, and its saturation humidity

@@ -99,7 +99,16 @@ end
 path(::ConvectiveSnow, simulation) =
     simulation.variables.output.snow_convection
 
-"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+"""
+Defines netCDF output for convective available potential energy (CAPE).
+
+The parcel is initialized with a specific humidity of
+relative_humidity * sat_humid, using the convection scheme's
+relative humidity parameter rather than the actual surface humidity.
+Consequently, CAPE values may differ from those reported by
+ECMWF or Windy.
+
+Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
 Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct CAPE <: AbstractOutputVariable
     name::String = "CAPE"
@@ -136,7 +145,7 @@ Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct PT <: AbstractOutputVariable
     name::String = "PT"
     unit::String = "mm/s"
-    long_name::String = "precipitation rate due to warming"
+    long_name::String = "precipitation rate due to temperature relaxation"
     dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
     missing_value::Float64 = NaN
     compression_level::Int = 3
@@ -152,7 +161,7 @@ Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct Pq <: AbstractOutputVariable
     name::String = "Pq"
     unit::String = "mm/s"
-    long_name::String = "precipitation rate due to drying"
+    long_name::String = "precipitation rate due to humidity relaxation"
     dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
     missing_value::Float64 = NaN
     compression_level::Int = 3
@@ -168,7 +177,7 @@ Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct PTPerLayer <: AbstractOutputVariable
     name::String = "PT_per_layer"
     unit::String = "mm/s"
-    long_name::String = "precipitation rate due to warming per vertical layer"
+    long_name::String = "precipitation rate due to temperature relaxation per vertical layer"
     dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
     missing_value::Float64 = NaN
     compression_level::Int = 3
@@ -184,7 +193,7 @@ Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct PqPerLayer <: AbstractOutputVariable
     name::String = "Pq_per_layer"
     unit::String = "mm/s"
-    long_name::String = "precipitation rate due to drying per vertical layer"
+    long_name::String = "precipitation rate due to humidity relaxation per vertical layer"
     dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
     missing_value::Float64 = NaN
     compression_level::Int = 3
@@ -195,7 +204,7 @@ end
 path(::PqPerLayer, simulation) =
     simulation.variables.parameterizations.Pq_per_layer
 
-# collect all in one for convenience
+# collect precipitation-related output variables
 Precipitation() = (
     ConvectiveRain(),
     ConvectiveSnow(),
@@ -203,10 +212,14 @@ Precipitation() = (
     LargeScaleSnow(),
     CloudTop(),
     CloudCover(),
+)
+
+# collect diagnostics for convection in a separate group so Precipitation() group remains small
+ConvectionDiagnostics() = (
     PT(),
     PTPerLayer(),
     Pq(),
     PqPerLayer(),
     CAPE(),
-    CAPEPerLayer()
+    CAPEPerLayer()   
 )
