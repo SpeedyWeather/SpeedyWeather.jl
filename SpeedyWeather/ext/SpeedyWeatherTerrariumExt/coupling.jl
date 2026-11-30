@@ -29,6 +29,28 @@ built from that state by [`coupling_fields`](@ref). The `model.land` must theref
 be an [`AbstractTerrariumLandModel`](@ref)."""
 struct TerrariumVars <: SpeedyWeather.AbstractVariableDim end
 
+"""$(TYPEDEF)
+
+Container for the Terrarium land state and the coupler-defined `Field`s derived from it
+(see [`coupling_fields`](@ref)), allocated for an `AbstractVariable{TerrariumVars}` at
+`vars.prognostic.land.terrarium`. Both are only used by the land component on the host,
+which hands the state to Terrarium directly; SpeedyWeather kernels never read them.
+Adapting the container therefore yields `nothing`, so that the Terrarium state is not
+carried into the kernel arguments whenever the `Variables` are adapted.
+
+Fields:
+$(TYPEDFIELDS)"""
+struct TerrariumVariables{S, C}
+    "Terrarium state variables"
+    state::S
+
+    "Coupler-defined Terrarium `Field`s, see [`coupling_fields`](@ref)"
+    coupling::C
+end
+
+# Do not adapt Terrarium state to GPU in SpeedyWeather kernels
+Adapt.adapt_structure(to, ::TerrariumVariables) = nothing
+
 function SpeedyWeather.allocate(::SpeedyWeather.AbstractVariable{TerrariumVars}, model::AbstractModel)
     land = model.land
     # Construct a Terrarium clock with a DateTime placeholder so its time type is
@@ -43,10 +65,10 @@ function SpeedyWeather.allocate(::SpeedyWeather.AbstractVariable{TerrariumVars},
         fields = land.fields,
     )
     state = integrator.state
-    return (; state, coupling = coupling_fields(land, land.model.soil, state))
+    return TerrariumVariables(state, coupling_fields(land, land.model.soil, state))
 end
 
-# The Terrarium state (`vars.prognostic.land.terrarium`) is moved to the host with Terrarium's own
+# The Terrarium state (`vars.prognostic.land.terrarium.state`) is moved to the host with Terrarium's own
 # `on_architecture`, e.g. when writing restart files, see `WriteVariablesRestartFile`
 SpeedyWeather.on_architecture(::SpeedyWeather.CPU, state::Terrarium.StateVariables) =
     Terrarium.on_architecture(Terrarium.CPU(), state)
@@ -54,6 +76,12 @@ SpeedyWeather.on_architecture(::SpeedyWeather.CPU, state::Terrarium.StateVariabl
 # ...and so are the coupler-defined `Field`s next to it, see `coupling_fields`
 SpeedyWeather.on_architecture(::SpeedyWeather.CPU, field::Terrarium.Field) =
     Terrarium.on_architecture(Terrarium.CPU(), field)
+
+function SpeedyWeather.on_architecture(arch::SpeedyWeather.CPU, vars::TerrariumVariables)
+    state = SpeedyWeather.on_architecture(arch, vars.state)
+    coupling = map(field -> SpeedyWeather.on_architecture(arch, field), vars.coupling)
+    return TerrariumVariables(state, coupling)
+end
 
 """$(TYPEDEF)
 
