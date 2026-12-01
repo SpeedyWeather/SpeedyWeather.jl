@@ -23,9 +23,33 @@ const RingLandGrid = Union{
 Variable dimension for the full Terrarium land state. `allocate` for an
 `AbstractVariable{TerrariumVars}` calls `Terrarium.initialize` on `model.land`
 so that the entire Terrarium state lives inside SpeedyWeather's `Variables`
-container at `vars.prognostic.land.terrarium`. The `model.land` must therefore
+container at `vars.prognostic.land.terrarium.state`. Next to it,
+`vars.prognostic.land.terrarium.coupling` holds the coupler-defined `Field`s
+built from that state by [`coupling_fields`](@ref). The `model.land` must therefore
 be an [`AbstractTerrariumLandModel`](@ref)."""
 struct TerrariumVars <: SpeedyWeather.AbstractVariableDim end
+
+"""$(TYPEDEF)
+
+Container for the Terrarium land state and the coupler-defined `Field`s derived from it
+(see [`coupling_fields`](@ref)), allocated for an `AbstractVariable{TerrariumVars}` at
+`vars.prognostic.land.terrarium`. Both are only used by the land component on the host,
+which hands the state to Terrarium directly; SpeedyWeather kernels never read them.
+Adapting the container therefore yields `nothing`, so that the Terrarium state is not
+carried into the kernel arguments whenever the `Variables` are adapted.
+
+Fields:
+$(TYPEDFIELDS)"""
+struct TerrariumVariables{S, C}
+    "Terrarium state variables"
+    state::S
+
+    "Coupler-defined Terrarium `Field`s, see [`coupling_fields`](@ref)"
+    coupling::C
+end
+
+# Do not adapt Terrarium state to GPU in SpeedyWeather kernels
+Adapt.adapt_structure(to, ::TerrariumVariables) = nothing
 
 function SpeedyWeather.allocate(::SpeedyWeather.AbstractVariable{TerrariumVars}, model::AbstractModel)
     land = model.land
@@ -40,13 +64,24 @@ function SpeedyWeather.allocate(::SpeedyWeather.AbstractVariable{TerrariumVars},
         boundary_conditions = land.boundary_conditions,
         fields = land.fields,
     )
-    return integrator.state
+    state = integrator.state
+    return TerrariumVariables(state, coupling_fields(land, land.model.soil, state))
 end
 
-# The Terrarium state (`vars.prognostic.land.terrarium`) is moved to the host with Terrarium's own
+# The Terrarium state (`vars.prognostic.land.terrarium.state`) is moved to the host with Terrarium's own
 # `on_architecture`, e.g. when writing restart files, see `WriteVariablesRestartFile`
 SpeedyWeather.on_architecture(::SpeedyWeather.CPU, state::Terrarium.StateVariables) =
     Terrarium.on_architecture(Terrarium.CPU(), state)
+
+# ...and so are the coupler-defined `Field`s next to it, see `coupling_fields`
+SpeedyWeather.on_architecture(::SpeedyWeather.CPU, field::Terrarium.Field) =
+    Terrarium.on_architecture(Terrarium.CPU(), field)
+
+function SpeedyWeather.on_architecture(arch::SpeedyWeather.CPU, vars::TerrariumVariables)
+    state = SpeedyWeather.on_architecture(arch, vars.state)
+    coupling = map(field -> SpeedyWeather.on_architecture(arch, field), vars.coupling)
+    return TerrariumVariables(state, coupling)
+end
 
 """$(TYPEDEF)
 
@@ -57,7 +92,8 @@ Terrarium model + integrator configuration and a SpeedyWeather
 on this abstract type:
 
 * [`variables`](@ref) declares `vars.prognostic.land.terrarium` (the full
-  Terrarium state) plus thin grid-side mirrors `:soil_temperature` and
+  Terrarium state at `.state` and the coupler-defined `Field`s at `.coupling`,
+  see [`coupling_fields`](@ref)) plus thin grid-side mirrors `:soil_temperature` and
   `:soil_moisture` that the rest of SpeedyWeather (radiation, surface
   fluxes, output) reads from.
 * [`initialize!`](@ref) initializes the Terrarium timestepper against the
@@ -79,6 +115,25 @@ Boolean land mask of the underlying Terrarium [`ColumnRingGrid`](@ref). Terrariu
 only allocates columns where this mask is `true`, so every Terrarium state field
 has length `sum(mask)` (the number of land columns)."""
 @inline land_mask(land::AbstractTerrariumLandModel) = land.model.grid.mask.data
+
+"""$(TYPEDSIGNATURES)
+
+Coupler-defined Terrarium `Field`s derived from the Terrarium `state`, stored at
+`vars.prognostic.land.terrarium.coupling`. They are built once in `allocate`, where the
+state is available, because constructing a computed `Field` from an operation is not
+type-stable. `compute!` on them is not type-stable either and fails under Enzyme, so it is
+only called in `initialize!`: they must only hold quantities that are constant in time and
+must not be recomputed in `timestep!`.
+
+For a soil, this is the porosity of the topmost soil layer, `soil_porosity`, which
+[`soil_moisture_capacity!`](@ref) copies into `soil_moisture_capacity`."""
+function coupling_fields(land::AbstractTerrariumLandModel, soil::Terrarium.AbstractSoil, state)
+    porosity = Terrarium.kernel_operation2D(
+        Terrarium.porosity_top, state, land.model.grid,
+        Terrarium.get_stratigraphy(soil), Terrarium.get_biogeochemistry(soil),
+    )
+    return (; soil_porosity = Terrarium.Field(porosity))
+end
 
 """$(TYPEDSIGNATURES)
 
@@ -127,22 +182,18 @@ function fill_fallback!(vars::Variables, land::AbstractTerrariumLandModel)
 end
 
 """$(TYPEDSIGNATURES)
-Copy the porosity of the topmost Terrarium soil layer into `soil_moisture_capacity`.
-Terrarium's soil moisture is a saturation (volumetric water content / porosity), so
-`soil_moisture * soil_moisture_capacity` is the volumetric soil water [m³/m³]."""
+Compute the porosity of the topmost Terrarium soil layer (`soil_porosity`, see
+[`coupling_fields`](@ref)) and copy it into `soil_moisture_capacity`. Terrarium's soil
+moisture is a saturation (volumetric water content / porosity), so
+`soil_moisture * soil_moisture_capacity` is the volumetric soil water [m³/m³].
+The porosity is constant in time, so this is only called from `initialize!`."""
 function soil_moisture_capacity!(vars::Variables, land::AbstractTerrariumLandModel)
     haskey(vars.parameterizations.land, :soil_moisture_capacity) || return nothing
-    state = vars.prognostic.land.terrarium
-    soil = land.model.soil
-    porosity = Terrarium.kernel_operation2D(
-        Terrarium.porosity_top, state, land.model.grid,
-        Terrarium.get_stratigraphy(soil), Terrarium.get_biogeochemistry(soil),
-    )
-    porosity_field = Terrarium.Field(porosity)
-    Terrarium.compute!(porosity_field)
+    porosity = vars.prognostic.land.terrarium.coupling.soil_porosity
+    Terrarium.compute!(porosity)
     RingGrids.copy_unmasked!(
         vars.parameterizations.land.soil_moisture_capacity,
-        @view(interior(porosity_field)[:, 1, 1]), land.mask_indices,
+        @view(interior(porosity)[:, 1, 1]), land.mask_indices,
     )
     return nothing
 end
@@ -379,7 +430,7 @@ function SpeedyWeather.initialize!(
         land::AbstractTerrariumLandModel,
         model::PrimitiveWetModel,
     )
-    state = vars.prognostic.land.terrarium
+    state = vars.prognostic.land.terrarium.state
     NF = eltype(vars.prognostic.land.soil_temperature)
     mask = land_mask(land)
     indices = land.mask_indices
@@ -432,7 +483,7 @@ function SpeedyWeather.timestep!(
         land::AbstractTerrariumLandModel,
         model::PrimitiveWetModel,
     )
-    state = vars.prognostic.land.terrarium
+    state = vars.prognostic.land.terrarium.state
     tmodel = land.model
     consts = tmodel.constants
     NF = eltype(state)
@@ -487,7 +538,6 @@ function SpeedyWeather.timestep!(
     end
     if haskey(vars.prognostic.land, :soil_moisture)
         RingGrids.copy_unmasked!(vars.prognostic.land.soil_moisture, @view(interior(state.saturation_water_ice)[:, 1, end]), indices)
-        soil_moisture_capacity!(vars, land)
     end
     if haskey(vars.prognostic.land, :sensible_heat_flux)
         RingGrids.copy_unmasked!(vars.prognostic.land.sensible_heat_flux, @view(interior(state.sensible_heat_flux)[:, 1, 1]), indices)
@@ -512,7 +562,7 @@ function SpeedyWeather.initialize!(
         land::TerrariumLand,
         model::PrimitiveDryModel,
     )
-    state = vars.prognostic.land.terrarium
+    state = vars.prognostic.land.terrarium.state
     NF = eltype(vars.prognostic.land.soil_temperature)
     indices = land.mask_indices
 
@@ -534,7 +584,7 @@ function SpeedyWeather.timestep!(
         land::TerrariumLand,
         model::PrimitiveDryModel,
     )
-    state = vars.prognostic.land.terrarium
+    state = vars.prognostic.land.terrarium.state
     land_model = land.model
     NF = eltype(state)
     mask = land_mask(land)
