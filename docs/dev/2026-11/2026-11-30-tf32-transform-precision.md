@@ -62,6 +62,17 @@ Base revision: 4902675aa74e02305c255cfc69d3722e87675c20
 - 2026-12-01: the user asked what "the points of a ring are mirror images of each other" in the documentation
   means and whether it is arbitrary. The symmetry is one of the grid and the axis is one of N possible ones;
   the paragraph in `docs/src/speedytransforms.md` was rewritten to say so.
+- 2026-12-01: the user asked whether the default numbers of bands depend on the truncation (they do) and then:
+  "Remove the Fourier transform with FFTs for Reactant, and just increase the number of bands further in even
+  higher dimensions." Removed: the FFT path of the Reactant extension (`fft_fourier_forward`,
+  `fft_fourier_inverse`, `latitude_runs`), the keyword and field `fourier_dft`, `default_fourier_dft` and
+  `DFT_MAX_TRUNCATION` (raised to 1024 the same morning). The DFT is the only Fourier transform on Reactant; its
+  padded layout (`dft_bands = 0`) stays for grids with an odd number of longitudes on a ring. The default number
+  of bands is a table by truncation, `DEFAULT_BANDS = (128 => 1, 512 => 4, 1024 => 8)` and 16 above. Consequence
+  (see "Known limitations"): the memory of the DFT matrices now limits the resolution on Reactant, and more bands
+  can't lower it below the matrices without padding.
+- 2026-12-01: the user asked whether the banded Legendre transform could be used on the regular GPU architecture
+  as well. Probe `dev/probe_gpu_legendre_gemm.jl` (see "Results", "Bands of orders on the GPU architecture").
 
 ## Problem description
 
@@ -348,15 +359,16 @@ Reactant:
   of `Reactant.with_config` (TF32 on Nvidia GPUs). One function, `dot_product`, in
   `SpeedyTransformsReactantExt.jl`.
 - `dft_bands::Integer`: the truncated DFT with the east-west symmetry of the rings in bands of latitude rings
-  (0: all rings padded to the longest, as before). Default `default_dft_bands`: 1 up to T128, 4 above, 0 without
-  the DFT or with an odd number of longitudes on a ring.
+  (0: all rings padded to the longest, as before). Default `default_dft_bands`: the number of `DEFAULT_BANDS`
+  (1 up to T128, 4 up to T512, 8 up to T1024, 16 above), 0 with an odd number of longitudes on a ring.
 - `legendre_bands::Integer`: the Legendre transform in bands of orders with the batch dimensions of the matrices
-  last (0: one matrix of all orders, degrees and rings, as before). Default `default_legendre_bands`: 1 up to
-  T128, 4 above.
-- The layouts of before (`dft_bands = 0`, `legendre_bands = 0`) and the FFTs (`fourier_dft = false`) are
-  unchanged and still tested.
-- `DFT_MAX_TRUNCATION = 1024` (was 512): the truncated DFT is the default Fourier transform up to T1024, the
-  FFTs above.
+  last (0: one matrix of all orders, degrees and rings, as before). Default `default_legendre_bands`: the same
+  numbers.
+- The layouts of before (`dft_bands = 0`, `legendre_bands = 0`) are unchanged and still tested.
+- Removed: the Fourier transform with FFTs on Reactant, and with it the keyword and field `fourier_dft`,
+  `default_fourier_dft` and `DFT_MAX_TRUNCATION`. The truncated DFT is the Fourier transform on Reactant at
+  every resolution. `fourier_dft` was part of the released `SpectralTransform` constructor (SpeedyTransforms
+  1.0.1, SpeedyWeather 0.24.0), so this is a breaking change of an experimental keyword.
 - Not in the code: `full_precision_orders` and `full_precision_inverse` (the hybrid). In the layout with bands
   it is slower than full precision and needs a validation of its climate that full precision doesn't.
 - Files: `SpeedyTransforms/src/spectral_transform.jl` (fields, keywords, defaults), `fourier.jl` and
@@ -854,6 +866,37 @@ orders around a third of the truncation).
 PENDING: the FFTs (the compilation of the transform alone takes more than 25 minutes at T512 with 768 FFTs per
 direction, against 49 s with the DFT) and the time steps at T1024L8.
 
+### Bands of orders on the GPU architecture
+
+The user asked whether the banded Legendre transform could be used on the regular GPU architecture (CUDA.jl with
+KernelAbstractions kernels for the Legendre transform, cuFFT with CUDA graphs for the Fourier transform) as
+well. Probe `dev/probe_gpu_legendre_gemm.jl` on an H100, 73 columns, Float32: the transform as it is, its
+Legendre stages alone, and the matrix products that a banded Legendre transform would do, with cuBLAS
+`gemm_strided_batched!` on random matrices of the shapes of the bands (without the gathers and the north/south
+sums around them). Times in ms, spectral → grid / grid → spectral:
+
+| | T128 | T256 | T512 |
+| --- | --- | --- | --- |
+| Transform as it is, there and back | 2.24 | 6.95 | 27.9 |
+| of that: Legendre kernels | 0.10 / 0.13 | 0.73 / 1.10 | 6.06 / 9.01 |
+| of that: the rest (Fourier) | 1.19 / 0.82 | 2.95 / 2.17 | 7.21 / 5.66 |
+| cuBLAS batched products, 1 band of orders | 0.05 / 0.06 | 0.16 / 0.24 | 0.98 / 1.21 |
+| cuBLAS batched products, 4 bands | 0.07 / 0.07 | 0.15 / 0.17 | 0.64 / 0.76 |
+| cuBLAS batched products, 8 bands | 0.12 / 0.13 | 0.17 / 0.18 | 0.62 / 0.67 |
+| For comparison: whole transform on Reactant, bands, full precision, there and back | 0.28 | 1.22 | 6.4 |
+
+- The products are 2 (T128) to 10 times (T512) faster than the kernels, which read the polynomials once per
+  column where a matrix product reuses them for all columns. At T512 the Legendre kernels are 15 of the 28 ms.
+- The Fourier stage of the GPU architecture alone takes longer than the whole transform on Reactant at all three
+  resolutions, so the DFT in bands is a candidate there too, not only the Legendre transform.
+- cuBLAS computes these products in Float32 with the default math mode of CUDA.jl (relative error 1.3e-6
+  against Float64 for operands with a large mean, as on the CPU; 7.9e-5 with `FAST_MATH`, which is TF32;
+  `dev/check_cublas_precision.jl` on an A40), so the precision problem of XLA's default doesn't carry over.
+- The polynomials of 4 bands (213 MB at T512) would replace the two copies the GPU architecture holds (405 MB).
+- Not measured: the gathers into the layout of the bands and the sums around the products (their own kernels
+  without XLA to fuse them), the same with rocBLAS and on Metal, and whether cuBLAS calls can be recorded into
+  the CUDA graphs of the Fourier stage.
+
 ### A cheaper Fourier stage: east-west symmetry and ring bands (`dft_bands`)
 
 The transform from spectral to grid needs Float32, and no way was found to get its accuracy from TF32 products for
@@ -1154,6 +1197,10 @@ Frozen in `tree_hybrid5/`.
 
 ## Known limitations
 
+- Without the FFTs the memory of the DFT matrices limits the resolution on Reactant: 9.6 GB at T1024 with the
+  default 8 bands, 8 times that per doubling, so T2048 (71 GB with 16 bands) doesn't fit on a GPU with 80 GB.
+  More bands only approach the matrices without any padding (8.4 GB at T1024, 66 GB at T2048). See "Future work"
+  for halving it.
 - The `MatrixSpectralTransform` and the matrix products that XLA raises from loops still run in the default
   precision of the device. The two raised products of the semi-implicit time stepping don't matter for the
   climate (all products in Float32 gives the climate of Float32 transforms); the `MatrixSpectralTransform` in
@@ -1177,6 +1224,10 @@ Frozen in `tree_hybrid5/`.
 
 ## Future work
 
+- One matrix of the DFT for both directions, as the bands of the Legendre transform have: the matrices of the
+  analysis and of the synthesis hold the same cosines and sines, times the quadrature weight of the ring and
+  times 1 or 2 per order, which can be applied to the operands instead. Halves the memory of the DFT (T2048: 36
+  GB with 16 bands) for one or two elementwise operations more per transform.
 - The same for the `MatrixSpectralTransform` on Reactant: its precision and the layout of its matrices.
 - A transform that is Float32 only for the humidity from spectral to grid has the Float32 climate at T256L8
   (see "It is the humidity"). It would need a hybrid for the other variables and was slower than full precision
@@ -1206,4 +1257,6 @@ Of the user, 2026-12-01, on the four questions at the end of the measurements ("
 4. The T512L24 run of the hybrid with one order is stopped (it reached 6 of 10 years) and a run with Float32 and
    bands is the final check of the new default.
 
-Of the user, 2026-12-01: "make fourier_dft=true the default up to T1024".
+Of the user, 2026-12-01: "make fourier_dft=true the default up to T1024", and later the same day: "Remove the
+Fourier transform with FFTs for Reactant, and just increase the number of bands further in even higher
+dimensions."

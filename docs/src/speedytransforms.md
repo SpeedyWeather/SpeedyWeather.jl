@@ -513,10 +513,12 @@ MatrixSpectralTransform(spectral_grid)
 
 ## Truncated discrete Fourier transform on Reactant
 
-On Reactant (see [Reactant Support](@ref)) the Fourier transform of the `SpectralTransform` is by default
-not a fast Fourier transform but a truncated discrete Fourier transform (DFT, `fourier_dft = true`, the
-default up to a truncation of 1024), a matrix multiplication that XLA compiles together with the rest of a
-time step. This section describes that transform, the layout of its matrices that uses the east-west
+On Reactant (see [Reactant Support](@ref)) the Fourier transform of the `SpectralTransform` is not a fast
+Fourier transform but a truncated discrete Fourier transform (DFT), a matrix multiplication that XLA
+compiles together with the rest of a time step. There are no FFTs on Reactant: on a reduced grid they
+would be one per latitude, which XLA can't record into its CUDA graphs (a compiled time step is then split
+into many separately launched kernels) and which take long to compile at high resolution. This section
+describes the DFT, the layout of its matrices that uses the east-west
 symmetry of the latitude rings and treats the rings in bands of similar length (`dft_bands`), the
 corresponding layout of the Legendre transform (`legendre_bands`), and the precision of the matrix
 multiplications (`full_precision`).
@@ -621,8 +623,9 @@ multiplication. On a full grid all rings have the same length and there is only 
 ### Usage and memory
 
 Both are controlled by the keyword `dft_bands`, the largest number of bands: 1 uses the symmetry only,
-0 is the padded transform without the symmetry. By default it is 1 up to T128 and 4 above
-(`SpeedyTransforms.default_dft_bands`).
+0 is the padded transform without the symmetry. By default the number of bands grows with the resolution:
+1 up to T128, 4 up to T512, 8 up to T1024 and 16 above (`SpeedyTransforms.DEFAULT_BANDS`,
+`SpeedyTransforms.default_dft_bands`).
 
 ```julia
 using Reactant, CUDA
@@ -637,18 +640,20 @@ The results are the same sums in another order, so they only differ in rounding.
 analysis and the synthesis together need the following memory in Float32 on the default
 `OctahedralGaussianGrid`:
 
-| Truncation | Padded (`dft_bands = 0`) | Symmetry (`dft_bands = 1`) | Symmetry and 4 bands | Symmetry and 8 bands |
-| ---------- | ------------------------ | -------------------------- | -------------------- | -------------------- |
-| T128       | 79 MB                    | 39 MB                      | 23 MB                | 20 MB                |
-| T256       | 617 MB                   | 308 MB                     | 175 MB               | 155 MB               |
-| T512       | 4.9 GB                   | 2.4 GB                     | 1.4 GB               | 1.2 GB               |
-| T1024      | 38.9 GB                  | 19.4 GB                    | 10.8 GB              | 9.6 GB               |
+| Truncation | Padded (`dft_bands = 0`) | Symmetry (`dft_bands = 1`) | 4 bands | 8 bands | 16 bands | No padding |
+| ---------- | ------------------------ | -------------------------- | ------- | ------- | -------- | ---------- |
+| T128       | 79 MB                    | 39 MB                      | 23 MB   | 20 MB   | 19 MB    | 18 MB      |
+| T256       | 617 MB                   | 308 MB                     | 175 MB  | 155 MB  | 146 MB   | 137 MB     |
+| T512       | 4.9 GB                   | 2.4 GB                     | 1.4 GB  | 1.2 GB  | 1.1 GB   | 1.1 GB     |
+| T1024      | 38.9 GB                  | 19.4 GB                    | 10.8 GB | 9.6 GB  | 9.0 GB   | 8.4 GB     |
+| T2048      | 311 GB                   | 155 GB                     | 86 GB   | 76 GB   | 71 GB    | 66 GB      |
 
-More bands save little memory beyond that, and every band is a few more operations per transform. At T128
-and below these cost more than the smaller matrices save, hence the default of one band there. The memory
-grows with the cube of the truncation, 8 times per doubling. Above T1024
-(`SpeedyTransforms.DFT_MAX_TRUNCATION`) the default is therefore `fourier_dft = false`, one fast Fourier
-transform per group of latitude rings of equal length, which needs no matrices.
+Every band is a few more operations per transform. At T128 and below these cost more than the smaller
+matrices save, hence the default of one band there; the higher the resolution the more bands pay. More
+bands approach the memory of the matrices without any padding (last column) but can't go below it, and
+that memory grows with the cube of the truncation, 8 times per doubling. As there are no FFTs on Reactant
+to fall back to, the matrices of the DFT limit the resolution that fits on a device: on a GPU with 80 GB
+to about T1400 with a model next to them.
 
 ### Bands of orders in the Legendre transform
 
@@ -660,9 +665,9 @@ has the orders up to ``N_j / 2`` (the linear Legendre shortcut, the default of `
 octahedral Gaussian grid the highest orders only exist on a third of the rings. With the keyword
 `legendre_bands` the orders are therefore grouped into that many bands of consecutive orders. A band only
 holds the degrees of its lowest order and the rings that have its lowest order, and is one batched matrix
-multiplication per direction. By default there is 1 band up to T128 and 4 above
-(`SpeedyTransforms.default_legendre_bands`); one band is the same work as the padded layout with the
-matrices arranged as XLA wants them.
+multiplication per direction. By default there are as many bands of orders as of rings (1 up to T128, 4 up
+to T512, 8 up to T1024, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the same work as
+the padded layout with the matrices arranged as XLA wants them.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; dft_bands = 4, legendre_bands = 4)
@@ -704,7 +709,9 @@ bands, with TF32 and in full precision:
 | T256       | 1.18 ms      | 2.04 ms                | 0.82 ms       | 1.22 ms               |
 | T512       | 7.4 ms       | 14.4 ms                | 3.8 ms        | 6.4 ms                |
 
-(one band each at T128, four each above, the defaults). In the time step of a model the gain is smaller.
+(one band each at T128, four each at T256 and T512, the defaults). At T1024 the transform in bands and in
+full precision takes 41.6 ms with four bands each, 38.3 ms with eight (the default) and 36.5 ms with
+sixteen. In the time step of a model the gain is smaller.
 The matrices don't change in the time loop, so XLA rearranges them once before the loop and only the
 smaller matrices of the bands save time. For the `PrimitiveWetModel` a time step in full precision with
 bands takes 0.78 ms at T128 with 8 layers, 2.43 ms at T256 with 8 layers and 36.5 ms at T512 with 24

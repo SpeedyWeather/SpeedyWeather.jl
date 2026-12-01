@@ -133,17 +133,16 @@ run!(simulation, period = Day(10))
 ```
 
 With `ReactantDevice` the models use the `SpectralTransform` by default. On Reactant it doesn't use
-FFT plans or scratch memory; both of its stages are matrix multiplies that XLA compiles together with
+FFTs or scratch memory; both of its stages are matrix multiplies that XLA compiles together with
 the rest of the time step:
 
-- The Fourier transform is a truncated discrete Fourier transform (`fourier_dft = true`, the default up
-  to truncation 1024, `SpeedyTransforms.DFT_MAX_TRUNCATION`). It computes only the orders that the
+- The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
   Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
   similar length (see [Truncated discrete Fourier transform on Reactant](@ref)). Its matrices need
-  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 10.8 GB at T1024
-  in Float32 on the default grid. With `fourier_dft = false` (the default above truncation 1024) it uses
-  one FFT per group of latitude rings of equal length instead. XLA can't put FFTs into its CUDA graphs,
-  though, which splits a compiled time step on GPUs into many separately launched kernels.
+  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.6 GB at T1024
+  in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
+  on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
+  into many separately launched kernels, one FFT per latitude on a reduced grid.
 - The Legendre transform is a matrix multiply per direction too, batched over the spherical harmonic
   order, in bands of consecutive orders.
 
