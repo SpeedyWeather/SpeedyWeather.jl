@@ -59,7 +59,7 @@ end
             @test 1 <= length(S.dft_bands.bands) <= (layout == :default || Grid == FullGaussianGrid ? 1 : 3)
             layout == :bands && Grid == OctahedralGaussianGrid && @test length(S.dft_bands.bands) == 3
             @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
-            @test nbytes(S.dft_bands) == sizeof(Float32) * 2 * sum(2 * b.npairs * b.norders * length(b.rings) for b in S.dft_bands.bands)
+            @test nbytes(S.dft_bands) == sizeof(Float32) * 2 * sum(2 * b.npairs * b.N_orders * length(b.rings) for b in S.dft_bands.bands)
         else
             @test isnothing(S.dft_bands)
             dft_size = 2mmax * maximum(S.nlons) * nlat_half
@@ -266,7 +266,7 @@ end
     @test 1 <= length(ring_bands) <= 4
     @test reduce(vcat, [collect(band.rings) for band in ring_bands]) == 1:nlat_half        # every ring once
     @test all(band -> band.npairs == maximum(S.nlons[band.rings]) ÷ 2, ring_bands)         # padded to its longest ring
-    @test all(band -> band.norders == min(mmax, band.npairs + 1), ring_bands)              # up to its Nyquist frequency
+    @test all(band -> band.N_orders == min(mmax, band.npairs + 1), ring_bands)              # up to its Nyquist frequency
     @test length(order_bands) == 4
     @test reduce(vcat, [collect(band.orders) for band in order_bands]) == 1:mmax           # every order once
     # only the degrees l >= m of the lowest order of a band (per parity), the rings from the first that has it

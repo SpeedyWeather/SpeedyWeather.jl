@@ -295,10 +295,10 @@ function bands_legendre_inverse(data, S::ReactantSpectralTransform, unscale_cosl
     padded = cat(parts, zeros(eltype(parts), 1, 2, K); dims = 1)    # zero row for the padding
 
     spectra = map(enumerate(bands)) do (b, band)
-        norders, nrings = length(band.orders), length(band.rings)
+        N_orders, nrings = length(band.orders), length(band.rings)
         lm_of_dense, _ = band_indices(spectrum, band)
-        coeffs = reshape(padded[lm_of_dense, :, :], band.ndegrees, norders, 2, 2, K)
-        matrix = reshape(polynomials[b], nrings, band.ndegrees, norders, 2)
+        coeffs = reshape(padded[lm_of_dense, :, :], band.ndegrees, N_orders, 2, 2, K)
+        matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * coeffs[i, m, p, c, k] summed over the degrees i -> [m, p, j, c, k]
         sums = dot_product(matrix, coeffs, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
         even, odd = sums[:, 1, :, :, :], sums[:, 2, :, :, :]        # (orders, rings, real/imaginary, K)
@@ -309,7 +309,7 @@ function bands_legendre_inverse(data, S::ReactantSpectralTransform, unscale_cosl
         end
         rings = stack_pair(north, south, 4)                         # (orders, rings, real/imaginary, north/south, K)
         # zeros for the rings towards the pole that don't have the orders of the band
-        nrings == nlat_half ? rings : cat(zeros(eltype(rings), norders, nlat_half - nrings, 2, 2, K), rings; dims = 2)
+        nrings == nlat_half ? rings : cat(zeros(eltype(rings), N_orders, nlat_half - nrings, 2, 2, K), rings; dims = 2)
     end
     return length(spectra) == 1 ? only(spectra) : cat(spectra...; dims = 1)
 end
@@ -321,14 +321,14 @@ K) of the Fourier transform to the packed spectral coefficients (nharmonics, K).
 function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
     (; bands, polynomials) = S.legendre_bands
     sums = map(enumerate(bands)) do (b, band)
-        norders, nrings = length(band.orders), length(band.rings)
+        N_orders, nrings = length(band.orders), length(band.rings)
         north = spectra[band.rings, band.orders, :, 1, :]           # (rings, orders, real/imaginary, K)
         south = spectra[band.rings, band.orders, :, 2, :]
         symmetric = stack_pair(north .+ south, north .- south, 3)   # (rings, orders, parity, real/imaginary, K)
-        matrix = reshape(polynomials[b], nrings, band.ndegrees, norders, 2)
+        matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * symmetric[j, m, p, c, k] summed over the rings j -> [m, p, i, c, k]
         product = dot_product(matrix, symmetric, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([1], [1]))
-        reshape(product, norders * 2 * band.ndegrees, 2, size(product, 5))
+        reshape(product, N_orders * 2 * band.ndegrees, 2, size(product, 5))
     end
     # one gather of the packed coefficients from the results of all bands, one after the other: with a gather
     # per band XLA writes the coefficients of every variable of a model with a kernel of its own (the same for
@@ -499,28 +499,28 @@ end
 
 """$(TYPEDSIGNATURES)
 Bands of consecutive latitude rings (of one hemisphere, `nlons` their numbers of longitudes) for the truncated
-DFT: about `nbands` bands of equal numbers of rings, each `(; rings, npairs, norders)` with the number of
+DFT: about `nbands` bands of equal numbers of rings, each `(; rings, npairs, N_orders)` with the number of
 east-west pairs of its longest ring and the number of orders its rings need (up to their Nyquist frequency, at
 most `mmax`). Consecutive bands of the same size are merged (one band for a full grid)."""
 function ring_bands(nlons::AbstractVector{<:Integer}, mmax::Integer, nbands::Integer)
     nlat_half = length(nlons)
     edges = unique(round.(Int, range(0, nlat_half; length = min(nbands, nlat_half) + 1)))
-    bands = @NamedTuple{rings::UnitRange{Int}, npairs::Int, norders::Int}[]
+    bands = @NamedTuple{rings::UnitRange{Int}, npairs::Int, N_orders::Int}[]
     for b in 1:(length(edges) - 1)
         rings = (edges[b] + 1):edges[b + 1]
         nlon = maximum(view(nlons, rings))
-        npairs, norders = nlon ÷ 2, min(mmax, nlon ÷ 2 + 1)
-        if !isempty(bands) && (bands[end].npairs, bands[end].norders) == (npairs, norders)
-            bands[end] = (; rings = first(bands[end].rings):last(rings), npairs, norders)
+        npairs, N_orders = nlon ÷ 2, min(mmax, nlon ÷ 2 + 1)
+        if !isempty(bands) && (bands[end].npairs, bands[end].N_orders) == (npairs, N_orders)
+            bands[end] = (; rings = first(bands[end].rings):last(rings), npairs, N_orders)
         else
-            push!(bands, (; rings, npairs, norders))
+            push!(bands, (; rings, npairs, N_orders))
         end
     end
     return bands
 end
 
 """$(TYPEDSIGNATURES)
-Matrices of the truncated DFT in bands of latitude rings with east-west symmetry (see the comment above), in
+Matrices of the truncated DFT Fourier sereis in bands of latitude rings with east-west symmetry, in
 Float64 on the host, then in `NF` on Reactant: the `bands` of `ring_bands` and per band `forward` (order,
 pair, ring, cosines/sines) and `inverse` (pair, order, ring, cosines/sines), flattened. `rotation_cos` and
 `rotation_sin` (ring, order) are the real and imaginary parts of exp(imc) for the axis of symmetry c of every
@@ -533,9 +533,9 @@ function fourier_band_matrices(
     bands = ring_bands(nlons, mmax, dft_bands)
     device_vector(matrix) = on_architecture(architecture, vec(NF.(matrix)))
     forward, inverse = [], []
-    for (; rings, npairs, norders) in bands
-        forward_matrix = zeros(Float64, norders, npairs, length(rings), 2)
-        inverse_matrix = zeros(Float64, npairs, norders, length(rings), 2)
+    for (; rings, npairs, N_orders) in bands
+        forward_matrix = zeros(Float64, N_orders, npairs, length(rings), 2)
+        inverse_matrix = zeros(Float64, npairs, N_orders, length(rings), 2)
         for (jb, j) in enumerate(rings)
             n = nlons[j]
             weight = Float64(solid_angles[j])
@@ -629,11 +629,11 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
         first_values = reshape(padded[first_point, :], band.npairs, nrings, 2, K)
         second_values = reshape(padded[second_point, :], band.npairs, nrings, 2, K)
         pairs = stack_pair(first_values .+ second_values, first_values .- second_values, 3)    # (pair, ring, cosines/sines, north/south, K)
-        matrix = reshape(forward[b], band.norders, band.npairs, nrings, 2)
+        matrix = reshape(forward[b], band.N_orders, band.npairs, nrings, 2)
         # W[m, p, j, q] * pairs[p, j, q, h, k] summed over the pairs p -> [j, q, m, h, k]
         sums = dot_product(matrix, pairs, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
-        if band.norders < mmax                                  # zero beyond the orders of the band
-            sums = cat(sums, zeros(eltype(sums), nrings, 2, mmax - band.norders, 2, K); dims = 3)
+        if band.N_orders < mmax                                  # zero beyond the orders of the band
+            sums = cat(sums, zeros(eltype(sums), nrings, 2, mmax - band.N_orders, 2, K); dims = 3)
         end
         push!(cosine_sums, sums[:, 1, :, :, :]); push!(sine_sums, sums[:, 2, :, :, :])
     end
@@ -663,8 +663,8 @@ function bands_fourier_inverse(spectra, S::ReactantSpectralTransform)
 
     parts = []
     for (b, band) in enumerate(bands)
-        nrings, orders = length(band.rings), 1:band.norders
-        matrix = reshape(inverse[b], band.npairs, band.norders, nrings, 2)
+        nrings, orders = length(band.rings), 1:band.N_orders
+        matrix = reshape(inverse[b], band.npairs, band.N_orders, nrings, 2)
         coefficients = stack_pair(rotated_real[orders, band.rings, :, :], rotated_imaginary[orders, band.rings, :, :], 3)
         # B[p, m, j, q] * coefficients[m, j, q, h, k] summed over the orders m -> [j, q, p, h, k]
         pairs = dot_product(matrix, coefficients, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
