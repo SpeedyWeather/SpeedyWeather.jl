@@ -201,6 +201,12 @@ vector there."""
 dense_legendre_polynomials(architecture::AbstractArchitecture, legendre_polynomials::LowerTriangularArray, mmax_truncation) =
     on_architecture(architecture, zeros(eltype(legendre_polynomials), 0))
 
+"""$(TYPEDSIGNATURES)
+Matrices of the Legendre transform in `legendre_bands` bands of orders, only implemented on Reactant, see
+SpeedyTransformsReactantExt."""
+legendre_band_matrices(architecture::AbstractArchitecture, legendre_polynomials, mmax_truncation, legendre_bands) =
+    throw(ArgumentError("legendre_bands > 0 is only implemented for ReactantDevice, not $architecture."))
+
 """
 $(TYPEDSIGNATURES)
 Unscale by cosine of latitude on the fly.

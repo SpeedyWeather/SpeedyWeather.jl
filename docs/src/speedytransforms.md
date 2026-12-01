@@ -511,6 +511,206 @@ spectral_grid = SpectralGrid(truncation=64, nlayers=8)
 MatrixSpectralTransform(spectral_grid)
 ```
 
+## Truncated discrete Fourier transform on Reactant
+
+On Reactant (see [Reactant Support](@ref)) the Fourier transform of the `SpectralTransform` is by default
+not a fast Fourier transform but a truncated discrete Fourier transform (DFT, `fourier_dft = true`, the
+default up to a truncation of 1024), a matrix multiplication that XLA compiles together with the rest of a
+time step. This section describes that transform, the layout of its matrices that uses the east-west
+symmetry of the latitude rings and treats the rings in bands of similar length (`dft_bands`), the
+corresponding layout of the Legendre transform (`legendre_bands`), and the precision of the matrix
+multiplications (`full_precision`).
+
+### The Fourier transform of a latitude ring
+
+Take one latitude ring with ``N`` equally spaced points at the longitudes
+
+```math
+\phi_i = \phi_1 + \frac{2\pi (i-1)}{N}, \qquad i = 1, \dots, N.
+```
+
+The Fourier transform of the [analysis](@ref analysis) (the term in brackets there) turns the grid-point
+values ``f(\phi_i)`` of the ring into Fourier coefficients ``\hat{f}_m`` of the orders ``m``,
+
+```math
+\hat{f}_m = \sum_{i=1}^{N} f(\phi_i) \, e^{-im\phi_i}, \qquad m = 0, \dots, m_{max},
+```
+
+and the one of the [synthesis](@ref synthesis) goes back,
+
+```math
+f(\phi_i) = \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \left[ \Re(\hat{f}_m) \cos(m\phi_i) - \Im(\hat{f}_m) \sin(m\phi_i) \right].
+```
+
+Only the orders up to the spectral truncation ``m_{max}`` are needed, far fewer than the ``N/2`` orders an FFT
+of the ring returns, hence a *truncated* DFT. A ring can't resolve orders above its Nyquist frequency
+``m = N/2``; these are zero (and at ``m = N/2`` the factor ``2 - \delta_{m0}`` is 1). The quadrature weight of
+the ring is part of the matrix of the first equation and left out here.
+
+Written with real numbers, the synthesis of one ring is a matrix of ``N`` rows and ``2(m_{max} + 1)`` columns
+(cosines and sines) applied to the real and imaginary parts of the coefficients, and the analysis its
+counterpart with rows and columns swapped. In the simplest layout (`dft_bands = 0`) all rings are
+padded to the longest ring with ``N_{max}`` points and to all orders, so that the transform of all rings is
+one batched matrix multiplication with a matrix of ``N_{max} \times 2(m_{max} + 1)`` elements per ring.
+The default layout needs much smaller matrices, for two reasons that follow.
+
+### East-west symmetry
+
+``N`` equally spaced longitudes are
+symmetric about any longitude halfway between two neighbouring points, i.e. for every point to the east of
+that longitude there is one at the same distance to the west of it. The elements of the matrix above are
+the basis functions ``\cos(m\phi_i)`` and ``\sin(m\phi_i)`` . With the longitude measured from such an axis,
+``\mu = \phi - c``, ``\cos(m\mu)`` has the same value at the two points of a pair and ``\sin(m\mu)`` the
+opposite one, so that half of the matrix repeats the other half. Which of these axes is used does not
+matter; we take the one halfway between the points ``N/2`` and ``N/2 + 1``,
+
+```math
+c = \phi_1 + \frac{\pi (N-1)}{N}.
+```
+
+No point lies on such an axis (as would on one through a point), so that all points of a ring with an even
+``N`` fall into ``N/2`` pairs: the points ``p`` and ``N + 1 - p`` are on either side of it,
+
+```math
+\phi_p = c + \mu_p, \qquad \phi_{N+1-p} = c - \mu_p, \qquad \mu_p = \frac{\pi (2p - N - 1)}{N},
+\qquad p = 1, \dots, \frac{N}{2}.
+```
+
+Rotating the coefficients to that axis, ``\hat{g}_m = \hat{f}_m e^{imc}`` (an elementwise multiplication),
+and using that the cosine is even and the sine is odd in ``\mu``, the synthesis of a pair becomes
+
+```math
+\begin{aligned}
+f(\phi_p) &= E_p + O_p, \qquad f(\phi_{N+1-p}) = E_p - O_p, \\
+E_p &= \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \cos(m\mu_p) \, \Re(\hat{g}_m), \\
+O_p &= -\sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \sin(m\mu_p) \, \Im(\hat{g}_m).
+\end{aligned}
+```
+
+The even part ``E`` only needs the cosines and the real parts, the odd part ``O`` only the sines and the
+imaginary parts. The analysis is the mirror image, with the sums and the differences of the two points of a pair,
+
+```math
+\begin{aligned}
+A_m &= \sum_{p=1}^{N/2} \left[ f(\phi_p) + f(\phi_{N+1-p}) \right] \cos(m\mu_p), \\
+B_m &= \sum_{p=1}^{N/2} \left[ f(\phi_p) - f(\phi_{N+1-p}) \right] \sin(m\mu_p), \\
+\hat{f}_m &= e^{-imc} \left( A_m - i B_m \right).
+\end{aligned}
+```
+
+So instead of one matrix of ``N \times 2(m_{max} + 1)`` elements there are two of ``N/2 \times (m_{max} + 1)``,
+one of cosines and one of sines: half the elements and half the multiplications. This is the similar to  the north-south symmetry of the spherical harmonics in the Legendre transform, see
+[Synthesis](@ref synthesis). It needs an even number of points on every ring, which the grids of
+[RingGrids](@ref) have.
+
+### Bands of latitude rings
+
+On a reduced grid the rings towards the poles are much shorter than those at the Equator, and a ring with
+``N_j`` points only resolves the orders up to its Nyquist frequency,
+``M_j = \min(m_{max}, N_j / 2)``. The work the rings need and the work of the padded transform are
+
+```math
+\sum_j N_j \, (M_j + 1) \qquad \text{and} \qquad \sum_j N_{max} \, (m_{max} + 1).
+```
+
+On the octahedral Gaussian grid the first is about half of the second (44% at T256). Instead of padding
+all rings to the longest one, the rings are therefore grouped into a few bands of consecutive rings. Every
+band is only padded to its own longest ring and its own highest order, and is one batched matrix
+multiplication. On a full grid all rings have the same length and there is only one band.
+
+### Usage and memory
+
+Both are controlled by the keyword `dft_bands`, the largest number of bands: 1 uses the symmetry only,
+0 is the padded transform without the symmetry. By default it is 1 up to T128 and 4 above
+(`SpeedyTransforms.default_dft_bands`).
+
+```julia
+using Reactant, CUDA
+using SpeedyWeather
+
+spectral_grid = SpectralGrid(truncation = 256, nlayers = 8, architecture = SpeedyWeather.ReactantDevice())
+spectral_transform = SpectralTransform(spectral_grid; dft_bands = 8)
+model = PrimitiveWetModel(spectral_grid; spectral_transform)
+```
+
+The results are the same sums in another order, so they only differ in rounding. The matrices of the
+analysis and the synthesis together need the following memory in Float32 on the default
+`OctahedralGaussianGrid`:
+
+| Truncation | Padded (`dft_bands = 0`) | Symmetry (`dft_bands = 1`) | Symmetry and 4 bands | Symmetry and 8 bands |
+| ---------- | ------------------------ | -------------------------- | -------------------- | -------------------- |
+| T128       | 79 MB                    | 39 MB                      | 23 MB                | 20 MB                |
+| T256       | 617 MB                   | 308 MB                     | 175 MB               | 155 MB               |
+| T512       | 4.9 GB                   | 2.4 GB                     | 1.4 GB               | 1.2 GB               |
+| T1024      | 38.9 GB                  | 19.4 GB                    | 10.8 GB              | 9.6 GB               |
+
+More bands save little memory beyond that, and every band is a few more operations per transform. At T128
+and below these cost more than the smaller matrices save, hence the default of one band there. The memory
+grows with the cube of the truncation, 8 times per doubling. Above T1024
+(`SpeedyTransforms.DFT_MAX_TRUNCATION`) the default is therefore `fourier_dft = false`, one fast Fourier
+transform per group of latitude rings of equal length, which needs no matrices.
+
+### Bands of orders in the Legendre transform
+
+On Reactant the Legendre transform is a batched matrix multiplication too, with one matrix of Legendre
+polynomials per order ``m`` and per parity of ``l - m`` (the north-south symmetry, see
+[Synthesis](@ref synthesis)). Padded to all degrees and all rings (`legendre_bands = 0`) half of these
+matrices is zero, as an order ``m`` only has the degrees ``l \geq m``. And a ring with ``N_j`` points only
+has the orders up to ``N_j / 2`` (the linear Legendre shortcut, the default of `LegendreShortcut`): on the
+octahedral Gaussian grid the highest orders only exist on a third of the rings. With the keyword
+`legendre_bands` the orders are therefore grouped into that many bands of consecutive orders. A band only
+holds the degrees of its lowest order and the rings that have its lowest order, and is one batched matrix
+multiplication per direction. By default there is 1 band up to T128 and 4 above
+(`SpeedyTransforms.default_legendre_bands`); one band is the same work as the padded layout with the
+matrices arranged as XLA wants them.
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; dft_bands = 4, legendre_bands = 4)
+```
+
+Again the results only differ in rounding. The Legendre polynomials need half the memory in 4 bands (T512:
+212 MB instead of 404 MB, T1024: 1.7 GB instead of 3.2 GB).
+
+### Precision of the matrix multiplications
+
+On some devices XLA runs matrix multiplications in a reduced precision by default. On Nvidia GPUs that is
+TF32, which rounds the operands of a Float32 multiplication to 11 significant bits. In the transform this
+rounds the zonal mean of every latitude ring and the largest spectral coefficients, and leaves noise of the
+size of that rounding in every grid point, also where a field is small, as the humidity in cold and dry
+air. A `PrimitiveWetModel` with TF32 transforms has a different climate: 0.5 K (T128) to 3 K (T512) warmer,
+with more water vapour, latitude bands in the precipitation and a lower surface pressure. The matrix
+multiplications of the `SpectralTransform` are therefore in full precision by default, whatever the default
+of the device is. TF32 is faster and can be chosen with
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; full_precision = false)
+```
+
+for applications that tolerate its errors, e.g. short simulations of the `BarotropicModel`. Other
+matrix multiplications of a model are not affected by this keyword (the `MatrixSpectralTransform` among
+them); their precision can be set with `Reactant.with_config(dot_general_precision = ...)` around the
+compilation.
+
+### Performance
+
+How much the layouts save depends on the precision: in TF32 a matrix multiplication is limited by reading
+its matrix, in full precision by the arithmetic that the bands save. A transform from spectral to grid and
+back of 73 layers on an Nvidia H100, in the padded layouts (`dft_bands = 0, legendre_bands = 0`) and in
+bands, with TF32 and in full precision:
+
+| Truncation | Padded, TF32 | Padded, full precision | Bands, TF32   | Bands, full precision |
+| ---------- | ------------ | ---------------------- | ------------- | --------------------- |
+| T128       | 0.23 ms      | 0.34 ms                | 0.18 ms       | 0.28 ms               |
+| T256       | 1.18 ms      | 2.04 ms                | 0.82 ms       | 1.22 ms               |
+| T512       | 7.4 ms       | 14.4 ms                | 3.8 ms        | 6.4 ms                |
+
+(one band each at T128, four each above, the defaults). In the time step of a model the gain is smaller.
+The matrices don't change in the time loop, so XLA rearranges them once before the loop and only the
+smaller matrices of the bands save time. For the `PrimitiveWetModel` a time step in full precision with
+bands takes 0.78 ms at T128 with 8 layers, 2.43 ms at T256 with 8 layers and 36.5 ms at T512 with 24
+layers. That is 5%, 20% and 30% less than in full precision with the padded layouts, and 12%, 7% and 4%
+more than with TF32 in the padded layouts (the default before the bands).
+
 ## Functions and type index
 
 ```@autodocs

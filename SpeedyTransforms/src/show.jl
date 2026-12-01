@@ -14,6 +14,12 @@ end
 
 # memory of the data of an array: `sizeof` of a Reactant array is the size of its wrapper, not of its data
 nbytes(A::AbstractArray) = length(A) * sizeof(eltype(A))
+nbytes(::Nothing) = 0
+# of the matrices of a transform in bands: all fields that are tuples of arrays
+nbytes(bands::NamedTuple) = sum(nbytes, Iterators.flatten(matrices for matrices in values(bands) if matrices isa Tuple); init = 0)
+# "in 1 band of rings", "in 4 bands of orders", nothing without bands
+bands_string(::Nothing, of::String) = ""
+bands_string(bands::NamedTuple, of::String) = (n = length(bands.bands); " in $n band$(n == 1 ? "" : "s") of $of")
 
 function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
     (; spectrum, grid, nlayers, architecture) = S
@@ -26,8 +32,9 @@ function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
     # empty on CPU)
     polysize_str = prettymemory(
         Base.summarysize(S.legendre_polynomials) + nbytes(S.legendre_polynomials_transposed) +
-            nbytes(S.legendre_polynomials_dense)
+            nbytes(S.legendre_polynomials_dense) + nbytes(S.legendre_bands)
     )
+    polysize_str *= bands_string(S.legendre_bands, "orders")
     memorysize_str = prettymemory(
         nbytes(S.scratch_memory.north) +      # add all scratch_memories
             nbytes(S.scratch_memory.south) +
@@ -45,11 +52,17 @@ function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
     println(io, styled"├ {info:Spectral}:     T$mmax, $(lmax)x$(mmax) LowerTriangularMatrix{note:\{Complex\{$NF\}\}}")
     println(io, styled"├ {info:Grid}:         Field{note:\{$NF\}}, $(RingGrids.get_nlat(grid))-ring $Grid")
     println(io, styled"├ {info:Truncation}:   dealiasing = $dealiasing {note:($truncation)}")
-    if S.fourier_dft    # Fourier transform as truncated DFT, only on Reactant
-        dft_size_str = prettymemory(nbytes(S.fourier_matrix_forward) + nbytes(S.fourier_matrix_inverse))
-        println(io, styled"├ {info:Fourier}:      truncated DFT, matrices $dft_size_str")
+    if architecture isa ReactantDevice      # Fourier transform as truncated DFT, only on Reactant
+        dft_size_str = prettymemory(nbytes(S.fourier_matrix_forward) + nbytes(S.fourier_matrix_inverse) + nbytes(S.dft_bands))
+        bands_str = bands_string(S.dft_bands, "rings")
+        println(io, styled"├ {info:Fourier}:      truncated DFT$bands_str, matrices $dft_size_str")
     end
     println(io, styled"├ {info:Legendre}:     Polynomials $polysize_str, shortcut: $(short_name(S.LegendreShortcut))")
+    # precision of the matrix products of the transform, only used on Reactant
+    if architecture isa ReactantDevice
+        precision_str = S.full_precision ? "full" : "default of the device"
+        println(io, styled"├ {info:Precision}:    matrix products in $precision_str precision")
+    end
     println(io, styled"├ {info:Architecture}: $architecture")
     print(io, styled"└ {info:Memory}:       for $nlayers layers {note:($memorysize_str)}")
     return nothing

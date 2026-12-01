@@ -429,15 +429,26 @@ end
     end
 end
 
-@testset "Fourier transform as truncated DFT only on Reactant" begin
-    # the DFT (`fourier_dft = true`) is only implemented in SpeedyTransformsReactantExt (tested there,
-    # against FFTW): FFTs on the CPU by default, no DFT matrices, an error if requested
+@testset "Fourier transform as truncated DFT and bands only on Reactant" begin
+    # the Fourier transform as truncated DFT (in `dft_bands` bands of rings) and the Legendre transform in
+    # `legendre_bands` bands of orders are only implemented in SpeedyTransformsReactantExt (tested there,
+    # against FFTW): FFTs on the CPU, no DFT matrices and no bands, an error if requested
     spectrum = Spectrum(truncation = 32)
-    @test SpeedyTransforms.default_fourier_dft(SpeedyTransforms.CPU(), spectrum) == false
     S = SpectralTransform(spectrum)
-    @test S.fourier_dft == false
+    @test SpeedyTransforms.default_dft_bands(SpeedyTransforms.CPU(), spectrum, S.grid) == 0
+    @test SpeedyTransforms.default_legendre_bands(SpeedyTransforms.CPU(), spectrum) == 0
+    @test isnothing(S.dft_bands) && isnothing(S.legendre_bands)
     @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
-    @test_throws ArgumentError SpectralTransform(spectrum; fourier_dft = true)
+    @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = 1)
+    @test_throws ArgumentError SpectralTransform(spectrum; legendre_bands = 1)
+
+    # the number of bands that Reactant uses by default grows with the truncation
+    (; DEFAULT_BANDS, DEFAULT_BANDS_ABOVE, default_bands) = SpeedyTransforms
+    @test default_bands(spectrum) == 1
+    for (truncation, bands) in DEFAULT_BANDS
+        @test default_bands(Spectrum(; truncation)) == bands
+    end
+    @test default_bands(Spectrum(truncation = last(DEFAULT_BANDS).first + 1)) == DEFAULT_BANDS_ABOVE
 end
 
 @testset "Clear Fourier graph cache" begin
