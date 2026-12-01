@@ -68,7 +68,8 @@ Base revision: 4902675aa74e02305c255cfc69d3722e87675c20
   `fft_fourier_inverse`, `latitude_runs`), the keyword and field `fourier_dft`, `default_fourier_dft` and
   `DFT_MAX_TRUNCATION` (raised to 1024 the same morning). The DFT is the only Fourier transform on Reactant; its
   padded layout (`dft_bands = 0`) stays for grids with an odd number of longitudes on a ring. The default number
-  of bands is a table by truncation, `DEFAULT_BANDS = (128 => 1, 512 => 4, 1024 => 8)` and 16 above. Consequence
+  of bands is a table by truncation, `DEFAULT_BANDS = (128 => 1, 512 => 4)` and 16 above (first with 8 up to
+  T1024, changed after the time steps at T1024L8, see "DFT against FFTs at T1024"). Consequence
   (see "Known limitations"): the memory of the DFT matrices now limits the resolution on Reactant, and more bands
   can't lower it below the matrices without padding.
 - 2026-12-01: the user asked whether the banded Legendre transform could be used on the regular GPU architecture
@@ -360,7 +361,7 @@ Reactant:
   `SpeedyTransformsReactantExt.jl`.
 - `dft_bands::Integer`: the truncated DFT with the east-west symmetry of the rings in bands of latitude rings
   (0: all rings padded to the longest, as before). Default `default_dft_bands`: the number of `DEFAULT_BANDS`
-  (1 up to T128, 4 up to T512, 8 up to T1024, 16 above), 0 with an odd number of longitudes on a ring.
+  (1 up to T128, 4 up to T512, 16 above), 0 with an odd number of longitudes on a ring.
 - `legendre_bands::Integer`: the Legendre transform in bands of orders with the batch dimensions of the matrices
   last (0: one matrix of all orders, degrees and rings, as before). Default `default_legendre_bands`: the same
   numbers.
@@ -863,8 +864,24 @@ linear Legendre shortcut. The transform on the CPU does the same in Float32 and 
 (`dev/roundtrip_drift_cpu.jl`: 4e-7 per round trip at T64, 3e-4 at T256, worst at the highest degree and
 orders around a third of the truncation).
 
-PENDING: the FFTs (the compilation of the transform alone takes more than 25 minutes at T512 with 768 FFTs per
-direction, against 49 s with the DFT) and the time steps at T1024L8.
+A time step of the `PrimitiveWetModel` at T1024L8 (20 steps per program, full precision, `dev/logs/dftfft-step-*`):
+
+| Bands (rings + orders) | Time step | Compiled in | Host memory of the job |
+| ---------------------- | --------- | ----------- | ---------------------- |
+| 4 + 4                  | 62.8 ms   | 2010 s      | 33 GB                  |
+| 8 + 8                  | 59.0 ms   | 2023 s      | 20 GB                  |
+| 16 + 16                | 55.4 ms   | 2042 s      | 12 GB                  |
+| 32 + 32                | 55.8 ms   | 2119 s      |                        |
+
+The model fits on the H100 with the DFT at T1024L8 and stays finite. Unlike at T512, more bands also pay in
+the time step here (6 % per doubling, as in the transform alone), and they cost nothing in the compilation.
+The default above T512 is therefore 16 bands (`DEFAULT_BANDS = (128 => 1, 512 => 4)`, `DEFAULT_BANDS_ABOVE =
+16`; it was 8 up to T1024 in the commit that removed the FFTs). 32 bands gain nothing more at T1024, neither
+in the time step nor in the transform alone (37.2 ms there and back against 36.5 ms with 16, and it compiles
+in 294 s instead of 154 s).
+
+The FFTs were not timed: the compilation of the transform alone at T512 with 768 FFTs per direction had not
+finished after more than an hour (49 s with the DFT), and the user removed the FFTs on Reactant in between.
 
 ### Bands of orders on the GPU architecture
 
@@ -893,9 +910,15 @@ sums around them). Times in ms, spectral → grid / grid → spectral:
   against Float64 for operands with a large mean, as on the CPU; 7.9e-5 with `FAST_MATH`, which is TF32;
   `dev/check_cublas_precision.jl` on an A40), so the precision problem of XLA's default doesn't carry over.
 - The polynomials of 4 bands (213 MB at T512) would replace the two copies the GPU architecture holds (405 MB).
+- Backend-agnostic with one call: `NNlib.batched_mul!` dispatches to `CUBLAS.gemm_strided_batched!` (CUDA),
+  `rocBLAS.gemm_batched!` (AMDGPU) and `MPS.matmul!` on 3D arrays (Metal, Float32) through NNlib's own
+  extensions (read in NNlib 0.9.60), with a loop of `mul!` over the batch as fallback for any other array. On
+  CUDA it is as fast as the direct call and gives the same result (A40, the shapes of a band at T512: 0.632
+  against 0.634 ms; the fallback 3.5 ms; `dev/probe_nnlib_batched_mul.jl`). On AMD and Apple GPUs it was not
+  run. The user asked for this: "no way to have it agnostic of the backend ... or with just minimal extra code?"
 - Not measured: the gathers into the layout of the bands and the sums around the products (their own kernels
-  without XLA to fuse them), the same with rocBLAS and on Metal, and whether cuBLAS calls can be recorded into
-  the CUDA graphs of the Fourier stage.
+  without XLA to fuse them), the products with rocBLAS and on Metal, and whether cuBLAS calls can be recorded
+  into the CUDA graphs of the Fourier stage.
 
 ### A cheaper Fourier stage: east-west symmetry and ring bands (`dft_bands`)
 
@@ -1197,8 +1220,8 @@ Frozen in `tree_hybrid5/`.
 
 ## Known limitations
 
-- Without the FFTs the memory of the DFT matrices limits the resolution on Reactant: 9.6 GB at T1024 with the
-  default 8 bands, 8 times that per doubling, so T2048 (71 GB with 16 bands) doesn't fit on a GPU with 80 GB.
+- Without the FFTs the memory of the DFT matrices limits the resolution on Reactant: 9.0 GB at T1024 with the
+  default 16 bands, 8 times that per doubling, so T2048 (71 GB with 16 bands) doesn't fit on a GPU with 80 GB.
   More bands only approach the matrices without any padding (8.4 GB at T1024, 66 GB at T2048). See "Future work"
   for halving it.
 - The `MatrixSpectralTransform` and the matrix products that XLA raises from loops still run in the default

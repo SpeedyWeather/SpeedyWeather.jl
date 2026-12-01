@@ -19,7 +19,6 @@ struct SpectralTransform{
         MatrixComplexType,          # <: ArrayType{Complex{NF}, 2},
         LowerTriangularArrayType,   # <: LowerTriangularArray{NF, 2, ArrayType{NF}, ...},
         ScratchType,                # <: ScratchMemory{ArrayComplexType, VectorComplexType},
-        GradientType,               # <: Gradients struct
         RFFTSerialType,             # <: Vector{<:AbstractFFTs.Plan}  (K=1, 1-D forward plans)
         BRFFTSerialType,            # <: Vector{<:AbstractFFTs.Plan}  (K=1, 1-D inverse plans)
         RFFTBatchedType,            # <: Dict{Int, <:Vector{<:AbstractFFTs.Plan}}  (K>1, 2-D forward)
@@ -108,7 +107,10 @@ struct SpectralTransform{
     eigenvalues::VectorType
     eigenvalues⁻¹::VectorType
 
-    gradients::GradientType                     # precomputed gradient and integration matrices
+    # precomputed gradient and integration matrices. Their type follows from the type parameters above and is
+    # spelled out instead of being a type parameter of its own, which keeps the name of the type short (see
+    # test/type_name_length.jl: Enzyme can't nest AD beyond 1024 characters)
+    gradients::Gradients{LowerTriangularArray{NF, 1, VectorType, SpectrumType, LowerTriangularArrays.ArrayDimensions.LM}}
 
     # GPU GRAPHS (CUDA graphs and HIP graphs; see SpeedyTransformsCUDAExt.jl /
     # SpeedyTransformsAMDGPUExt.jl) toggle for the GPU-graphs accelerated batched Fourier
@@ -161,7 +163,7 @@ of the largest spectral truncation (1-based `mmax`) and the number of bands up t
 beyond the last. Every band is a few more operations per transform, which costs more than its smaller
 matrices save while a time step is limited by the number of operations, not by their size: the higher the
 resolution, the more bands pay."""
-const DEFAULT_BANDS = (128 => 1, 512 => 4, 1024 => 8)
+const DEFAULT_BANDS = (128 => 1, 512 => 4)
 const DEFAULT_BANDS_ABOVE = 16
 
 """$(TYPEDSIGNATURES)
@@ -389,7 +391,6 @@ function SpectralTransform(
         array_type(architecture, Complex{NF}, 2),
         typeof(legendre_polynomials),
         typeof(scratch_memory),
-        typeof(gradients),
         typeof(rfft_plan_serial),
         typeof(brfft_plan_serial),
         typeof(rfft_plans_batched),

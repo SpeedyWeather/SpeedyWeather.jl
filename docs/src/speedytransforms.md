@@ -624,7 +624,7 @@ multiplication. On a full grid all rings have the same length and there is only 
 
 Both are controlled by the keyword `dft_bands`, the largest number of bands: 1 uses the symmetry only,
 0 is the padded transform without the symmetry. By default the number of bands grows with the resolution:
-1 up to T128, 4 up to T512, 8 up to T1024 and 16 above (`SpeedyTransforms.DEFAULT_BANDS`,
+1 up to T128, 4 up to T512 and 16 above (`SpeedyTransforms.DEFAULT_BANDS`,
 `SpeedyTransforms.default_dft_bands`).
 
 ```julia
@@ -666,7 +666,7 @@ octahedral Gaussian grid the highest orders only exist on a third of the rings. 
 `legendre_bands` the orders are therefore grouped into that many bands of consecutive orders. A band only
 holds the degrees of its lowest order and the rings that have its lowest order, and is one batched matrix
 multiplication per direction. By default there are as many bands of orders as of rings (1 up to T128, 4 up
-to T512, 8 up to T1024, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the same work as
+to T512, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the same work as
 the padded layout with the matrices arranged as XLA wants them.
 
 ```julia
@@ -710,13 +710,14 @@ bands, with TF32 and in full precision:
 | T512       | 7.4 ms       | 14.4 ms                | 3.8 ms        | 6.4 ms                |
 
 (one band each at T128, four each at T256 and T512, the defaults). At T1024 the transform in bands and in
-full precision takes 41.6 ms with four bands each, 38.3 ms with eight (the default) and 36.5 ms with
-sixteen. In the time step of a model the gain is smaller.
+full precision takes 41.6 ms with four bands each, 38.3 ms with eight and 36.5 ms with sixteen (the
+default). In the time step of a model the gain is smaller.
 The matrices don't change in the time loop, so XLA rearranges them once before the loop and only the
 smaller matrices of the bands save time. For the `PrimitiveWetModel` a time step in full precision with
 bands takes 0.78 ms at T128 with 8 layers, 2.43 ms at T256 with 8 layers and 36.5 ms at T512 with 24
 layers. That is 5%, 20% and 30% less than in full precision with the padded layouts, and 12%, 7% and 4%
-more than with TF32 in the padded layouts (the default before the bands).
+more than with TF32 in the padded layouts (the default before the bands). At T1024 with 8 layers a time
+step takes 62.8 ms with four bands of each, 59.0 ms with eight and 55.4 ms with sixteen, the default there.
 
 ## Functions and type index
 

@@ -139,7 +139,7 @@ the rest of the time step:
 - The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
   Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
   similar length (see [Truncated discrete Fourier transform on Reactant](@ref)). Its matrices need
-  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.6 GB at T1024
+  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.0 GB at T1024
   in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
   on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
   into many separately launched kernels, one FFT per latitude on a reduced grid.
