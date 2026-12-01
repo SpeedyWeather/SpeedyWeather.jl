@@ -43,6 +43,9 @@ function _legendre!(
         S::SpectralTransform;                   # precomputed transform
         unscale_coslat::Bool = false,           # unscale by cosine of latitude on the fly?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(g_north, g_south, specs, S, unscale_coslat)
+
     (; nlat_half) = S.grid                  # dimensions
     (; lmax, mmax) = S.spectrum            # 1-based max degree l, order m of spherical harmonics
     (; legendre_polynomials) = S            # precomputed Legendre polynomials
@@ -136,6 +139,9 @@ function _legendre!(                        # GRID TO SPECTRAL
         S::SpectralTransform;                   # precomputed transform
         add::Bool = false,                      # accumulate onto `specs` instead of overwriting it?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(specs, f_north, f_south, S, add)
+
     (; nlat) = S                            # dimensions
     (; nlat_half) = S.grid
     (; lmax, mmax) = S.spectrum             # 1-based max degree l, order m of spherical harmonics
@@ -200,12 +206,6 @@ multiply per direction, see SpeedyTransformsReactantExt). Not used on other arch
 vector there."""
 dense_legendre_polynomials(architecture::AbstractArchitecture, legendre_polynomials::LowerTriangularArray, mmax_truncation) =
     on_architecture(architecture, zeros(eltype(legendre_polynomials), 0))
-
-"""$(TYPEDSIGNATURES)
-Matrices of the Legendre transform in `legendre_bands` bands of orders, only implemented on Reactant, see
-SpeedyTransformsReactantExt."""
-legendre_band_matrices(architecture::AbstractArchitecture, legendre_polynomials, mmax_truncation, legendre_bands) =
-    throw(ArgumentError("legendre_bands > 0 is only implemented for ReactantDevice, not $architecture."))
 
 """
 $(TYPEDSIGNATURES)

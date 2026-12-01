@@ -17,9 +17,16 @@ nbytes(A::AbstractArray) = length(A) * sizeof(eltype(A))
 nbytes(::Nothing) = 0
 # of the matrices of a transform in bands: all fields that are tuples of arrays
 nbytes(bands::NamedTuple) = sum(nbytes, Iterators.flatten(matrices for matrices in values(bands) if matrices isa Tuple); init = 0)
+# of the Legendre transform in bands of orders: the matrices, the scratch memory of its kernels is counted
+# with the scratch memory
+nbytes(bands::LegendreBands) = sum(nbytes, bands.polynomials; init = 0)
 # "in 1 band of rings", "in 4 bands of orders", nothing without bands
 bands_string(::Nothing, of::String) = ""
-bands_string(bands::NamedTuple, of::String) = (n = length(bands.bands); " in $n band$(n == 1 ? "" : "s") of $of")
+bands_string(bands::Union{NamedTuple, LegendreBands}, of::String) = (n = length(bands.bands); " in $n band$(n == 1 ? "" : "s") of $of")
+# scratch memory of the kernels of the Legendre transform in bands of orders
+scratch_nbytes(::Nothing) = 0
+scratch_nbytes(bands::LegendreBands) = scratch_nbytes(bands.workspace)
+scratch_nbytes(workspace::LegendreBandsWorkspace) = nbytes(workspace.operands) + nbytes(workspace.results)
 
 function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
     (; spectrum, grid, nlayers, architecture) = S
@@ -39,7 +46,8 @@ function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
         nbytes(S.scratch_memory.north) +      # add all scratch_memories
             nbytes(S.scratch_memory.south) +
             nbytes(S.scratch_memory.column.north) +
-            nbytes(S.scratch_memory.column.south)
+            nbytes(S.scratch_memory.column.south) +
+            scratch_nbytes(S.legendre_bands)
     )
 
     dealias = get_dealiasing(mmax, nlat_half)

@@ -1,6 +1,6 @@
 # TF32 or Float32 in the Reactant spectral transform: can a TF32-based transform match Float32?
 
-> Status: **in progress**. Measurements at T128L8 and T256L8 are done, the confirmation runs at T512L24 are running; the options are implemented but uncommitted, and which of them go into a pull request is to be decided (see "Where this stands").
+> Status: **completed**. Implemented in pull request #1450 (transform in bands, matrix products in full precision by default, no FFTs on Reactant); all measurements are in, the T512L24 run with the final defaults was stopped by the user after two of ten years (see "T512L24 (phase 4)").
 
 Date of initial draft: 2026-11-30
 
@@ -808,6 +808,7 @@ mean surface air temperature [°C] per year, state of 2026-12-01:
 | Reactant, TF32 | 13.87 | 15.67 | 16.54 | 17.05 | 17.35 | 17.48 | 17.69 | 17.68 | 17.81 | 17.87 |
 | Hybrid, 1 order (`t512l24_hybrid1`, stopped after 6 years) | 13.26 | 13.84 | 14.16 | 14.41 | 14.49 | 14.53 | | | | |
 | Hybrid, 8 orders + Float32 inverse (`t512l24_hybrid8i`) | 13.15 | 13.80 | 14.18 | 14.38 | | | | | | |
+| Final defaults (`t512l24_default`, stopped in year 3) | 13.11 | 13.73 | | | | | | | | |
 
 - TF32 is 3 K warmer from the fourth year on, with 28 % more water vapour (36.7 against 28.6 kg/m²), 19 % more
   precipitation and a mean sea-level pressure 12.2 hPa lower.
@@ -816,7 +817,22 @@ mean surface air temperature [°C] per year, state of 2026-12-01:
   run can't resolve a warming of 0.1 K; the warming of the hybrid with one order of +0.19 K at T256L8 is not
   several times larger at T512L24, as the growth from T128L8 to T256L8 suggested.
 - The run with the final defaults (`t512l24_default`, Slurm 3695020: full precision, four bands of rings and of
-  orders) started on 2026-12-01. PENDING: its comparison with the Float32 runs.
+  orders) was stopped by the user on 2026-12-01 in its third year (9.1 and 9.7 SYPD with 6-hourly output, no
+  NaNs). Its two complete years, both still spin-up, are with the Float32 runs and not with TF32:
+
+  | Global mean, year 1 / year 2 | CUDA.jl, Float32 | Reactant, Float32 | Final defaults | Reactant, TF32 |
+  |---|---|---|---|---|
+  | Surface air temperature [°C] | 13.16 / 13.88 | 13.12 / 13.86 | 13.11 / 13.73 | 13.87 / 15.67 |
+  | Water vapour column [kg/m²] | 24.23 / 27.08 | 24.22 / 27.04 | 24.08 / 26.83 | 25.90 / 31.79 |
+  | Precipitation [mm/day] | 2.70 / 2.80 | 2.70 / 2.80 | 2.69 / 2.77 | 2.93 / 3.23 |
+  | Mean sea-level pressure [hPa] | 1001.49 / 1001.36 | 1001.50 / 1001.36 | 1001.49 / 1001.37 | 989.55 / 989.25 |
+
+  The pressure agrees to 0.01 hPa (TF32: 12 hPa lower). In the second year the run is 0.13 to 0.15 K colder and
+  has 0.2 kg/m² less water vapour than the two Float32 runs, which agree to 0.02 K in that year and differ by up
+  to 0.17 K in later years; the two hybrids are 0.02 to 0.08 K below them in the second year. One run and two
+  years of spin-up can't tell whether that is the different trajectory of another rounding or a small offset;
+  the years 3 to 6 that the other runs were compared on were not run. The run can be continued from the restart
+  file of its second year.
 
 ### Memory of the DFT at high resolution
 

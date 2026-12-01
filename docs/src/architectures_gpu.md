@@ -72,6 +72,35 @@ cached; after many re-initializations the cache is full (`SpeedyTransforms.MAX_G
 direction and transform size) and transforms on new buffers run without graphs, which is correct but
 slower. `SpeedyTransforms.clear_fourier_graph_cache!()` empties the cache.
 
+## Legendre transform in bands of orders on GPUs
+
+The Legendre transform of the `SpectralTransform` runs on GPUs as one kernel per direction, with one
+thread per latitude ring, order and layer. With the keyword `legendre_bands` it is instead a few batched
+matrix multiplications of the GPU's BLAS library (cuBLAS, rocBLAS or Metal Performance Shaders, called
+through `NNlib.batched_mul!`), one per band of consecutive orders, see
+[Legendre transform in bands of orders](@ref legendre_bands). A matrix multiplication reads the Legendre
+polynomials once for all layers, which makes the Legendre transform several times faster at high
+resolution: on an Nvidia H100 a transform there and back of 73 layers takes 5.6 instead of 7.0 ms at T256,
+15 instead of 28 ms at T512 and 44 instead of 150 ms at T1024. A `PrimitiveWetModel` with 8 layers then
+runs at 89 instead of 78 simulated years per day at T256 and at 17 instead of 11 at T512, with 24 layers
+at 65 instead of 49 and at 11 instead of 5.7.
+
+As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
+
+- On **CUDA** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16 above). Below T128
+  the kernels without bands are faster.
+- On **AMDGPU** and **Metal** the bands are implemented but have not been measured, so the kernels without
+  bands stay the default. Pass `legendre_bands` to try them.
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands
+model = PrimitiveWetModel(spectral_grid; spectral_transform)
+```
+
+The bands need scratch memory for the operands and results of the matrix multiplications, proportional
+to the number of layers (271 MB at T512 for 73 layers), and less memory for the Legendre polynomials than
+the kernels without bands (213 instead of 405 MB at T512).
+
 ## Architectures Utilities 
 
 In order to easily transfer our structures between CPU (e.g. for plotting and output) and GPU,

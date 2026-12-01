@@ -11,7 +11,8 @@ import SpeedyWeatherInternals.Architectures: ReactantDevice, CPU, on_architectur
 import SpeedyWeatherInternals.Utils: @maybe_jit
 
 import SpeedyTransforms: SpectralTransform, ScratchMemory, plan_FFTs, dense_legendre_polynomials,
-    dense_fourier_matrices, fourier_band_matrices, legendre_band_matrices, _transform_grid!, _transform_spec!
+    dense_fourier_matrices, fourier_band_matrices, _transform_grid!, _transform_spec!
+import SpeedyTransforms: dense_position, dense_lhalf, band_indices     # layouts shared with the other architectures
 
 # Note this code is only used for Reactant. Reactant XLA compiliation includes a lot of optimisations 
 # that e.g. eliminate allocations (and in this case here for example the need for explicit scratch 
@@ -71,11 +72,8 @@ plan_FFTs(
     scratch_memory_north::AbstractArray, rings, nlons::Vector{<:Int},
 ) = (nothing, nothing, nothing, nothing)
 
-# DENSE LAYOUT, see the comment above. Degree index l' = l - m + 1 within the column of order m
-# (1-based), split by parity p = 1 (l' odd, 0-based even degree l-m) or 2 (l' even) into
-# l' = 2(i - 1) + p, i = 1..lhalf with lhalf = ceil(lmax / 2).
-dense_position(l::Integer, m::Integer) = (lprime = l - m + 1; (2 - isodd(lprime), (lprime + 1) ÷ 2))
-dense_lhalf(lmax::Integer) = (lmax + 1) ÷ 2
+# DENSE LAYOUT, see the comment above: `dense_position` and `dense_lhalf` of legendre_bands.jl split the
+# degrees of an order by parity
 
 """$(TYPEDSIGNATURES)
 Index maps between the packed lower-triangular coefficients (lm) and the dense (parity, order,
@@ -266,87 +264,22 @@ end
 # =====================================================================================
 # LEGENDRE IN BANDS OF ORDERS (legendre_bands > 0)
 #
-# The dense layout above pads every order to all degrees and all rings. But an order m only has the degrees
-# l >= m, half of the (order, degree) pairs are zero, and so are the orders beyond the Legendre shortcut of a
-# ring (on reduced grids the rings near the poles only resolve the lowest orders). The orders are therefore
-# grouped into `legendre_bands` bands of consecutive orders, each with only the degrees l >= its lowest order
-# and the rings that have its lowest order, one batched matrix multiply per band and direction. The batch
-# dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the comment at
-# the top. Both directions use the same matrix of a band, P (ring, degree, order, parity):
+# The dense layout above pads every order to all degrees and all rings. In `legendre_bands` bands of
+# consecutive orders, each with only the degrees l >= its lowest order and the rings that have its lowest
+# order, the transform is one batched matrix multiply per band and direction, see the comment at the top of
+# `src/legendre_bands.jl`. The bands, their matrices P (ring, degree, order, parity) and the index maps
+# (`S.legendre_bands`, `band_indices`) are built there for all architectures; here they are used in traced
+# array operations:
 #
 #   spectral → grid: P * coefficients (degree, order, parity, real/imaginary, K), summed over the degrees
 #   grid → spectral: P * rings (ring, order, parity, real/imaginary, K), summed over the rings
 #
 # (a copy with ring and degree swapped for the second is 5 % faster in that product, not worth the memory).
-# One band is the dense layout with the batch dimensions last. Every band more is three kernels more per
-# time step of a model, which costs more than its smaller matrices save at low resolution, see
-# `default_legendre_bands`.
+# The batch dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the
+# comment at the top. One band is the dense layout with the batch dimensions last. Every band more is three
+# kernels more per time step of a model, which costs more than its smaller matrices save at low resolution,
+# see `default_legendre_bands`.
 # =====================================================================================
-
-"""$(TYPEDSIGNATURES)
-Bands of consecutive orders for the Legendre transform: about `nbands` bands of equal numbers of orders,
-each `(; orders, ndegrees, rings)` with its orders (1-based), the number of degrees per parity of its lowest
-order (l = m..lmax) and the rings from the first that has its lowest order (Legendre shortcut
-`mmax_truncation`, 0-based highest order per ring) to the equator."""
-function order_bands(spectrum::AbstractSpectrum, mmax_truncation::AbstractVector{<:Integer}, nbands::Integer)
-    (; lmax, mmax) = spectrum
-    nlat_half = length(mmax_truncation)
-    edges = unique(round.(Int, range(0, mmax; length = min(nbands, mmax) + 1)))
-    return map(1:(length(edges) - 1)) do b
-        orders = (edges[b] + 1):edges[b + 1]
-        first_ring = something(findfirst(>=(first(orders) - 1), mmax_truncation), nlat_half)
-        (; orders, ndegrees = dense_lhalf(lmax - first(orders) + 1), rings = first_ring:nlat_half)
-    end
-end
-
-"""$(TYPEDSIGNATURES)
-Matrices of the Legendre transform in bands of orders (see the comment above): the `bands` of `order_bands`
-and per band the `polynomials` (ring, degree, order, parity), flattened, zero outside the lower triangle and
-where the Legendre shortcut `mmax_truncation` skips an order on a ring."""
-function legendre_band_matrices(
-        architecture::ReactantDevice,
-        legendre_polynomials::LowerTriangularArray,
-        mmax_truncation::AbstractVector{<:Integer},
-        legendre_bands::Integer,
-    )
-    (; spectrum) = legendre_polynomials
-    polynomials = on_architecture(CPU(), legendre_polynomials.data)    # (lm, j)
-    bands = order_bands(spectrum, mmax_truncation, legendre_bands)
-    first_harmonics = first_harmonic_of_order(spectrum)
-    matrices = map(bands) do (; orders, ndegrees, rings)
-        P = zeros(eltype(polynomials), length(rings), ndegrees, length(orders), 2)
-        for (mb, m) in enumerate(orders), l in m:spectrum.lmax, (jb, j) in enumerate(rings)
-            m - 1 > mmax_truncation[j] && continue          # Legendre shortcut: ring j doesn't have the order m
-            p, i = dense_position(l, m)
-            P[jb, i, mb, p] = polynomials[first_harmonics[m] + l - m, j]
-        end
-        on_architecture(architecture, vec(P))
-    end
-    return (; bands, polynomials = Tuple(matrices))
-end
-
-# index of the first harmonic (l = m) of every order m in the packed lower-triangular coefficients
-first_harmonic_of_order(spectrum::AbstractSpectrum) = cumsum([1; [spectrum.lmax - m + 1 for m in 1:(spectrum.mmax - 1)]])
-
-"""$(TYPEDSIGNATURES)
-Index maps of a band of orders between the packed lower-triangular coefficients (lm) and the layouts of its
-matrix products, as linear indices (Julia arrays, constants in the traced program): `lm_of_dense` for
-the (degree, order, parity) operand of the inverse transform (`nharmonics + 1`, a zero row, for the padding)
-and `dense_of_lm`, the position of every harmonic of the band in the (order, parity, degree) result of the
-forward transform."""
-function band_indices(spectrum::AbstractSpectrum, band)
-    nharmonics = LowerTriangularArrays.nonzeros(spectrum)
-    first_harmonics = first_harmonic_of_order(spectrum)
-    lm_of_dense = fill(nharmonics + 1, band.ndegrees, length(band.orders), 2)
-    dense = LinearIndices((length(band.orders), 2, band.ndegrees))
-    dense_of_lm = Int[]
-    for (mb, m) in enumerate(band.orders), l in m:spectrum.lmax
-        p, i = dense_position(l, m)
-        lm_of_dense[i, mb, p] = first_harmonics[m] + l - m
-        push!(dense_of_lm, dense[mb, p, i])
-    end
-    return vec(lm_of_dense), dense_of_lm
-end
 
 """$(TYPEDSIGNATURES)
 Inverse Legendre transform in bands of orders (see the comment above), the interface of `legendre_inverse`:

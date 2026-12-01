@@ -511,6 +511,77 @@ spectral_grid = SpectralGrid(truncation=64, nlayers=8)
 MatrixSpectralTransform(spectral_grid)
 ```
 
+## [Legendre transform in bands of orders](@id legendre_bands)
+
+For one order ``m`` the Legendre transform is a matrix multiplication: the Legendre polynomials of that
+order, a matrix (ring, degree), times the spectral coefficients (degree, layer) in the synthesis, or its
+transpose times the Fourier coefficients of the rings (ring, layer) in the analysis, for even and odd
+``l - m`` separately (the north-south symmetry, see [Synthesis](@ref synthesis)). The matrix is the same for
+all layers. By default the `SpectralTransform` computes these sums in loops on the CPU, and on GPUs in a
+kernel with one thread per ring, order and layer, which reads the polynomials again for every layer.
+
+With the keyword `legendre_bands` the Legendre transform is instead a batched matrix multiplication,
+batched over the orders and the parity, which reads the polynomials once for all layers. Padded to all
+degrees and all rings half of these matrices would be zero, as an order ``m`` only has the degrees
+``l \geq m``. And a ring with ``N_j`` points only has the orders up to ``N_j / 2`` (the linear Legendre
+shortcut, the default of `LegendreShortcut`): on the octahedral Gaussian grid the highest orders only
+exist on a third of the rings. The orders are therefore grouped into `legendre_bands` bands of consecutive
+orders. A band only holds the degrees of its lowest order and the rings that have its lowest order, and is
+one batched matrix multiplication per direction.
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)
+model = PrimitiveWetModel(spectral_grid; spectral_transform)
+```
+
+`legendre_bands = 0` is the Legendre transform without bands. The results only differ in rounding. The
+default depends on the architecture (`SpeedyTransforms.default_legendre_bands`):
+
+| Architecture           | Default number of bands                                | Matrix multiplication by  |
+| ---------------------- | ------------------------------------------------------ | ------------------------- |
+| CPU                    | 0 (loops)                                              | BLAS                      |
+| GPU with CUDA          | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | cuBLAS                    |
+| GPU with AMDGPU, Metal | 0 (kernels without bands), not measured there yet      | rocBLAS, MPSGraph         |
+| Reactant               | 1 up to T128, 4 up to T512, 16 above                   | XLA                       |
+
+The bands, their matrices and the index maps between the coefficients and the matrices are the same on all
+architectures (`SpeedyTransforms.LegendreBands`), only the way they are executed differs. On GPUs the
+matrix multiplication is the batched one of the backend, called through `NNlib.batched_mul!`, with kernels
+around it that sort the coefficients into the bands and combine the results to the northern and southern
+rings. On Reactant the same matrices are used in array operations that XLA compiles, see
+[Bands of orders in the Legendre transform](@ref). On the CPU the bands exist for testing; they have not
+been evaluated for speed there.
+
+On an Nvidia H100 a transform from spectral to grid and back of 73 layers (what a `PrimitiveWetModel` with 8
+layers transforms at once) takes, with the kernels without bands and with the default number of bands:
+
+| Truncation | Without bands | In bands | of that Legendre, without bands | of that Legendre, in bands |
+| ---------- | ------------- | -------- | ------------------------------- | -------------------------- |
+| T128       | 2.23 ms       | 2.14 ms  | 0.22 ms                         | 0.15 ms                    |
+| T256       | 6.95 ms       | 5.56 ms  | 1.84 ms                         | 0.52 ms                    |
+| T512       | 27.9 ms       | 15.1 ms  | 15.1 ms                         | 2.3 ms                     |
+| T1024      | 149.8 ms      | 44.0 ms  | 116.3 ms                        | 10.6 ms                    |
+
+The gain grows with the resolution and with the number of layers; for a single layer the bands are as fast
+as the kernels. Below T128 the three kernel launches of the bands cost more than the one launch without
+them (6% of the transform at T32), hence the default of no bands there. With the Legendre transform in
+bands the Fourier transform is most of the transform (85% at T512).
+
+A time step of the `PrimitiveWetModel` is shorter by 4% at T128, 13% at T256 and 32% at T512 with 8 layers,
+and by 6%, 24% and 48% with 24 layers: 434 instead of 417 simulated years per day at T128, 89 instead of 78
+at T256 and 17 instead of 11 at T512 with 8 layers, and 11 instead of 5.7 at T512 with 24 layers.
+
+The matrices of the bands replace the Legendre polynomials (on GPUs two copies of them), so they need the
+same memory with one band and less with more. The operands and results of the matrix multiplications are
+additional scratch memory, proportional to the number of layers:
+
+| Truncation | Polynomials without bands (GPU) | Matrices of the bands | Scratch memory of the bands, 73 layers |
+| ---------- | ------------------------------- | --------------------- | -------------------------------------- |
+| T128       | 6 MB                            | 6 MB (1 band)         | 24 MB                                  |
+| T256       | 51 MB                           | 27 MB (4 bands)       | 68 MB                                  |
+| T512       | 405 MB                          | 213 MB (4 bands)      | 271 MB                                 |
+| T1024      | 3.2 GB                          | 1.4 GB (16 bands)     | 964 MB                                 |
+
 ## Truncated discrete Fourier transform on Reactant
 
 On Reactant (see [Reactant Support](@ref)) the Fourier transform of the `SpectralTransform` is not a fast
@@ -657,17 +728,13 @@ to about T1400 with a model next to them.
 
 ### Bands of orders in the Legendre transform
 
-On Reactant the Legendre transform is a batched matrix multiplication too, with one matrix of Legendre
-polynomials per order ``m`` and per parity of ``l - m`` (the north-south symmetry, see
-[Synthesis](@ref synthesis)). Padded to all degrees and all rings (`legendre_bands = 0`) half of these
-matrices is zero, as an order ``m`` only has the degrees ``l \geq m``. And a ring with ``N_j`` points only
-has the orders up to ``N_j / 2`` (the linear Legendre shortcut, the default of `LegendreShortcut`): on the
-octahedral Gaussian grid the highest orders only exist on a third of the rings. With the keyword
-`legendre_bands` the orders are therefore grouped into that many bands of consecutive orders. A band only
-holds the degrees of its lowest order and the rings that have its lowest order, and is one batched matrix
-multiplication per direction. By default there are as many bands of orders as of rings (1 up to T128, 4 up
-to T512, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the same work as
-the padded layout with the matrices arranged as XLA wants them.
+On Reactant the Legendre transform is always a batched matrix multiplication, with one matrix of Legendre
+polynomials per order ``m`` and per parity of ``l - m``: in bands of consecutive orders, with the same
+bands and matrices as on the other architectures (see
+[Legendre transform in bands of orders](@ref legendre_bands)), or with `legendre_bands = 0` padded to all
+degrees and all rings, where half of the matrices is zero. By default there are as many bands of orders as
+of rings (1 up to T128, 4 up to T512, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the
+same work as the padded layout with the matrices arranged as XLA wants them.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; dft_bands = 4, legendre_bands = 4)

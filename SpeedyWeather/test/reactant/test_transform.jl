@@ -295,7 +295,12 @@ end
     S_cpu = SpectralTransform(spectral_grid_cpu)
     @test isnothing(S_cpu.dft_bands) && isnothing(S_cpu.legendre_bands)
     @test_throws ArgumentError SpectralTransform(spectral_grid_cpu; dft_bands = 2)                     # only on Reactant
-    @test_throws ArgumentError SpectralTransform(spectral_grid_cpu; legendre_bands = 2)
+    # the Legendre transform in bands of orders has the same bands and matrices on every architecture, on
+    # Reactant without the index tables and scratch memory of the kernels
+    S_bands, S_cpu_bands = SpectralTransform(spectral_grid; legendre_bands = 4), SpectralTransform(spectral_grid_cpu; legendre_bands = 4)
+    @test S_bands.legendre_bands.bands == S_cpu_bands.legendre_bands.bands
+    @test all(Array(P) == P_cpu for (P, P_cpu) in zip(S_bands.legendre_bands.polynomials, S_cpu_bands.legendre_bands.polynomials))
+    @test isnothing(S_bands.legendre_bands.workspace) && !isnothing(S_cpu_bands.legendre_bands.workspace)
     @test_throws MethodError SpectralTransform(spectral_grid; fourier_dft = false)                     # no FFTs on Reactant
     @test_throws ArgumentError SpectralTransform(spectral_grid; legendre_bands = -1)
 

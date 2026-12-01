@@ -24,6 +24,19 @@
     end
 end
 
+@testset "GPU PrimitiveWetModel (Legendre transform in bands of orders)" begin
+    # the Legendre transform as batched matrix products per band of orders (`legendre_bands`) in a model:
+    # transforms of all batch sizes of a time step, on the variables that are views into their fused parents
+    spectral_grid = SpectralGrid(truncation = 33, nlayers = 8, architecture = SpeedyWeather.GPU())
+    spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 2)
+    @test length(spectral_transform.legendre_bands.bands) == 2
+    model = PrimitiveWetModel(spectral_grid; spectral_transform)
+    simulation = initialize!(model)
+    run!(simulation, steps = 3)
+    @test simulation.model.feedback.nans_detected == false
+    @test all(isfinite, on_architecture(SpeedyWeather.CPU(), simulation.variables.grid.temperature.data))
+end
+
 @testset "GPU PrimitiveWetModel (default construction, WhichTransform)" begin
     # No component overrides: at the default truncation this lets `WhichTransform`
     # pick `MatrixSpectralTransform` (as it does for any truncation <= 64 on GPU),
