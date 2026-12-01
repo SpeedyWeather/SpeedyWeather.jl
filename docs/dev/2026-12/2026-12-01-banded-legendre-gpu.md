@@ -1,6 +1,6 @@
 # Legendre transform in bands of orders on the GPU architectures, with NNlib
 
-> Status: **in progress**. Phases 1 to 3, the documentation and the changelog are done and tested on the CPU, on CUDA and on Reactant (see "Results"), as part of #1450; the user reviews and commits. Open: AMDGPU and Metal (only the CI can run them), the stored `gpu-nvidia` benchmarks (the user merges them).
+> Status: **in progress**. Phases 1 to 3, the documentation and the changelog are done and tested on the CPU, on CUDA, on Reactant and on Metal (an Apple M3, see "Results"), as part of #1450; the user reviews and commits. Open: AMDGPU (only the CI can run it), timings on Metal, the stored `gpu-nvidia` benchmarks (the user merges them).
 
 Date of initial draft: 2026-12-01
 
@@ -286,7 +286,8 @@ precision of the products to XLA):
    transform and of the `PrimitiveWetModel` pass on an A40 (201 tests); the accuracy was checked on the A40
    only, the H100 runs were timings and model runs.
 4. AMDGPU and Metal through the GPU tests in the CI (Buildkite for AMDGPU, `CI_Metal_GPU.yml`), opt-in there.
-   **Open**: the tests are written, they have not run on these backends.
+   **Metal done** locally on an Apple M3 (see "Accuracy"), not yet timed. **AMDGPU open**: the tests are
+   written, they have not run there.
 5. Documentation, changelog, new `gpu-nvidia` benchmarks. **Documentation** (not built locally) **and
    changelog done.** For the stored benchmarks a full `manual_benchmarking.jl gpu --hi-res` run on the final
    code was submitted (Slurm 3704029, results in `tree_v5/SpeedyWeather/benchmark/` of the work directory);
@@ -416,6 +417,13 @@ not used.
 - CUDA on an A40 (`dev/check_gpu.jl`, T32, three grids, Float32 and Float64, 1 and 4 bands and one band per
   order): largest
   difference to the CPU transform and to the kernels on the device 2.7 eps of the largest value.
+- Metal on an Apple M3 (10 GPU cores, macOS 15.7, Julia 1.12.7, Metal.jl 1.11.1, NNlib 0.9.60, without
+  `--check-bounds=yes`): `SpeedyWeather/test/GPU/spectral_transform.jl` passes (174 tests, of which 103
+  in the testset of the bands), as do the `PrimitiveWetModel` tests of `primitive_wet.jl` (the run with
+  `legendre_bands = 2` included). The matrices, operands and results of a band (`band_arrays`, also for
+  fewer layers than the transform has) are plain `MtlArray`s, so NNlib calls `MPS.matmul!` and not its
+  fallback with one product per order. NaN in the result buffer before a product (β = 0) doesn't survive
+  it, in a band at offset 0 or behind it.
 
 ### NNlib as a dependency
 
@@ -464,9 +472,8 @@ not used.
   kernels stay and the default depends on the truncation.
 - New scratch memory proportional to the number of columns: at T512 with 24 layers (217 columns) about 0.8
   GB, next to 1 GB of scratch memory for the Fourier transform today.
-- AMDGPU and Metal were only read in the source of NNlib. `rocBLAS.gemm_batched!` and `MPS.matmul!` may be
-  slower relative to the kernels than cuBLAS is, and the Metal path falls back to one product per order if
-  its operands are not plain arrays.
+- AMDGPU was only read in the source of NNlib, Metal is tested but not timed. `rocBLAS.gemm_batched!` and
+  `MPS.matmul!` may be slower relative to the kernels than cuBLAS is.
 - The timings of the banded stage in "Background" contain an emulation, not the kernels of this plan; those
   of the implementation are in "Results".
 - The scratch memory of the products is part of the `SpectralTransform` (as the work buffers of the GPU
