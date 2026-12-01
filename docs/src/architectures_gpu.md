@@ -87,10 +87,10 @@ at 65 instead of 49 and at 11 instead of 5.7.
 
 As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
 
-- On **CUDA** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16 above). Below T128
-  the kernels without bands are faster.
-- On **AMDGPU** and **Metal** the bands are implemented but have not been measured, so the kernels without
-  bands stay the default. Pass `legendre_bands` to try them.
+- On **CUDA** and **Metal** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16
+  above).
+- On **AMDGPU** the bands are implemented but have not been measured, so the kernels without bands stay the
+  default. Pass `legendre_bands` to try them.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands

@@ -541,7 +541,8 @@ default depends on the architecture (`SpeedyTransforms.default_legendre_bands`):
 | ---------------------- | ------------------------------------------------------ | ------------------------- |
 | CPU                    | 0 (loops)                                              | BLAS                      |
 | GPU with CUDA          | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | cuBLAS                    |
-| GPU with AMDGPU, Metal | 0 (kernels without bands), not measured there yet      | rocBLAS, MPSGraph         |
+| GPU with Metal         | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | MPSGraph                  |
+| GPU with AMDGPU        | 0 (kernels without bands), not measured there yet      | rocBLAS                   |
 | Reactant               | 1 up to T128, 4 up to T512, 16 above                   | XLA                       |
 
 The bands, their matrices and the index maps between the coefficients and the matrices are the same on all

@@ -171,7 +171,8 @@ const DEFAULT_BANDS_ABOVE = 16
 """Lowest spectral truncation (1-based `mmax`) from which the Legendre transform is in bands of orders by
 default on GPU backends that have them as default, see [`default_legendre_bands`](@ref). Below, the three
 kernel launches of the bands cost more than the one of the kernel without bands (on an Nvidia H100 with one
-band: 6% of a transform there and back at T32, 1.5% at T64, equal at T96, 4% faster at T128)."""
+band: 6% of a transform there and back at T32, 1.5% at T64, equal at T96, 4% faster at T128). On an Apple
+M3 (Metal) the Legendre stage in bands is faster from T128 on also with 8 layers."""
 const GPU_BANDS_MIN_TRUNCATION = 128
 
 """$(TYPEDSIGNATURES)
@@ -199,8 +200,9 @@ end
 Default value for the `legendre_bands` keyword of [`SpectralTransform`](@ref): the number of bands of
 orders of the Legendre transform as batched matrix products, 0 for the Legendre transform without bands.
 On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on Nvidia GPUs
-(CUDA) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on. Otherwise 0: loops on the CPU, one kernel per direction
-on GPUs at low resolution and on GPU backends where the bands have not been measured. As for
+(CUDA) and Apple GPUs (Metal) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on. Otherwise 0: loops on the CPU,
+one kernel per direction on GPUs at low resolution and on GPU backends where the bands have not been
+measured (AMDGPU). As for
 [`default_gpu_graphs`](@ref) the method for an architecture dispatches on its device, and the extension of
 a backend adds its method. Passing `legendre_bands` to `SpectralTransform` overrides this."""
 default_legendre_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum) =

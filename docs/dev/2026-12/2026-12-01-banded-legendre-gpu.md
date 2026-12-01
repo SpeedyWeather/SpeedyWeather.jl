@@ -1,6 +1,6 @@
 # Legendre transform in bands of orders on the GPU architectures, with NNlib
 
-> Status: **in progress**. Phases 1 to 3, the documentation and the changelog are done and tested on the CPU, on CUDA, on Reactant and on Metal (an Apple M3, see "Results"), as part of #1450; the user reviews and commits. Open: AMDGPU (only the CI can run it), timings on Metal, the stored `gpu-nvidia` benchmarks (the user merges them).
+> Status: **in progress**. Phases 1 to 3, the documentation and the changelog are done and tested on the CPU, on CUDA, on Reactant and on Metal (an Apple M3, see "Results"), bands the default on CUDA and Metal from T128 on, as part of #1450; the user reviews and commits. Open: AMDGPU (only the CI can run it), the stored `gpu-nvidia` benchmarks (the user merges them).
 
 Date of initial draft: 2026-12-01
 
@@ -49,6 +49,21 @@ Base revision: 4fa22d75dfb85eb7dde0e1bcc64261fce2d77533
 
   The change is part of #1450 (changelog line added), NNlib stays a dependency of SpeedyTransforms, and the
   user merges the new `gpu-nvidia` benchmarks into `SpeedyWeather/benchmark/README.md`.
+
+- 2026-12-01, Metal on the user's Apple M3:
+
+  > Test the banded legendre transform on Metal
+
+  > this also should be updated in the implementation and the docs that currently disable bands on Metal
+
+  > time Metal bands first
+
+  The GPU tests pass on Metal (see "Accuracy"). Timed on the M3 (see "Metal on an Apple M3" in "Results"):
+  the Legendre stage in bands is faster than the kernels from T128 on, so the bands are the default on
+  Metal as on CUDA (`default_legendre_bands(::MetalBackend, spectrum)` in `SpeedyTransformsMetalExt`, the
+  same rule as for CUDA). The docstrings, `docs/src/architectures_gpu.md`, `docs/src/speedytransforms.md`
+  and the test of the defaults in `SpeedyWeather/test/GPU/spectral_transform.jl` follow. AMDGPU stays
+  opt-in.
 
 ## Problem description
 
@@ -158,7 +173,7 @@ own extensions (read in NNlib 0.9.42 to 0.9.61):
 | ------- | ---- | ----------- |
 | CUDA | `CUBLAS.gemm_strided_batched!` | measured: 0.632 ms against 0.634 ms for the direct call, same result (A40, a band at T512) |
 | AMDGPU | `rocBLAS.gemm_batched!` | read in `NNlibAMDGPUExt`, not run |
-| Metal | `MPS.matmul!` on 3D arrays (Float16, Float32, operands plain `MtlArray`s) | read in `NNlibMetalExt`, not run |
+| Metal | `MPS.matmul!` on 3D arrays (Float16, Float32, operands plain `MtlArray`s) | read in `NNlibMetalExt`; later run on an Apple M3, the operands of the bands are plain `MtlArray`s |
 | any other array, CPU | a loop of `mul!` over the batch (`batched_mul_generic!`) | measured on CUDA: 3.5 ms for the same product |
 
 `batched_transpose(P)` becomes the transpose flag of the BLAS call, no copy. NNlib depends on Adapt, Atomix,
@@ -286,8 +301,9 @@ precision of the products to XLA):
    transform and of the `PrimitiveWetModel` pass on an A40 (201 tests); the accuracy was checked on the A40
    only, the H100 runs were timings and model runs.
 4. AMDGPU and Metal through the GPU tests in the CI (Buildkite for AMDGPU, `CI_Metal_GPU.yml`), opt-in there.
-   **Metal done** locally on an Apple M3 (see "Accuracy"), not yet timed. **AMDGPU open**: the tests are
-   written, they have not run there.
+   **Metal done** locally on an Apple M3: tests (see "Accuracy") and timings (see "Metal on an Apple M3"),
+   bands the default from T128 on as on CUDA. **AMDGPU open**: the tests are written, they have not run
+   there.
 5. Documentation, changelog, new `gpu-nvidia` benchmarks. **Documentation** (not built locally) **and
    changelog done.** For the stored benchmarks a full `manual_benchmarking.jl gpu --hi-res` run on the final
    code was submitted (Slurm 3704029, results in `tree_v5/SpeedyWeather/benchmark/` of the work directory);
@@ -472,8 +488,11 @@ not used.
   kernels stay and the default depends on the truncation.
 - New scratch memory proportional to the number of columns: at T512 with 24 layers (217 columns) about 0.8
   GB, next to 1 GB of scratch memory for the Fourier transform today.
-- AMDGPU was only read in the source of NNlib, Metal is tested but not timed. `rocBLAS.gemm_batched!` and
-  `MPS.matmul!` may be slower relative to the kernels than cuBLAS is.
+- AMDGPU was only read in the source of NNlib. `rocBLAS.gemm_batched!` may be slower relative to the kernels
+  than cuBLAS is.
+- On Metal the Fourier stage (without GPU graphs there) is 90 % or more of the transform, so the faster
+  Legendre stage in bands changes the transform as a whole by less than the noise of its timings on an M3.
+  The time step of a model on Metal was not timed.
 - The timings of the banded stage in "Background" contain an emulation, not the kernels of this plan; those
   of the implementation are in "Results".
 - The scratch memory of the products is part of the `SpectralTransform` (as the work buffers of the GPU
@@ -502,7 +521,7 @@ Not answered at the sign-off; what the implementation does is noted with each.
    extensions? Implemented as a hard dependency, see "NNlib as a dependency" for what it costs. Confirmed
    afterwards: it stays.
 2. Default on for CUDA above the measured truncation, opt-in on AMDGPU and Metal until measured there?
-   Implemented so: CUDA from T128 on.
+   Implemented so: CUDA from T128 on. Later Metal too, from T128 on, after tests and timings on an M3.
 3. Accept `legendre_bands > 0` on the CPU for the tests, without making it a default? Implemented so.
 4. Its own pull request on top of `mg/reactant-precision` once that is merged? Decided afterwards: part of
    #1450. The changes are in the working tree of `mg/reactant-precision`, the user reviews and commits them.

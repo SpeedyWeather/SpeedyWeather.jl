@@ -760,13 +760,13 @@ end
         @test on_architecture(cpu_arch, transform(field, S).data) ≈ transform(field_cpu, S_cpu).data rtol = rtol
     end
 
-    # by default in bands of orders only where they were measured to be faster: on CUDA from T128 on
+    # by default in bands of orders only where they were measured to be faster: on CUDA and Metal from T128 on
     @testset "default number of bands" begin
         (; default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION) = SpeedyTransforms
         gpu_arch = SpeedyWeather.GPU()
         for truncation in (32, GPU_BANDS_MIN_TRUNCATION, 256, 1024)
             spectrum = Spectrum(; truncation, architecture = gpu_arch)
-            bands = gpu_backend == :CUDA && truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
+            bands = gpu_backend in (:CUDA, :Metal) && truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
             @test default_legendre_bands(gpu_arch, spectrum) == bands
         end
         @test default_legendre_bands(gpu_arch, Spectrum(; truncation = 256, architecture = gpu_arch)) in (0, 4)
