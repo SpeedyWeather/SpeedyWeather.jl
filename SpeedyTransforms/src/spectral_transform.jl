@@ -19,6 +19,8 @@ struct SpectralTransform{
         MatrixComplexType,          # <: ArrayType{Complex{NF}, 2},
         LowerTriangularArrayType,   # <: LowerTriangularArray{NF, 2, ArrayType{NF}, ...},
         ScratchType,                # <: ScratchMemory{ArrayComplexType, VectorComplexType},
+        GradientMatrixType,         # <: LowerTriangularMatrix{NF}, the matrices of the Gradients struct (not the
+                                    # type of the struct: shorter type name, see test/type_name_length.jl)
         RFFTSerialType,             # <: Vector{<:AbstractFFTs.Plan}  (K=1, 1-D forward plans)
         BRFFTSerialType,            # <: Vector{<:AbstractFFTs.Plan}  (K=1, 1-D inverse plans)
         RFFTBatchedType,            # <: Dict{Int, <:Vector{<:AbstractFFTs.Plan}}  (K>1, 2-D forward)
@@ -107,10 +109,7 @@ struct SpectralTransform{
     eigenvalues::VectorType
     eigenvalues⁻¹::VectorType
 
-    # precomputed gradient and integration matrices. Their type follows from the type parameters above and is
-    # spelled out instead of being a type parameter of its own, which keeps the name of the type short (see
-    # test/type_name_length.jl: Enzyme can't nest AD beyond 1024 characters)
-    gradients::Gradients{LowerTriangularArray{NF, 1, VectorType, SpectrumType, LowerTriangularArrays.ArrayDimensions.LM}}
+    gradients::Gradients{GradientMatrixType}    # precomputed gradient and integration matrices
 
     # GPU GRAPHS (CUDA graphs and HIP graphs; see SpeedyTransformsCUDAExt.jl /
     # SpeedyTransformsAMDGPUExt.jl) toggle for the GPU-graphs accelerated batched Fourier
@@ -391,6 +390,7 @@ function SpectralTransform(
         array_type(architecture, Complex{NF}, 2),
         typeof(legendre_polynomials),
         typeof(scratch_memory),
+        typeof(gradients.grad_y1),
         typeof(rfft_plan_serial),
         typeof(brfft_plan_serial),
         typeof(rfft_plans_batched),
