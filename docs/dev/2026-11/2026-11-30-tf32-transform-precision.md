@@ -1192,14 +1192,18 @@ Frozen in `tree_hybrid5/`.
 
 ## Testing and verification
 
-- `SpeedyWeather/test/reactant/test_transform.jl` (Reactant CPU backend in CI): the transform in four layouts
-  (default, three bands of each, the layouts of before, FFTs) on five grids against the CPU transform, eagerly
+- `SpeedyWeather/test/reactant/test_transform.jl` (Reactant CPU backend in CI): the transform in three layouts
+  (default, three bands of each, the layouts of before) on five grids against the CPU transform, eagerly
   and compiled on views into a fused parent; the traced Fourier stages of the bands ring by ring against FFTW in
   Float64 and Float32; the whole transform in Float64 against FFTW to 1e-13; the structure of the bands and
   their defaults; `full_precision`: all matrix products of the compiled program carry
   `precision = [HIGHEST, HIGHEST]` or none does.
 - `SpeedyWeather/test/GPU/reactant.jl`: with the default transform the global mean and the grid-point values of
   a field with a large mean have Float32 accuracy on the GPU (they don't in TF32).
+- State of 2026-12-01 on the code without FFTs (Reactant CPU backend, environment as in the CI): the transform
+  tests pass with bounds checks (1935 tests), the unit group passes (2125 tests in 27 testsets, with the
+  differentiability tests) and so does the correctness group of CPU against Reactant for all models. The
+  testset of `SpeedyTransforms/test/spectral_transform.jl` on the defaults per architecture passes on the CPU.
 - The emulation was validated against the GPU (phase 1.1), the climate test against its controls (phase 3.3).
 - All timings on the H100 with one run per GPU, repeated, as in the benchmarks.
 - T512L24 with the final defaults against the Float32 runs of CUDA.jl and of Reactant in the layout of before
