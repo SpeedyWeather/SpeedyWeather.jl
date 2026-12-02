@@ -21,7 +21,7 @@ include(joinpath(@__DIR__, "benchmark_figures.jl"))
 const DOCS_PAGE_PATH = joinpath(@__DIR__, "src", "benchmarks.md")
 
 format_sypd_cell(s) = s < 10 ? string(round(s; digits = 1)) : string(round(Int, s))
-transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FFT"
+transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FT"
 
 function write_overview_table(io, all_results, labels)
     rows = Tuple{Int, Int, String}[]
@@ -34,7 +34,7 @@ function write_overview_table(io, all_results, labels)
             r in rows || push!(rows, r)
         end
     end
-    # LT+FFT (default) before MT (matrix) within the same (T, L) group.
+    # LT+FT (default) before MT (matrix) within the same (T, L) group.
     sort!(rows; by = r -> (r[1], r[2], r[3] == "default" ? 0 : 1))
 
     header = "| T | L | Transform | " * join(labels, " | ") * " |"
@@ -140,7 +140,7 @@ function generate_benchmarks_page()
 
         write(io, "## Overview: PrimitiveWet resolution across architectures\n\n")
         write(io, "Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, one column per architecture. ")
-        write(io, "Each (T, L) configuration is reported for both the standard Legendre transform and fast Fourier transform (LT+FFT) ")
+        write(io, "Each (T, L) configuration is reported for both the standard Legendre transform and Fourier transform (LT+FT) ")
         write(io, "and the single matrix transform (MT). ")
         write(io, "Empty cells (—) mean the architecture has either not been benchmarked yet or did not run that specific configuration. ")
         write(io, "The labels in the figures give the average grid spacing of each resolution in degrees.\n\n")
