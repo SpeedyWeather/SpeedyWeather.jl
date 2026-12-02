@@ -19,6 +19,18 @@ const DOCS_ASSETS_DIR = joinpath(@__DIR__, "src", "assets", "benchmarks")
 # Stable arch ordering — matches manual_benchmarking.jl
 const ARCH_ORDER = ["cpu-arm", "cpu-x86", "gpu-nvidia", "gpu-amd", "gpu-apple", "reactant-cpu", "reactant-nvidia-gpu", "reactant-amd-gpu", "reactant-tpu"]
 
+# Names of the architecture labels in the legend of the figure rendered by running this file,
+# passed as `architecture_names` to the figure functions. Labels without an entry are shown as they are.
+const ARCHITECTURE_NAMES = Dict(
+    "cpu-arm" => "ARM (Apple)",
+    "cpu-x86" => "x86 (AMD)",
+    "gpu-nvidia" => "Nvidia GPU",
+    "gpu-amd" => "AMD GPU",
+    "gpu-apple" => "Apple GPU",
+    "reactant-cpu" => "Reactant x86",
+    "reactant-nvidia-gpu" => "Reactant Nvidia GPU",
+)
+
 function sorted_arch_labels(results)
     known = filter(in(keys(results)), ARCH_ORDER)
     extra = sort!([k for k in keys(results) if !(k in ARCH_ORDER)])
@@ -60,9 +72,9 @@ end
 format_degrees(degrees) = degrees < 10 ? "$(round(degrees, sigdigits = 2))°" : "$(round(Int, degrees))°"
 
 # Each architecture contributes one line per spectral transform: the standard Legendre transform
-# and FFT (LT+FFT, solid circles) and the matrix transform (MT, dashed diamonds)
+# and Fourier transform (LT+FT, solid circles) and the matrix transform (MT, dashed diamonds)
 const TRANSFORM_STYLES = (
-    (transform = "default", short = "LT+FFT", marker = :circle, linestyle = :solid),
+    (transform = "default", short = "LT+FT", marker = :circle, linestyle = :solid),
     (transform = "matrix", short = "MT", marker = :diamond, linestyle = :dash),
 )
 
@@ -133,9 +145,13 @@ function plot_overview!(ax, all_results, labels, nlayers_target; fontsize = 12)
     return (; series, limits)
 end
 
-# One SYPD-vs-T figure for a given `nlayers_target`, as on the benchmarks page. Returns the
-# path saved to, or `nothing` if no architecture had data at that L.
-function write_overview_figure(all_results, labels, nlayers_target, png_path)
+# One SYPD-vs-T figure for a given `nlayers_target`, as on the benchmarks page. The legend shows
+# the architectures by their names in `architecture_names`, if they have one. Returns the path
+# saved to, or `nothing` if no architecture had data at that L.
+function write_overview_figure(
+        all_results, labels, nlayers_target, png_path;
+        architecture_names = Dict{String, String}(),
+    )
     fig = Figure(size = (980, 480))
     ax = Axis(
         fig[1, 1];
@@ -152,7 +168,7 @@ function write_overview_figure(all_results, labels, nlayers_target, png_path)
     Legend(
         fig[1, 2],
         [legend_element(s.color, s.style) for s in overview.series],
-        ["$(s.label) ($(s.style.short))" for s in overview.series];
+        ["$(get(architecture_names, s.label, s.label)) ($(s.style.short))" for s in overview.series];
         patchsize = (70, 15),
     )
     save(png_path, fig)
@@ -161,11 +177,12 @@ end
 
 # All L next to each other in one compact figure: the panels share both axes (only the left
 # one has y tick labels) and one legend underneath, which lists the architectures (colours)
-# and transforms (line styles) separately. Returns the path saved to, or `nothing` if there
-# was no data at all.
+# and transforms (line styles) separately, the architectures by their names in `architecture_names`
+# if they have one. Returns the path saved to, or `nothing` if there was no data at all.
 function write_overview_row_figure(
         all_results, labels, path;
         nlayers = overview_nlayers(all_results, labels),
+        architecture_names = Dict{String, String}(),
         size = (1200, 460),
     )
     fig = Figure(; size, figure_padding = (4, 12, 4, 4))
@@ -213,9 +230,9 @@ function write_overview_row_figure(
             [LineElement(color = color, linewidth = 3) for (_, color) in architectures],
             [legend_element(:gray30, style) for style in transforms],
         ],
-        [first.(architectures), [style.short for style in transforms]],
+        [[get(architecture_names, label, label) for (label, _) in architectures], [style.short for style in transforms]],
         ["Architecture", "Transform"];
-        orientation = :horizontal, titleposition = :left, framevisible = false,
+        orientation = :horizontal, titleposition = :left, framevisible = false, nbanks = 2,
         patchsize = (40, 12), padding = (0, 0, 0, 0),
     )
     rowgap!(fig.layout, 2, 6)
@@ -229,7 +246,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     isempty(results) && error("No benchmark results found in $BENCHMARK_RESULTS_PATH")
     path = isempty(ARGS) ? joinpath(DOCS_ASSETS_DIR, "primitivewet.png") : abspath(ARGS[1])
     mkpath(dirname(path))
-    saved = write_overview_row_figure(results, sorted_arch_labels(results), path)
+    saved = write_overview_row_figure(results, sorted_arch_labels(results), path; architecture_names = ARCHITECTURE_NAMES)
     saved === nothing && error("No PrimitiveWet resolution sweep in $BENCHMARK_RESULTS_PATH")
     @info "Saved $saved"
 end
