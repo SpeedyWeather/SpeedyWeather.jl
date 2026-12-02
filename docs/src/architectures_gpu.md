@@ -135,14 +135,12 @@ function instead for all transfer between devices. See also the [GPU](@ref) sect
 
 ## Multithreading 
 
-Our implementation of the model using KernelAbstractions.jl, also enables an easy multithreading
-of the model on CPU. As soon as you start Julia with more than one thread (e.g. `julia --threads 4`)
-SpeedyWeather will make use of all threads available. 
+For multithreaded CPU execution the Reactant version can be used on CPU (see below). By default it makes use of all CPU threads the Julia process is started with. 
 
 ## Reactant Support 
 
 !!! warning "Work in progress"
-    The Reactant support of SpeedyWeather.jl is still work in progress, incomplete and considered experimental.
+    The Reactant support of SpeedyWeather.jl is still work in progress and considered experimental.
 
 SpeedyWeather.jl is compatible with the MLIR/XLA optimizer Reactant.jl that enables to run an optimized OpenXLA
 accelearted version of our model (this is the same library that powers e.g. JAX numerics).
