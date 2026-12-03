@@ -1,3 +1,5 @@
+using NCDatasets: NCDataset
+
 @testset "Particle advection" begin
     @testset for Model in (
             BarotropicModel,
@@ -23,6 +25,11 @@
 
         simulation = initialize!(model)
         run!(simulation, period = Day(1))
+
+        NCDataset(joinpath(tmp_tracker_path, "particles.nc")) do ds
+            @test ds["lon"].attrib["units"] == "degrees_east"
+            @test ds["lat"].attrib["units"] == "degrees_north"
+        end
 
         for particle in simulation.variables.prognostic.particles
             @test SpeedyWeather.ismod(particle)
