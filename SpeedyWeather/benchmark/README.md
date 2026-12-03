@@ -51,33 +51,33 @@ Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution 
 
 | T | L | Transform | cpu-arm | cpu-x86 | gpu-nvidia | gpu-amd | reactant-cpu | reactant-nvidia-gpu |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 32 | 8 | LT+FFT | 1118 | 724 | 7617 | 3763 | 636 | 32066 |
-| 32 | 8 | MT | 774 | 736 | 7638 | 3696 | 591 | 20596 |
-| 43 | 8 | LT+FFT | 487 | 313 | 5741 | 2149 | 331 | 17300 |
-| 43 | 8 | MT | 265 | 291 | 5674 | 2830 | 264 | 16207 |
-| 64 | 8 | LT+FFT | 129 | 94 | 3279 | 828 | 117 | 8695 |
-| 64 | 8 | MT | 50 | 65 | 3277 | 826 | 75 | 7762 |
-| 86 | 8 | LT+FFT | 51 | 38 | 1265 | 246 | 53 | 5620 |
-| 86 | 8 | MT | 14 | 21 | 1272 | 245 | 27 | 2937 |
-| 86 | 16 | LT+FFT | 29 | 20 | 798 | 202 | 41 | 3062 |
-| 86 | 16 | MT | 8.0 | 13 | 799 | 150 | 22 | 1840 |
-| 86 | 24 | LT+FFT | 18 | 13 | 696 | 196 | 26 | 2173 |
-| 86 | 24 | MT | 5.9 | 9.0 | 696 | 108 | 15 | 1350 |
-| 128 | 8 | LT+FFT | 14 | 10 | 436 | 86 | 17 | 2048 |
+| 32 | 8 | LT+FFT | 1118 | 719 | 7617 | 3763 | 873 | 32066 |
+| 32 | 8 | MT | 774 | 474 | 7638 | 3696 | 833 | 20596 |
+| 43 | 8 | LT+FFT | 487 | 312 | 5741 | 2149 | 490 | 17300 |
+| 43 | 8 | MT | 265 | 148 | 5674 | 2830 | 387 | 16207 |
+| 64 | 8 | LT+FFT | 129 | 92 | 3279 | 828 | 180 | 8695 |
+| 64 | 8 | MT | 50 | 28 | 3277 | 826 | 123 | 7762 |
+| 86 | 8 | LT+FFT | 51 | 38 | 1265 | 246 | 81 | 5620 |
+| 86 | 8 | MT | 14 | 7.3 | 1272 | 245 | 46 | 2937 |
+| 86 | 16 | LT+FFT | 29 | 20 | 798 | 202 | 63 | 3062 |
+| 86 | 16 | MT | 8.0 | 4.8 | 799 | 150 | 36 | 1840 |
+| 86 | 24 | LT+FFT | 18 | 12 | 696 | 196 | 42 | 2173 |
+| 86 | 24 | MT | 5.9 | 3.4 | 696 | 108 | 27 | 1350 |
+| 128 | 8 | LT+FFT | 14 | 10 | 436 | 86 | 28 | 2048 |
 | 128 | 8 | MT | — | — | 240 | 39 | — | 673 |
-| 128 | 16 | LT+FFT | 8.0 | 5.5 | 379 | 80 | 13 | 1225 |
+| 128 | 16 | LT+FFT | 8.0 | 5.3 | 379 | 80 | 20 | 1225 |
 | 128 | 16 | MT | — | — | 146 | 23 | — | 562 |
-| 128 | 24 | LT+FFT | 5.2 | 3.6 | 333 | 76 | 9.2 | 817 |
+| 128 | 24 | LT+FFT | 5.2 | 3.3 | 333 | 76 | 15 | 817 |
 | 128 | 24 | MT | — | — | 128 | 17 | — | 483 |
-| 171 | 8 | LT+FFT | 5.4 | 3.9 | 227 | 44 | 7.1 | 999 |
+| 171 | 8 | LT+FFT | 5.4 | 3.9 | 227 | 44 | 12 | 999 |
 | 171 | 8 | MT | — | — | 54 | — | — | 157 |
-| 171 | 16 | LT+FFT | 3.0 | 2.1 | 193 | 41 | 6.3 | 574 |
+| 171 | 16 | LT+FFT | 3.0 | 2.0 | 193 | 41 | 9.1 | 574 |
 | 171 | 16 | MT | — | — | 36 | — | — | 98 |
-| 171 | 24 | LT+FFT | 1.9 | 1.4 | 169 | 38 | 4.1 | 364 |
+| 171 | 24 | LT+FFT | 1.9 | 1.4 | 169 | 38 | 6.1 | 364 |
 | 171 | 24 | MT | — | — | 32 | — | — | 79 |
-| 256 | 8 | LT+FFT | 1.4 | 1.0 | 90 | 16 | 2.1 | 335 |
-| 256 | 16 | LT+FFT | 0.8 | 0.5 | 75 | 13 | 1.8 | 185 |
-| 256 | 24 | LT+FFT | 0.5 | 0.3 | 65 | 11 | 1.3 | 117 |
+| 256 | 8 | LT+FFT | 1.4 | 1.0 | 90 | 16 | 3.4 | 335 |
+| 256 | 16 | LT+FFT | 0.8 | 0.5 | 75 | 13 | 2.5 | 185 |
+| 256 | 24 | LT+FFT | 0.5 | 0.3 | 65 | 11 | 1.7 | 117 |
 | 342 | 8 | LT+FFT | — | — | 45 | — | — | 115 |
 | 342 | 16 | LT+FFT | — | — | 37 | — | — | 64 |
 | 342 | 24 | LT+FFT | — | — | 32 | — | — | 40 |
@@ -221,7 +221,7 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 ## Architecture: `cpu-x86`
 
-Created for SpeedyWeather.jl v0.26.0-DEV on Wed, 02 Dec 2026 16:41:35.
+Created for SpeedyWeather.jl v0.26.0-DEV on Thu, 03 Dec 2026 14:07:43.
 
 ### Machine details
 
@@ -250,91 +250,91 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 | Model | truncation | L | Physics | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BarotropicModel | 32 | 1 | false | 1800 | 26779 | 10 | 3% | 726.00 KB |
-| ShallowWaterModel | 32 | 1 | false | 2400 | 19185 | 10 | 3% | 908.36 KB |
-| PrimitiveDryModel | 32 | 8 | true | 2400 | 1190 | 10 | 1% | 5.20 MB |
-| PrimitiveWetModel | 32 | 8 | true | 2400 | 727 | 10 | 0% | 6.34 MB |
+| BarotropicModel | 32 | 1 | false | 1800 | 26548 | 10 | 4% | 726.00 KB |
+| ShallowWaterModel | 32 | 1 | false | 2400 | 18108 | 10 | 2% | 908.36 KB |
+| PrimitiveDryModel | 32 | 8 | true | 2400 | 1145 | 10 | 2% | 5.20 MB |
+| PrimitiveWetModel | 32 | 8 | true | 2400 | 704 | 10 | 1% | 6.34 MB |
 
 ### Shallow water model, resolution
 
 | Model | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ShallowWaterModel | 32 | 1 | 48 | 2400 | 19139 | 10 | 0% | 908.36 KB |
-| ShallowWaterModel | 43 | 1 | 64 | 1800 | 7924 | 10 | 2% | 1.59 MB |
-| ShallowWaterModel | 64 | 1 | 96 | 1200 | 2109 | 10 | 5% | 3.57 MB |
-| ShallowWaterModel | 86 | 1 | 128 | 900 | 860 | 10 | 1% | 6.49 MB |
-| ShallowWaterModel | 128 | 1 | 192 | 600 | 225 | 10 | 1% | 15.36 MB |
-| ShallowWaterModel | 171 | 1 | 256 | 450 | 84 | 10 | 1% | 29.00 MB |
-| ShallowWaterModel | 256 | 1 | 384 | 300 | 19 | 10 | 0% | 73.09 MB |
+| ShallowWaterModel | 32 | 1 | 48 | 2400 | 18676 | 10 | 2% | 908.36 KB |
+| ShallowWaterModel | 43 | 1 | 64 | 1800 | 7687 | 10 | 3% | 1.59 MB |
+| ShallowWaterModel | 64 | 1 | 96 | 1200 | 2024 | 10 | 4% | 3.57 MB |
+| ShallowWaterModel | 86 | 1 | 128 | 900 | 829 | 10 | 1% | 6.49 MB |
+| ShallowWaterModel | 128 | 1 | 192 | 600 | 210 | 10 | 2% | 15.36 MB |
+| ShallowWaterModel | 171 | 1 | 256 | 450 | 81 | 10 | 5% | 29.00 MB |
+| ShallowWaterModel | 256 | 1 | 384 | 300 | 17 | 10 | 2% | 73.09 MB |
 
 ### Primitive wet model, resolution
 
 | Model | truncation | L | Rings | Transform | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 724 | 10 | 0% | 6.34 MB |
-| PrimitiveWetModel | 43 | 8 | 64 | default | 1800 | 313 | 10 | 1% | 10.66 MB |
-| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 94 | 10 | 0% | 22.62 MB |
+| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 719 | 10 | 0% | 6.34 MB |
+| PrimitiveWetModel | 43 | 8 | 64 | default | 1800 | 312 | 10 | 3% | 10.66 MB |
+| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 92 | 10 | 1% | 22.62 MB |
 | PrimitiveWetModel | 86 | 8 | 128 | default | 900 | 38 | 10 | 0% | 39.26 MB |
-| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 10 | 10 | 1% | 86.30 MB |
-| PrimitiveWetModel | 171 | 8 | 256 | default | 450 | 3.9 | 10 | 3% | 152.87 MB |
-| PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 1.0 | 10 | 0% | 346.39 MB |
-| PrimitiveWetModel | 86 | 16 | 128 | default | 900 | 20 | 10 | 0% | 65.80 MB |
-| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 5.5 | 10 | 1% | 143.81 MB |
-| PrimitiveWetModel | 171 | 16 | 256 | default | 450 | 2.1 | 10 | 1% | 253.38 MB |
+| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 10 | 10 | 0% | 86.30 MB |
+| PrimitiveWetModel | 171 | 8 | 256 | default | 450 | 3.9 | 10 | 0% | 152.87 MB |
+| PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 1.0 | 10 | 2% | 346.39 MB |
+| PrimitiveWetModel | 86 | 16 | 128 | default | 900 | 20 | 10 | 1% | 65.80 MB |
+| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 5.3 | 10 | 2% | 143.81 MB |
+| PrimitiveWetModel | 171 | 16 | 256 | default | 450 | 2.0 | 10 | 4% | 253.38 MB |
 | PrimitiveWetModel | 256 | 16 | 384 | default | 300 | 0.5 | 10 | 1% | 568.35 MB |
-| PrimitiveWetModel | 86 | 24 | 128 | default | 900 | 13 | 10 | 0% | 92.38 MB |
-| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 3.6 | 10 | 0% | 201.38 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | default | 900 | 12 | 10 | 1% | 92.38 MB |
+| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 3.3 | 10 | 4% | 201.38 MB |
 | PrimitiveWetModel | 171 | 24 | 256 | default | 450 | 1.4 | 10 | 1% | 353.99 MB |
 | PrimitiveWetModel | 256 | 24 | 384 | default | 300 | 0.3 | 10 | 1% | 790.44 MB |
-| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 736 | 10 | 2% | 34.78 MB |
-| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1800 | 291 | 10 | 2% | 93.80 MB |
-| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 65 | 10 | 2% | 398.11 MB |
-| PrimitiveWetModel | 86 | 8 | 128 | matrix | 900 | 21 | 10 | 1% | 1.18 GB |
-| PrimitiveWetModel | 86 | 16 | 128 | matrix | 900 | 13 | 10 | 0% | 1.21 GB |
-| PrimitiveWetModel | 86 | 24 | 128 | matrix | 900 | 9.0 | 10 | 1% | 1.24 GB |
+| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 474 | 10 | 0% | 34.78 MB |
+| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1800 | 148 | 10 | 0% | 93.80 MB |
+| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 28 | 10 | 0% | 398.11 MB |
+| PrimitiveWetModel | 86 | 8 | 128 | matrix | 900 | 7.3 | 10 | 0% | 1.18 GB |
+| PrimitiveWetModel | 86 | 16 | 128 | matrix | 900 | 4.8 | 10 | 0% | 1.21 GB |
+| PrimitiveWetModel | 86 | 24 | 128 | matrix | 900 | 3.4 | 10 | 4% | 1.24 GB |
 
 ### Primitive Equation, Float32 vs Float64
 
 | Model | NF | truncation | L | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | Float32 | 32 | 8 | 2400 | 722 | 10 | 0% | 6.34 MB |
-| PrimitiveWetModel | Float64 | 32 | 8 | 2400 | 624 | 10 | 1% | 12.13 MB |
+| PrimitiveWetModel | Float32 | 32 | 8 | 2400 | 725 | 10 | 2% | 6.34 MB |
+| PrimitiveWetModel | Float64 | 32 | 8 | 2400 | 612 | 10 | 1% | 12.13 MB |
 
 ### Grids
 
 | Model | truncation | L | Grid | Rings | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 64 | 8 | FullGaussianGrid | 96 | 1200 | 62 | 10 | 0% | 33.71 MB |
+| PrimitiveWetModel | 64 | 8 | FullGaussianGrid | 96 | 1200 | 61 | 10 | 1% | 33.71 MB |
 | PrimitiveWetModel | 64 | 8 | FullClenshawGrid | 127 | 1200 | 36 | 10 | 1% | 56.80 MB |
-| PrimitiveWetModel | 64 | 8 | OctahedralGaussianGrid | 96 | 1200 | 94 | 10 | 0% | 22.62 MB |
-| PrimitiveWetModel | 64 | 8 | OctahedralClenshawGrid | 127 | 1200 | 53 | 10 | 1% | 35.89 MB |
-| PrimitiveWetModel | 64 | 8 | HEALPixGrid | 127 | 1200 | 82 | 10 | 1% | 26.18 MB |
-| PrimitiveWetModel | 64 | 8 | OctaHEALPixGrid | 127 | 1200 | 58 | 10 | 2% | 32.80 MB |
+| PrimitiveWetModel | 64 | 8 | OctahedralGaussianGrid | 96 | 1200 | 92 | 10 | 1% | 22.62 MB |
+| PrimitiveWetModel | 64 | 8 | OctahedralClenshawGrid | 127 | 1200 | 52 | 10 | 2% | 35.89 MB |
+| PrimitiveWetModel | 64 | 8 | HEALPixGrid | 127 | 1200 | 80 | 10 | 2% | 26.18 MB |
+| PrimitiveWetModel | 64 | 8 | OctaHEALPixGrid | 127 | 1200 | 52 | 10 | 1% | 32.80 MB |
 
 ### Number of vertical layers
 
 | Model | truncation | L | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 4 | 2400 | 1036 | 10 | 1% | 4.17 MB |
-| PrimitiveWetModel | 32 | 8 | 2400 | 722 | 10 | 1% | 6.34 MB |
-| PrimitiveWetModel | 32 | 12 | 2400 | 535 | 10 | 1% | 8.51 MB |
-| PrimitiveWetModel | 32 | 16 | 2400 | 425 | 10 | 0% | 10.69 MB |
+| PrimitiveWetModel | 32 | 4 | 2400 | 1020 | 10 | 2% | 4.17 MB |
+| PrimitiveWetModel | 32 | 8 | 2400 | 708 | 10 | 3% | 6.34 MB |
+| PrimitiveWetModel | 32 | 12 | 2400 | 521 | 10 | 5% | 8.51 MB |
+| PrimitiveWetModel | 32 | 16 | 2400 | 408 | 10 | 5% | 10.69 MB |
 
 ### PrimitiveDryModel: Physics or dynamics only
 
 | Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveDryModel | 32 | 8 | true | true | 2400 | 1188 | 10 | 0% | 5.20 MB |
-| PrimitiveDryModel | 32 | 8 | true | false | 2400 | 2268 | 10 | 1% | 5.20 MB |
-| PrimitiveDryModel | 32 | 8 | false | true | 2400 | 1361 | 10 | 1% | 5.20 MB |
+| PrimitiveDryModel | 32 | 8 | true | true | 2400 | 1172 | 10 | 2% | 5.20 MB |
+| PrimitiveDryModel | 32 | 8 | true | false | 2400 | 2277 | 10 | 1% | 5.20 MB |
+| PrimitiveDryModel | 32 | 8 | false | true | 2400 | 1337 | 10 | 2% | 5.20 MB |
 
 ### PrimitiveWetModel: Physics or dynamics only
 
 | Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory|
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 8 | true | true | 2400 | 725 | 10 | 1% | 6.34 MB |
-| PrimitiveWetModel | 32 | 8 | true | false | 2400 | 1721 | 10 | 0% | 6.34 MB |
-| PrimitiveWetModel | 32 | 8 | false | true | 2400 | 862 | 10 | 0% | 6.34 MB |
+| PrimitiveWetModel | 32 | 8 | true | true | 2400 | 709 | 10 | 3% | 6.34 MB |
+| PrimitiveWetModel | 32 | 8 | true | false | 2400 | 1690 | 10 | 4% | 6.34 MB |
+| PrimitiveWetModel | 32 | 8 | false | true | 2400 | 822 | 10 | 3% | 6.34 MB |
 
 ### Individual dynamics functions
 
@@ -343,17 +343,39 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 | Function | Time | Memory | Allocations |
 | --- | --- | --- | --- |
-| pressure_gradient_flux! | 16.371 μs| 0 bytes| 0 |
-| geopotential! | 78.133 μs| 0 bytes| 0 |
-| vertical_integration! | 13.761 μs| 0 bytes| 0 |
-| surface_pressure_tendency! | 18.871 μs| 15.66 KiB| 96 |
-| vertical_velocity! | 58.492 μs| 0 bytes| 0 |
-| linear_pressure_gradient! | 1.481 μs| 0 bytes| 0 |
-| vertical_advection! | 159.746 μs| 2.44 KiB| 32 |
-| vordiv_tendencies! | 410.707 μs| 218.64 KiB| 284 |
-| temperature_tendency! | 529.382 μs| 324.77 KiB| 401 |
-| humidity_tendency! | 504.970 μs| 324.08 KiB| 396 |
-| bernoulli_potential! | 160.846 μs| 107.61 KiB| 129 |
+| pressure_gradient_flux! | 16.260 μs| 0 bytes| 0 |
+| geopotential! | 78.923 μs| 0 bytes| 0 |
+| vertical_integration! | 15.090 μs| 0 bytes| 0 |
+| surface_pressure_tendency! | 19.231 μs| 15.66 KiB| 96 |
+| vertical_velocity! | 58.483 μs| 0 bytes| 0 |
+| linear_pressure_gradient! | 1.420 μs| 0 bytes| 0 |
+| vertical_advection! | 160.607 μs| 2.44 KiB| 32 |
+| vordiv_tendencies! | 411.088 μs| 218.64 KiB| 284 |
+| temperature_tendency! | 528.632 μs| 324.77 KiB| 401 |
+| humidity_tendency! | 501.832 μs| 324.08 KiB| 396 |
+| bernoulli_potential! | 161.867 μs| 107.61 KiB| 129 |
+
+### SPEEDY.f90-like configuration
+
+The PrimitiveWet model in a configuration closer to SPEEDY.f90, at the resolutions of the PrimitiveWet resolution sweep with the default transform. As in SPEEDY.f90: prescribed seasonal climatologies of sea surface temperature (`SeasonalOceanClimatology`), land surface temperature (`SeasonalLandTemperature`) and soil moisture (`SeasonalSoilMoisture`); daily-mean insolation with a seasonal cycle on an eccentric orbit (`SolarZenithSeason`, `KeplerOrbit`); two-band shortwave radiation with diagnostic clouds and seasonal ozone (`TwoBandShortwave`); albedos of 0.07 for the ocean and 0.6 for sea ice, blended by sea-ice concentration (`OceanSeaIceAlbedo`), and a land albedo of bare soil and vegetation with a snow cover linear in snow depth up to 60 mm water equivalent (`LandSnowAlbedo`); a near-surface wind of 0.95 times the lowermost-layer wind (`ConstantWindSlowdown`) with 5 m/s gusts (`ConstantWindGust`) and constant roughness lengths (`ConstantSurfaceRoughness`); ∇⁸ hyperdiffusion with a 2.4-hour time scale at T32; a 40-minute time step at T32 with Robert–Williams filter. Without an equivalent of SPEEDY.f90's scheme in SpeedyWeather: Betts–Miller convection (SPEEDY.f90: mass flux), one-band longwave radiation (SPEEDY.f90: four bands), Richardson-number-dependent drag coefficients (SPEEDY.f90: constant coefficients with a stability correction), `BulkRichardsonDiffusion` vertical diffusion, thermodynamic sea ice (SPEEDY.f90: sea-ice climatology), a snow model (SPEEDY.f90: snow climatology) and the speed-limit drag. SpeedyWeather's σ levels (Frierson et al. 2006) instead of SPEEDY.f90's, with which SpeedyWeather's shortwave absorption moistens the stratosphere.
+
+| Model | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 32 | 8 | 48 | 2400 | 797 | 10 | 2% | 6.79 MB |
+| PrimitiveWetModel | 43 | 8 | 64 | 1800 | 336 | 10 | 5% | 11.42 MB |
+| PrimitiveWetModel | 64 | 8 | 96 | 1200 | 101 | 10 | 2% | 24.19 MB |
+| PrimitiveWetModel | 86 | 8 | 128 | 900 | 40 | 10 | 2% | 41.95 MB |
+| PrimitiveWetModel | 128 | 8 | 192 | 600 | 11 | 10 | 1% | 92.11 MB |
+| PrimitiveWetModel | 171 | 8 | 256 | 450 | 4.0 | 10 | 5% | 162.97 MB |
+| PrimitiveWetModel | 256 | 8 | 384 | 300 | 1.1 | 10 | 1% | 368.62 MB |
+| PrimitiveWetModel | 86 | 16 | 128 | 900 | 20 | 10 | 2% | 68.49 MB |
+| PrimitiveWetModel | 128 | 16 | 192 | 600 | 5.6 | 10 | 2% | 149.61 MB |
+| PrimitiveWetModel | 171 | 16 | 256 | 450 | 2.1 | 10 | 2% | 263.48 MB |
+| PrimitiveWetModel | 256 | 16 | 384 | 300 | 0.5 | 10 | 1% | 590.57 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | 900 | 14 | 10 | 1% | 95.07 MB |
+| PrimitiveWetModel | 128 | 24 | 192 | 600 | 3.6 | 10 | 0% | 207.18 MB |
+| PrimitiveWetModel | 171 | 24 | 256 | 450 | 1.4 | 10 | 0% | 364.09 MB |
+| PrimitiveWetModel | 256 | 24 | 384 | 300 | 0.3 | 10 | 1% | 812.67 MB |
 
 ## Architecture: `gpu-nvidia`
 
@@ -684,7 +706,7 @@ AMDGPU versioninfo
 
 ## Architecture: `reactant-cpu`
 
-Created for SpeedyWeather.jl v0.26.0-DEV on Wed, 02 Dec 2026 22:06:23.
+Created for SpeedyWeather.jl v0.26.0-DEV on Thu, 03 Dec 2026 15:58:49.
 
 ### Machine details
 
@@ -715,91 +737,91 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 | Model | truncation | L | Physics | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| BarotropicModel | 32 | 1 | false | 1800 | 9899 | 10 | 5% | 1.13 MB | 31.1 s |
-| ShallowWaterModel | 32 | 1 | false | 2400 | 7824 | 10 | 3% | 1.32 MB | 34.6 s |
-| PrimitiveDryModel | 32 | 8 | true | 2400 | 1022 | 10 | 2% | 5.32 MB | 188.9 s |
-| PrimitiveWetModel | 32 | 8 | true | 2400 | 643 | 10 | 3% | 6.45 MB | 251.9 s |
+| BarotropicModel | 32 | 1 | false | 1800 | 16103 | 10 | 2% | 1.13 MB | 30.1 s |
+| ShallowWaterModel | 32 | 1 | false | 2400 | 11580 | 10 | 9% | 1.32 MB | 33.5 s |
+| PrimitiveDryModel | 32 | 8 | true | 2400 | 1492 | 10 | 6% | 5.32 MB | 188.1 s |
+| PrimitiveWetModel | 32 | 8 | true | 2400 | 863 | 10 | 3% | 6.45 MB | 250.8 s |
 
 ### Shallow water model, resolution
 
 | Model | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ShallowWaterModel | 32 | 1 | 48 | 2400 | 8708 | 10 | 5% | 1.32 MB | 1.8 s |
-| ShallowWaterModel | 43 | 1 | 64 | 1786 | 3941 | 10 | 4% | 2.71 MB | 7.4 s |
-| ShallowWaterModel | 64 | 1 | 96 | 1200 | 1460 | 10 | 3% | 7.77 MB | 7.8 s |
-| ShallowWaterModel | 86 | 1 | 128 | 893 | 611 | 10 | 2% | 17.11 MB | 8.3 s |
-| ShallowWaterModel | 128 | 1 | 192 | 600 | 184 | 10 | 6% | 52.63 MB | 8.8 s |
-| ShallowWaterModel | 171 | 1 | 256 | 449 | 135 | 10 | 19% | 73.07 MB | 26.8 s |
-| ShallowWaterModel | 256 | 1 | 384 | 300 | 41 | 10 | 12% | 228.34 MB | 13.8 s |
+| ShallowWaterModel | 32 | 1 | 48 | 2400 | 10676 | 10 | 2% | 1.32 MB | 1.7 s |
+| ShallowWaterModel | 43 | 1 | 64 | 1786 | 5192 | 10 | 1% | 2.71 MB | 7.1 s |
+| ShallowWaterModel | 64 | 1 | 96 | 1200 | 2014 | 10 | 2% | 7.77 MB | 7.5 s |
+| ShallowWaterModel | 86 | 1 | 128 | 893 | 881 | 10 | 0% | 17.11 MB | 7.7 s |
+| ShallowWaterModel | 128 | 1 | 192 | 600 | 288 | 10 | 1% | 52.63 MB | 8.4 s |
+| ShallowWaterModel | 171 | 1 | 256 | 449 | 184 | 10 | 10% | 73.07 MB | 26.1 s |
+| ShallowWaterModel | 256 | 1 | 384 | 300 | 63 | 10 | 9% | 228.34 MB | 13.4 s |
 
 ### Primitive wet model, resolution
 
 | Model | truncation | L | Rings | Transform | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 636 | 10 | 5% | 6.45 MB | 11.2 s |
-| PrimitiveWetModel | 43 | 8 | 64 | default | 1786 | 331 | 10 | 2% | 11.28 MB | 31.2 s |
-| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 117 | 10 | 3% | 25.73 MB | 32.2 s |
-| PrimitiveWetModel | 86 | 8 | 128 | default | 893 | 53 | 10 | 3% | 47.97 MB | 32.4 s |
-| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 17 | 10 | 4% | 119.32 MB | 32.9 s |
-| PrimitiveWetModel | 171 | 8 | 256 | default | 449 | 7.1 | 10 | 4% | 189.44 MB | 223.7 s |
-| PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 2.1 | 10 | 5% | 484.88 MB | 38.4 s |
-| PrimitiveWetModel | 86 | 16 | 128 | default | 893 | 41 | 10 | 3% | 72.33 MB | 226.2 s |
-| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 13 | 10 | 3% | 172.00 MB | 43.1 s |
-| PrimitiveWetModel | 171 | 16 | 256 | default | 449 | 6.3 | 10 | 3% | 281.42 MB | 222.1 s |
-| PrimitiveWetModel | 256 | 16 | 384 | default | 300 | 1.8 | 10 | 5% | 687.75 MB | 49.3 s |
-| PrimitiveWetModel | 86 | 24 | 128 | default | 893 | 26 | 10 | 2% | 96.74 MB | 251.9 s |
-| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 9.2 | 10 | 3% | 224.74 MB | 66.8 s |
-| PrimitiveWetModel | 171 | 24 | 256 | default | 449 | 4.1 | 10 | 2% | 373.49 MB | 248.0 s |
-| PrimitiveWetModel | 256 | 24 | 384 | default | 300 | 1.3 | 10 | 5% | 890.74 MB | 74.8 s |
-| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 591 | 10 | 1% | 34.34 MB | 235.9 s |
-| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1786 | 264 | 10 | 2% | 93.01 MB | 16.0 s |
-| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 75 | 10 | 2% | 396.35 MB | 17.2 s |
-| PrimitiveWetModel | 86 | 8 | 128 | matrix | 893 | 27 | 10 | 9% | 1.18 GB | 18.5 s |
-| PrimitiveWetModel | 86 | 16 | 128 | matrix | 893 | 22 | 10 | 2% | 1.21 GB | 218.0 s |
-| PrimitiveWetModel | 86 | 24 | 128 | matrix | 893 | 15 | 10 | 2% | 1.23 GB | 236.3 s |
+| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 873 | 10 | 1% | 6.45 MB | 10.6 s |
+| PrimitiveWetModel | 43 | 8 | 64 | default | 1786 | 490 | 10 | 1% | 11.28 MB | 32.9 s |
+| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 180 | 10 | 2% | 25.73 MB | 30.7 s |
+| PrimitiveWetModel | 86 | 8 | 128 | default | 893 | 81 | 10 | 1% | 47.97 MB | 31.6 s |
+| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 28 | 10 | 1% | 119.32 MB | 31.8 s |
+| PrimitiveWetModel | 171 | 8 | 256 | default | 449 | 12 | 10 | 3% | 189.44 MB | 222.0 s |
+| PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 3.4 | 10 | 2% | 484.88 MB | 37.2 s |
+| PrimitiveWetModel | 86 | 16 | 128 | default | 893 | 63 | 10 | 5% | 72.33 MB | 224.7 s |
+| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 20 | 10 | 2% | 172.00 MB | 40.0 s |
+| PrimitiveWetModel | 171 | 16 | 256 | default | 449 | 9.1 | 10 | 2% | 281.42 MB | 220.7 s |
+| PrimitiveWetModel | 256 | 16 | 384 | default | 300 | 2.5 | 10 | 1% | 687.75 MB | 46.4 s |
+| PrimitiveWetModel | 86 | 24 | 128 | default | 893 | 42 | 10 | 5% | 96.74 MB | 247.7 s |
+| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 15 | 10 | 2% | 224.74 MB | 60.9 s |
+| PrimitiveWetModel | 171 | 24 | 256 | default | 449 | 6.1 | 10 | 1% | 373.49 MB | 245.2 s |
+| PrimitiveWetModel | 256 | 24 | 384 | default | 300 | 1.7 | 10 | 2% | 890.74 MB | 68.2 s |
+| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 833 | 10 | 2% | 34.34 MB | 229.8 s |
+| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1786 | 387 | 10 | 1% | 93.01 MB | 14.8 s |
+| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 123 | 10 | 1% | 396.35 MB | 16.1 s |
+| PrimitiveWetModel | 86 | 8 | 128 | matrix | 893 | 46 | 10 | 1% | 1.18 GB | 17.1 s |
+| PrimitiveWetModel | 86 | 16 | 128 | matrix | 893 | 36 | 10 | 1% | 1.21 GB | 215.7 s |
+| PrimitiveWetModel | 86 | 24 | 128 | matrix | 893 | 27 | 10 | 1% | 1.23 GB | 233.4 s |
 
 ### Primitive Equation, Float32 vs Float64
 
 | Model | NF | truncation | L | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | Float32 | 32 | 8 | 2400 | 608 | 10 | 3% | 6.45 MB | 11.9 s |
-| PrimitiveWetModel | Float64 | 32 | 8 | 2400 | 283 | 10 | 2% | 12.75 MB | 288.3 s |
+| PrimitiveWetModel | Float32 | 32 | 8 | 2400 | 867 | 10 | 3% | 6.45 MB | 11.3 s |
+| PrimitiveWetModel | Float64 | 32 | 8 | 2400 | 336 | 10 | 4% | 12.75 MB | 302.5 s |
 
 ### Grids
 
 | Model | truncation | L | Grid | Rings | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 64 | 8 | FullGaussianGrid | 96 | 1200 | 63 | 10 | 5% | 36.45 MB | 255.2 s |
-| PrimitiveWetModel | 64 | 8 | FullClenshawGrid | 127 | 1200 | 45 | 10 | 2% | 61.30 MB | 250.0 s |
-| PrimitiveWetModel | 64 | 8 | OctahedralGaussianGrid | 96 | 1200 | 113 | 10 | 2% | 25.73 MB | 12.9 s |
-| PrimitiveWetModel | 64 | 8 | OctahedralClenshawGrid | 127 | 1200 | 73 | 10 | 4% | 40.91 MB | 254.3 s |
-| PrimitiveWetModel | 64 | 8 | HEALPixGrid | 127 | 1200 | 89 | 10 | 6% | 27.09 MB | 252.1 s |
-| PrimitiveWetModel | 64 | 8 | OctaHEALPixGrid | 127 | 1200 | 70 | 10 | 2% | 37.37 MB | 250.3 s |
+| PrimitiveWetModel | 64 | 8 | FullGaussianGrid | 96 | 1200 | 91 | 10 | 7% | 36.45 MB | 260.6 s |
+| PrimitiveWetModel | 64 | 8 | FullClenshawGrid | 127 | 1200 | 73 | 10 | 1% | 61.30 MB | 250.9 s |
+| PrimitiveWetModel | 64 | 8 | OctahedralGaussianGrid | 96 | 1200 | 174 | 10 | 3% | 25.73 MB | 11.8 s |
+| PrimitiveWetModel | 64 | 8 | OctahedralClenshawGrid | 127 | 1200 | 114 | 10 | 5% | 40.91 MB | 254.1 s |
+| PrimitiveWetModel | 64 | 8 | HEALPixGrid | 127 | 1200 | 131 | 10 | 5% | 27.09 MB | 254.6 s |
+| PrimitiveWetModel | 64 | 8 | OctaHEALPixGrid | 127 | 1200 | 100 | 10 | 48% | 37.37 MB | 252.2 s |
 
 ### Number of vertical layers
 
 | Model | truncation | L | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 4 | 2400 | 1287 | 10 | 4% | 4.45 MB | 203.1 s |
-| PrimitiveWetModel | 32 | 8 | 2400 | 608 | 10 | 4% | 6.45 MB | 13.4 s |
-| PrimitiveWetModel | 32 | 12 | 2400 | 607 | 10 | 4% | 8.47 MB | 214.6 s |
-| PrimitiveWetModel | 32 | 16 | 2400 | 437 | 10 | 4% | 10.49 MB | 41.7 s |
+| PrimitiveWetModel | 32 | 4 | 2400 | 1843 | 10 | 1% | 4.45 MB | 202.3 s |
+| PrimitiveWetModel | 32 | 8 | 2400 | 872 | 10 | 1% | 6.45 MB | 11.1 s |
+| PrimitiveWetModel | 32 | 12 | 2400 | 904 | 10 | 1% | 8.47 MB | 216.0 s |
+| PrimitiveWetModel | 32 | 16 | 2400 | 672 | 10 | 1% | 10.49 MB | 37.7 s |
 
 ### PrimitiveDryModel: Physics or dynamics only
 
 | Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveDryModel | 32 | 8 | true | true | 2400 | 1060 | 10 | 5% | 5.32 MB | 8.8 s |
-| PrimitiveDryModel | 32 | 8 | true | false | 2400 | 1807 | 10 | 5% | 5.32 MB | 4.7 s |
-| PrimitiveDryModel | 32 | 8 | false | true | 2400 | 1201 | 10 | 1% | 5.32 MB | 9.5 s |
+| PrimitiveDryModel | 32 | 8 | true | true | 2400 | 1428 | 10 | 1% | 5.32 MB | 7.2 s |
+| PrimitiveDryModel | 32 | 8 | true | false | 2400 | 2738 | 10 | 1% | 5.32 MB | 4.3 s |
+| PrimitiveDryModel | 32 | 8 | false | true | 2400 | 1627 | 10 | 1% | 5.32 MB | 9.2 s |
 
 ### PrimitiveWetModel: Physics or dynamics only
 
 | Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 8 | true | true | 2400 | 596 | 10 | 3% | 6.45 MB | 12.0 s |
-| PrimitiveWetModel | 32 | 8 | true | false | 2400 | 1513 | 10 | 2% | 6.45 MB | 5.0 s |
-| PrimitiveWetModel | 32 | 8 | false | true | 2400 | 678 | 10 | 6% | 6.45 MB | 12.6 s |
+| PrimitiveWetModel | 32 | 8 | true | true | 2400 | 871 | 10 | 1% | 6.45 MB | 11.2 s |
+| PrimitiveWetModel | 32 | 8 | true | false | 2400 | 2158 | 10 | 2% | 6.45 MB | 5.3 s |
+| PrimitiveWetModel | 32 | 8 | false | true | 2400 | 999 | 10 | 3% | 6.45 MB | 12.0 s |
 
 ### Individual dynamics functions
 
@@ -808,17 +830,17 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 | Function | Time | Memory | Allocations |
 | --- | --- | --- | --- |
-| pressure_gradient_flux! | 64.893 μs| 3.62 KiB| 25 |
-| geopotential! | 86.034 μs| 4.25 KiB| 25 |
-| vertical_integration! | 98.794 μs| 15.25 KiB| 99 |
-| surface_pressure_tendency! | 535.701 μs| 5.89 KiB| 68 |
-| vertical_velocity! | 64.003 μs| 4.09 KiB| 32 |
-| linear_pressure_gradient! | 74.103 μs| 3.81 KiB| 41 |
-| vertical_advection! | 598.614 μs| 4.12 KiB| 41 |
-| vordiv_tendencies! | 512.121 μs| 8.91 KiB| 90 |
-| temperature_tendency! | 709.098 μs| 6.22 KiB| 68 |
-| humidity_tendency! | 699.698 μs| 6.22 KiB| 68 |
-| bernoulli_potential! | 259.490 μs| 7.23 KiB| 79 |
+| pressure_gradient_flux! | 39.301 μs| 3.62 KiB| 25 |
+| geopotential! | 58.772 μs| 4.25 KiB| 25 |
+| vertical_integration! | 74.682 μs| 15.25 KiB| 99 |
+| surface_pressure_tendency! | 198.356 μs| 5.89 KiB| 68 |
+| vertical_velocity! | 43.872 μs| 4.09 KiB| 32 |
+| linear_pressure_gradient! | 53.592 μs| 3.81 KiB| 41 |
+| vertical_advection! | 376.412 μs| 4.12 KiB| 41 |
+| vordiv_tendencies! | 448.884 μs| 8.91 KiB| 90 |
+| temperature_tendency! | 565.697 μs| 6.22 KiB| 68 |
+| humidity_tendency! | 619.729 μs| 6.22 KiB| 68 |
+| bernoulli_potential! | 224.807 μs| 7.23 KiB| 79 |
 
 ### Primitive wet model, reverse mode (AD) with Reactant
 
@@ -826,18 +848,18 @@ Wallclock time of the time steps forward and of the reverse-mode gradient with r
 
 | truncation | L | Rings | Δt | Steps | Checkpointing | Forward | Gradient | Gradient/Forward | Compile forward | Compile gradient | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 32 | 8 | 48 | 2400 | 50 | Binomial(32) | 0.595 s | 2.05 s | 3.5 | 41.0 s | 348.0 s | non-finite or zero gradient |
-| 32 | 8 | 48 | 2400 | 100 | Binomial(32) | 1.15 s | 4.52 s | 4.0 | 14.0 s | 80.8 s | non-finite or zero gradient |
-| 32 | 8 | 48 | 2400 | 200 | Binomial(32) | 2.25 s | 9.43 s | 4.2 | 17.5 s | 81.2 s | non-finite or zero gradient |
-| 32 | 8 | 48 | 2400 | 2000 | Binomial(32) | 22.4 s | 118 s | 5.3 | 14.0 s | 80.9 s | non-finite or zero gradient |
-| 64 | 8 | 96 | 1200 | 50 | Binomial(32) | 1.56 s | 5.26 s | 3.4 | 18.2 s | 87.7 s | ok |
-| 64 | 8 | 96 | 1200 | 100 | Binomial(32) | 3.16 s | 11.5 s | 3.6 | 17.2 s | 88.1 s | non-finite or zero gradient |
-| 64 | 8 | 96 | 1200 | 200 | Binomial(32) | 6.16 s | 24.3 s | 4.0 | 19.7 s | 83.0 s | non-finite or zero gradient |
-| 64 | 8 | 96 | 1200 | 2000 | Binomial(32) | 61.2 s | 310 s | 5.1 | 17.2 s | 94.4 s | non-finite or zero gradient |
-| 128 | 8 | 192 | 600 | 50 | Binomial(32) | 5.18 s | 17 s | 3.3 | 18.5 s | 69.1 s | ok |
-| 128 | 8 | 192 | 600 | 100 | Binomial(32) | 10.4 s | 37.3 s | 3.6 | 18.6 s | 107.8 s | non-finite or zero gradient |
-| 128 | 8 | 192 | 600 | 200 | Binomial(32) | 20.6 s | 79.1 s | 3.8 | 23.7 s | 100.0 s | non-finite or zero gradient |
-| 128 | 8 | 192 | 600 | 2000 | Binomial(32) | 209 s | 994 s | 4.7 | 24.1 s | 98.7 s | non-finite or zero gradient |
+| 32 | 8 | 48 | 2400 | 50 | Binomial(32) | 0.384 s | 1.45 s | 3.8 | 41.5 s | 358.3 s | non-finite or zero gradient |
+| 32 | 8 | 48 | 2400 | 100 | Binomial(32) | 0.771 s | 3.18 s | 4.1 | 15.0 s | 67.1 s | non-finite or zero gradient |
+| 32 | 8 | 48 | 2400 | 200 | Binomial(32) | 1.56 s | 6.68 s | 4.3 | 13.6 s | 59.3 s | non-finite or zero gradient |
+| 32 | 8 | 48 | 2400 | 2000 | Binomial(32) | 15.5 s | 83.1 s | 5.4 | 13.5 s | 59.0 s | non-finite or zero gradient |
+| 64 | 8 | 96 | 1200 | 50 | Binomial(32) | 0.966 s | 3.65 s | 3.8 | 15.1 s | 60.8 s | ok |
+| 64 | 8 | 96 | 1200 | 100 | Binomial(32) | 1.98 s | 7.9 s | 4.0 | 16.4 s | 65.6 s | non-finite or zero gradient |
+| 64 | 8 | 96 | 1200 | 200 | Binomial(32) | 3.87 s | 16.6 s | 4.3 | 16.3 s | 65.4 s | non-finite or zero gradient |
+| 64 | 8 | 96 | 1200 | 2000 | Binomial(32) | 38.8 s | 211 s | 5.4 | 16.5 s | 65.8 s | non-finite or zero gradient |
+| 128 | 8 | 192 | 600 | 50 | Binomial(32) | 3.12 s | 11.4 s | 3.6 | 18.0 s | 65.0 s | ok |
+| 128 | 8 | 192 | 600 | 100 | Binomial(32) | 6.25 s | 24.8 s | 4.0 | 17.6 s | 65.4 s | non-finite or zero gradient |
+| 128 | 8 | 192 | 600 | 200 | Binomial(32) | 12.5 s | 51.9 s | 4.1 | 17.7 s | 65.4 s | non-finite or zero gradient |
+| 128 | 8 | 192 | 600 | 2000 | Binomial(32) | 125 s | 643 s | 5.1 | 17.8 s | 65.2 s | non-finite or zero gradient |
 
 ### SPEEDY.f90-like configuration
 
@@ -845,21 +867,21 @@ The PrimitiveWet model in a configuration closer to SPEEDY.f90, at the resolutio
 
 | Model | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory| Compile |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PrimitiveWetModel | 32 | 8 | 48 | 2400 | 728 | 10 | 2% | 6.91 MB | 230.1 s |
-| PrimitiveWetModel | 43 | 8 | 64 | 1786 | 394 | 10 | 4% | 12.04 MB | 20.6 s |
-| PrimitiveWetModel | 64 | 8 | 96 | 1200 | 140 | 10 | 2% | 27.30 MB | 20.0 s |
-| PrimitiveWetModel | 86 | 8 | 128 | 893 | 63 | 10 | 3% | 50.66 MB | 21.5 s |
-| PrimitiveWetModel | 128 | 8 | 192 | 600 | 22 | 10 | 6% | 125.13 MB | 22.5 s |
-| PrimitiveWetModel | 171 | 8 | 256 | 449 | 9.0 | 10 | 4% | 199.54 MB | 197.3 s |
-| PrimitiveWetModel | 256 | 8 | 384 | 300 | 2.6 | 10 | 4% | 507.11 MB | 28.2 s |
-| PrimitiveWetModel | 86 | 16 | 128 | 893 | 40 | 10 | 3% | 75.02 MB | 195.8 s |
-| PrimitiveWetModel | 128 | 16 | 192 | 600 | 13 | 10 | 3% | 177.81 MB | 34.6 s |
-| PrimitiveWetModel | 171 | 16 | 256 | 449 | 6.4 | 10 | 6% | 291.52 MB | 199.2 s |
-| PrimitiveWetModel | 256 | 16 | 384 | 300 | 1.8 | 10 | 6% | 709.97 MB | 40.6 s |
-| PrimitiveWetModel | 86 | 24 | 128 | 893 | 27 | 10 | 5% | 99.43 MB | 216.9 s |
-| PrimitiveWetModel | 128 | 24 | 192 | 600 | 9.6 | 10 | 4% | 230.55 MB | 58.6 s |
-| PrimitiveWetModel | 171 | 24 | 256 | 449 | 4.0 | 10 | 2% | 383.59 MB | 224.0 s |
-| PrimitiveWetModel | 256 | 24 | 384 | 300 | 1.3 | 10 | 3% | 912.97 MB | 61.8 s |
+| PrimitiveWetModel | 32 | 8 | 48 | 2400 | 1022 | 10 | 3% | 6.91 MB | 228.3 s |
+| PrimitiveWetModel | 43 | 8 | 64 | 1786 | 591 | 10 | 1% | 12.04 MB | 18.4 s |
+| PrimitiveWetModel | 64 | 8 | 96 | 1200 | 218 | 10 | 3% | 27.30 MB | 18.9 s |
+| PrimitiveWetModel | 86 | 8 | 128 | 893 | 97 | 10 | 1% | 50.66 MB | 19.7 s |
+| PrimitiveWetModel | 128 | 8 | 192 | 600 | 35 | 10 | 3% | 125.13 MB | 21.5 s |
+| PrimitiveWetModel | 171 | 8 | 256 | 449 | 15 | 10 | 2% | 199.54 MB | 197.3 s |
+| PrimitiveWetModel | 256 | 8 | 384 | 300 | 4.2 | 10 | 1% | 507.11 MB | 26.8 s |
+| PrimitiveWetModel | 86 | 16 | 128 | 893 | 64 | 10 | 2% | 75.02 MB | 193.4 s |
+| PrimitiveWetModel | 128 | 16 | 192 | 600 | 21 | 10 | 1% | 177.81 MB | 31.2 s |
+| PrimitiveWetModel | 171 | 16 | 256 | 449 | 9.8 | 10 | 2% | 291.52 MB | 198.6 s |
+| PrimitiveWetModel | 256 | 16 | 384 | 300 | 2.6 | 10 | 2% | 709.97 MB | 38.1 s |
+| PrimitiveWetModel | 86 | 24 | 128 | 893 | 42 | 10 | 1% | 99.43 MB | 214.8 s |
+| PrimitiveWetModel | 128 | 24 | 192 | 600 | 15 | 10 | 1% | 230.55 MB | 51.2 s |
+| PrimitiveWetModel | 171 | 24 | 256 | 449 | 6.4 | 10 | 1% | 383.59 MB | 218.7 s |
+| PrimitiveWetModel | 256 | 24 | 384 | 300 | 1.8 | 10 | 2% | 912.97 MB | 59.4 s |
 
 ## Architecture: `reactant-nvidia-gpu`
 
