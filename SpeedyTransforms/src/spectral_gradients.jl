@@ -11,9 +11,10 @@ Type for dispatching on kernel operations in spectral gradient calculations.
 struct KernelOP{mode, flipsign, add} end
 
 # `mode`, `flipsign` and `add` are type parameters, so the branches below are compile-time constants
-@inline function (::KernelOP{mode, flipsign, add})(o, a, b, c) where {mode, flipsign, add}
+@inline function (::KernelOP{mode, flipsign, add})(o, a, b, c, inv_radius) where {mode, flipsign, add}
     base = mode ? (a + b - c) : (a - b + c)     # curl : divergence
     val = flipsign ? -base : base
+    val = isnothing(inv_radius) ? val : val * inv_radius
     return add ? o + val : val
 end
 
@@ -86,23 +87,20 @@ function _divergence!(
         u::LowerTriangularArray,
         v::LowerTriangularArray,
         S::AbstractSpectralTransform;
-        radius = DEFAULT_RADIUS,
+        radius = nothing,
     )
     (; grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2) = S.gradients
 
     @boundscheck ismatching(S, div) || throw(DimensionMismatch(S, div))
 
-    launch!(architecture(div), SpectralWorkOrder, size(div), _divergence_kernel!, kernel, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, size(div, 1))
-
-    # radius scaling if not unit sphere
-    if radius != 1
-        div .*= inv(convert(real(eltype(div)), radius))
-    end
+    # Scale the new contribution before accumulating it. The unit-sphere kernel needs no multiply.
+    inv_radius = isnothing(radius) ? nothing : inv(convert(real(eltype(div)), radius))
+    launch!(architecture(div), SpectralWorkOrder, size(div), _divergence_kernel!, kernel, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, size(div, 1), inv_radius)
 
     return div
 end
 
-@kernel inbounds = true function _divergence_kernel!(kernel_func::KernelOP{mode, flipsign, add}, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, lmmax) where {mode, flipsign, add}
+@kernel inbounds = true function _divergence_kernel!(kernel_func::KernelOP{mode, flipsign, add}, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, lmmax, inv_radius) where {mode, flipsign, add}
 
     I = @index(Global, Cartesian)
     lm = I[1]
@@ -122,7 +120,7 @@ end
     ∂v∂θ1 = grad_y_vordiv1[lm] * v[previous_lm(lm, lmmax), k]
     ∂v∂θ1 = ifelse(first_element, zero(∂v∂θ1), ∂v∂θ1)
     ∂v∂θ2 = grad_y_vordiv2[lm] * v[next_lm(lm, lmmax), k]
-    div_lm = kernel_func(div[I], ∂u∂λ, ∂v∂θ1, ∂v∂θ2)
+    div_lm = kernel_func(div[I], ∂u∂λ, ∂v∂θ1, ∂v∂θ2, inv_radius)
     div[I] = ifelse(last_element, zero(div_lm), div_lm)
 end
 

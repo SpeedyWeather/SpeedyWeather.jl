@@ -195,6 +195,17 @@ end
         ζ1 = curl(U, V, S, radius = R)
         ζ2 = curl(U, V, S)
         @test ζ1 ≈ ζ2 / R
+
+        initial = zero(U)
+        initial[2] = 1
+        for (op!, unit_result) in ((divergence!, D2), (curl!, ζ2))
+            accumulated = copy(initial)
+            op!(accumulated, zero(U), zero(V), S; add = true, radius = R)
+            @test accumulated == initial
+
+            op!(accumulated, U, V, S; add = true, radius = R)
+            @test accumulated ≈ initial + unit_result / R
+        end
     end
 end
 
