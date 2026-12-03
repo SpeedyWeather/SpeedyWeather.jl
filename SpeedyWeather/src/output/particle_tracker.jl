@@ -64,13 +64,11 @@ function initialize!(
     particle_tracker.netcdf_file = dataset
 
     # DEFINE NETCDF DIMENSIONS TIME
-    (; time) = clock
-    time_string = "hours since $(Dates.format(time, "yyyy-mm-dd HH:MM:0.0"))"
     defDim(dataset, "time", Inf)       # unlimited time dimension
     defVar(
         dataset, "time", Float64, ("time",),
         attrib = Dict(
-            "units" => time_string, "long_name" => "time",
+            "units" => cf_time_units(clock.time), "long_name" => "time",
             "standard_name" => "time", "calendar" => "proleptic_gregorian"
         )
     )
