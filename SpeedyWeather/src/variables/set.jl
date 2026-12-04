@@ -106,7 +106,8 @@ function set!(
             var .+= L_var
         end
     else
-        size(var) != size(L) || fill!(var, 0) # copyto! copies over the largest subset, when size(var) > size(L), the copyto! isn't enough by itself
+        # copyto! copies over the largest subset, when size(var) > size(L), the copyto! isn't enough by itself
+        size(var) == size(L) || fill!(var, 0)
         copyto!(var, L)
     end
     return var

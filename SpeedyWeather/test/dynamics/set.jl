@@ -50,6 +50,8 @@
     set!(simulation, divergence = L; step, add = true)
     @test get_step(prog_new.divergence, step) == (get_step(prog_old.divergence, step) .+ L_trunc)
 
+    # a smaller LTA zeros the coefficients it doesn't have (all non-zero before)
+    set!(simulation, temperature = L; step)
     set!(simulation, temperature = L2; step)
     @test get_step(prog_new.temperature, step) ≈ L2_trunc
 
