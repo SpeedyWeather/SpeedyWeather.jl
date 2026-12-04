@@ -1,6 +1,6 @@
 # Rebuild the implicit operators with Reactant only when they change
 
-> Status: **in progress**. Signed off and implemented with a test; verification (tests, gradient, compute saved) running locally.
+> Status: **in progress**. Implemented, committed as 2a316cf83 on branch `mg/implicit-reactant`; `test_implicit.jl` passes. Open: rerun of the extended test, gradient test, compute-saving measurement, PR. See "Progress (2026-12-04)".
 
 Date of initial draft: 2026-12-04
 
@@ -118,6 +118,13 @@ small operations), so the benefit has to be measured on a GPU.
   handoff).
 - `CHANGELOG.md`: one line. SpeedyWeather is already at `0.26.0-DEV`, so no version bump.
 
+As implemented: `reinitialize!(implicit, update::Bool, Δt, model, vars)` calls
+`rebuild_operators!(implicit, operator_inputs(implicit, Δt, model, vars)...)` if `update`.
+`operator_inputs` returns the scaled time step, the global-mean temperature profile, the grid
+temperature and the four model components. `rebuild_operators!` sets the reference profile and calls
+`initialize!`. The extension method calls `operator_inputs` and, inside
+`@trace track_numbers = false if update`, `rebuild_operators!`.
+
 ## Testing and verification
 
 - `test/reactant/test_implicit.jl`: a new testset that compiles `reinitialize!` and checks that S⁻¹ is
@@ -138,6 +145,56 @@ small operations), so the benefit has to be measured on a GPU.
   e.g. `benchmark/manual_benchmarking.jl reactant-nvidia-gpu --debug` on both revisions. On GPU the
   balance can differ from the CPU backend: the rebuild costs kernel launches, the conditional a
   predicate read-back per step.
+
+## Progress (2026-12-04)
+
+Done:
+
+- Prototype (results above). Signed off by the user.
+- Implemented in `src/time_stepping/implicit/implicit_primitive_equations.jl`,
+  `ext/SpeedyWeatherReactantExt.jl` and `test/reactant/test_implicit.jl`, committed by the user as
+  2a316cf83 ("implicit reactant") on branch `mg/implicit-reactant`. Not yet committed: the CHANGELOG line
+  and this progress section. Runic finds nothing to change in the code files.
+- `test_implicit.jl` with the new testset (isothermal reference) passed on the implementation: 3 schedule
+  testsets 4/4 each, new testset 2/2 (7 min, 2.4 GB peak).
+
+Changed after that run, not yet run: the new testset now uses `MaximumReferenceTemperature` (its
+`maximum` over the grid temperature is inside the conditional too, untested on Reactant before). It also
+compares the reference profile with the CPU. `implicit_test_simulation` got a keyword `ReferenceTemperature`.
+
+Open, in this order, one Julia job at a time (16 GB laptop, other sessions run Julia jobs too):
+
+1. Rerun `test_implicit.jl`, and Runic on it.
+2. The PrimitiveWet loop gradient. It was started and stopped before it reported, when the session closed.
+3. The compute-saving measurement (`benchmark_rebuild.jl`) at T32L8 and T64L8, the user's question:
+   "we should test whether explicitly tracing it and not recomputing every timestep even saves compute".
+4. Results into this document, commit (with the CHANGELOG line), open the PR, and put its number into the CHANGELOG line (`#NNN`).
+5. GPU timing (skipped for now by the user).
+
+Scripts and environment, in [`implicit-reactant-scripts/`](implicit-reactant-scripts/) (untracked, not
+meant to be committed):
+
+- `reactant_env/`: a copy of `test/reactant/Project.toml` resolved offline to Reactant 0.2.309,
+  ReactantCore 0.1.28, Enzyme 0.13.220, Julia 1.12.7. The checked-out `test/reactant/Manifest.toml` pins
+  Reactant 0.2.299, below the compat bound 0.2.305, so it is not used.
+- `run_reactant_tests.jl`: runs single files of `test/reactant` with the preamble of its `runtests.jl`
+  (`using CUDA`, tolerances, `setup.jl`). Pass `- '<code>'` to run code instead of a file.
+- `benchmark_rebuild.jl`: the compute-saving measurement, arguments `<truncation> <steps per call>`.
+- `prototype_trace_if.jl`: the prototype (superseded by the implementation).
+
+Commands, from the repository root (no `--check-bounds=yes`: it breaks raising the kernels):
+
+```bash
+S=docs/dev/2026-12/implicit-reactant-scripts
+J="env JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --startup-file=no --project=$S/reactant_env"
+$J $S/run_reactant_tests.jl test_implicit.jl
+$J $S/run_reactant_tests.jl - 'const DIFFERENTIATION_FUNCTIONS_ONLY = true' differentation.jl - \
+    'test_differentiability_time_steps(PrimitiveWetModel; compare_with_enzyme = false, options = ((;), (; checkpointing = Reactant.Binomial(2))))'
+$J $S/benchmark_rebuild.jl 32 100
+$J $S/benchmark_rebuild.jl 64 50
+```
+
+Each is one process; the Reactant compiles peak at about 2.5–3.5 GB.
 
 ## Documentation changes
 
