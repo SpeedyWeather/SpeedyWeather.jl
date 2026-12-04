@@ -29,6 +29,9 @@ import SpeedyWeatherInternals.Architectures: architecture, on_architecture
             @test_throws BoundsError L[1, 2] = 1
             @test_throws BoundsError L[lmax * mmax + 1] = 1
 
+            # data of the wrong length for the spectrum, e.g. the full matrix
+            @test_throws DimensionMismatch LowerTriangularMatrix(A[:], L.spectrum)
+
             @test Matrix(L) == A
 
             @test all(L[:, 1] .== A[:, 1])
