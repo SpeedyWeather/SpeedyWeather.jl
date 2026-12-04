@@ -263,16 +263,24 @@ end
     tmp_output_path = mktempdir(pwd(), prefix = "tmp_testruns_")  # Cleaned up when the process exits
 
     spectral_grid = SpectralGrid(nlayers = 1)
-    output = NetCDFOutput(spectral_grid, path = tmp_output_path, id = "dense-output-test", interval = Hour(0))
-    model = BarotropicModel(spectral_grid; output)
+    startdate = DateTime(2000, 1, 1, 0, 0, 30, 517)
+    output = NetCDFOutput(spectral_grid; path = tmp_output_path, id = "dense-output-test", interval = Hour(0), startdate)
+    particle_advection = ParticleAdvection2D(spectral_grid, nparticles = 1)
+    model = BarotropicModel(spectral_grid; output, particle_advection)
+    tracker = ParticleTracker(spectral_grid, schedule = Schedule(every = Second(1)))
+    add!(model.callbacks, tracker)
     model.feedback.verbose = false
-    simulation = initialize!(model)
+    simulation = initialize!(model; time = startdate)
     run!(simulation, output = true; period = Day(1))
 
     progn = simulation.variables.prognostic
     tmp_read_path = joinpath(model.output.run_path, model.output.filename)
-    t = NCDataset(tmp_read_path)["time"][:]
-    @test t == manual_time_axis(model.output.startdate, model.time_stepping.Δt_millisec, progn.clock.n_time_steps)
+    expected_times = manual_time_axis(startdate, model.time_stepping.Δt_millisec, progn.clock.n_time_steps)
+    for path in (tmp_read_path, joinpath(model.output.run_path, tracker.filename))
+        NCDataset(path) do ds
+            @test ds["time"][:] == expected_times
+        end
+    end
 
     # do a simulation with the adjust_Δt_with_output turned on
     output = NetCDFOutput(spectral_grid, path = tmp_output_path, id = "adjust_dt_with_output-test", interval = Minute(70))
