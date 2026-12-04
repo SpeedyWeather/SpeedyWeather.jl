@@ -183,13 +183,11 @@ function initialize!(
     output.netcdf_file = dataset
 
     # DEFINE NETCDF DIMENSIONS TIME and write current (=initial) time
-    (; startdate) = output
-    time_string = "hours since $(Dates.format(startdate, "yyyy-mm-dd HH:MM:0.0"))"
     defDim(dataset, "time", Inf)        # unlimited time dimension
     defVar(
         dataset, "time", Float64, ("time",),
         attrib = Dict(
-            "units" => time_string, "long_name" => "time",
+            "units" => cf_time_units(output.startdate), "long_name" => "time",
             "standard_name" => "time", "calendar" => "proleptic_gregorian"
         )
     )

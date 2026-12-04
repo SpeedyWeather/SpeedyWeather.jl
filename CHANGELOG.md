@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-
+- Fix the longitude and latitude units written to NetCDF by `ParticleTracker`. [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1455)
+- Preserve seconds and milliseconds in the time origins of NetCDF, Zarr and particle trajectory output [#1458](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1458/)
+- Revised benchmark figure generation for publication [#1452](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1452)
+- Adjusted buildkite CI of JuliaGPU testing, CI for externals always needs approval [#1449](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1449) [#1451](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1451)
 - Fix the differentiability of the Terrarium land coupling: coupler-defined Terrarium `Field`s (e.g. the top-layer soil porosity) are built once at allocation instead of in `timestep!`, plus an Enzyme test for the coupled model (not yet run in CI); the Terrarium state is held in a `TerrariumVariables` container that is dropped when the `Variables` are adapted into kernel arguments [#1405](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1405)
 - Saturation vapor pressure formulations `ClausiusClapeyronConstantL` (previous default), `ClausiusClapeyronLinearL` (Romps 2017), `IFSMixedPhase` (new default, with ice phase) and `MagnusBolton`, each with analytical derivative `grad`, chosen via `EarthAtmosphere(spectral_grid; saturation)`; field `EarthAtmosphere.saturation_vapor_pressure` moved into `ClausiusClapeyronConstantL.e₀`, unused `TetensEquation` removed (superseded by `MagnusBolton` and `IFSMixedPhase`); `ImplicitCondensation` uses the derivative of the chosen formulation via `grad_saturation_humidity` [#1441](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1441)
 - Entrainment in Betts-Miller convection as a rate per unit σ so parcel dilution is independent of the number of layers, new parameter `reference_layer_thickness` [#1429](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1429)
