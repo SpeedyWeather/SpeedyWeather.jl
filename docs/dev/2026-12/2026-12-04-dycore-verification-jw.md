@@ -111,26 +111,30 @@ and logs are only in the work directory `/p/tmp/maxgelbr/code/claude_verificatio
 
 ## Testing and verification
 
-All measured, 2026-12-04, commit e3b44baf8 (the only modified tracked file was
-`SpeedyWeather/test/reactant/runtests.jl`), Julia 1.12.2, CUDA.jl 6.4.1, Reactant 0.2.308
-(Reactant_jll 0.0.443), H100 80GB, AMD EPYC 9554. The dynamical core and transforms at this commit
-are identical to the revisions the paper's CUDA (2026-12-01) and Reactant (2026-12-02) benchmarks
-ran from: only output writers and the zenith angle changed since, neither used here.
+The results are from the final runs (SLURM jobs 3796413-3796424, 2026-12-04 evening) with the
+merged code: Julia 1.12.2, CUDA.jl 6.4.1, Reactant 0.2.308 (Reactant_jll 0.0.443), H100 80GB, AMD
+EPYC 9554 with 16 threads. The CPU runs started before the verification scripts were committed and
+record commit 14ec6c93e (the merge, scripts untracked), the later runs dbdf82d91, which only adds the
+scripts and write-ups. Apart from #1457 and #1460 (merged from main, see below), the dynamical
+core and transforms are identical to the revisions the paper's CUDA (2026-12-01) and Reactant
+(2026-12-02) benchmarks ran from: only output writers and the zenith angle changed, neither used
+here.
 
-- **Smoke tests** at T64L8 for 2 days on the login node's A40: all three variants run, the
-  comparison script produces tables and figures.
 - **Identical time stepping**: Δt = 1200 s (T64L8) and 300 s (T256L24), 1 spin-up step then 72 or
   288 steps per day, 1081 and 4321 steps in total for every run. `compare_jw.jl` checks Δt, the
   spin-up, the steps per snapshot, the start time and the step count of every snapshot against
-  the reference. The clock is checked at every snapshot.
-- **Initial state on Reactant**: copied from the CPU and checked bitwise (vorticity, divergence,
-  temperature, pressure).
-- **Reproducibility** (`compare_runs.jl`, T64L8, 15 days): a rerun of `cpu` (another job), `cpu`
-  with 16 against 6 threads, a rerun of `cuda` and a rerun of `reactant-gpu` are each bitwise
-  identical to the original in all 16 snapshots. So the CPU reference and both GPU paths are
-  deterministic, and the noise floor is not polluted by run-to-run noise.
-- **Reproducer** of the `ConstantPressure` failure (README) run on Reactant's CPU backend: fails
-  with "Scalar indexing is disallowed" as documented.
+  the reference; `run.jl` checks the number of stored snapshots and the clock after the run.
+- **The merge and the new pipeline change nothing on CPU and CUDA**: the CPU reference and its 3
+  perturbed runs at T64L8 and T256L24, and the CUDA runs at both resolutions, are bitwise identical in
+  all 16 snapshots to the first runs (commit e3b44baf8, the custom time loop of the first version).
+  Reactant differs from its first runs by design: it now computes its own initial state, and
+  `run!` compiles its time steps differently.
+- **Reproducibility** (first pipeline, T64L8, 15 days, `compare_runs.jl`): a rerun of `cpu` (another
+  job), `cpu` with 16 against 6 threads, a rerun of `cuda` and a rerun of `reactant-gpu` are each
+  bitwise identical to the original in all 16 snapshots. So the CPU reference and both GPU paths
+  are deterministic, and the noise floor is not polluted by run-to-run noise.
+- **Smoke tests** of every script at T64L8 on the login node's A40, and of the moved scripts in
+  `SpeedyWeather/verification/`.
 
 ## Results
 
@@ -156,19 +160,27 @@ started.
 ### The wave
 
 Measured: the wave develops on all backends as in the reference. At day 9 the minimum surface
-pressure is 938.67 hPa at T64L8 and 941.37 hPa at T256L24 on the CPU, 941.38 hPa on CUDA and
-941.37 hPa on Reactant (T256L24). The day-9 maps of the three backends are indistinguishable by eye.
+pressure is 938.67 hPa at T64L8 on all three, and 941.37 hPa at T256L24 on the CPU and 941.38 hPa on
+CUDA and Reactant. The day-9 maps of the three backends are indistinguishable by eye.
 Their differences (about 1e-2 hPa) are four orders of magnitude below the wave's amplitude.
 
 ### Day 0
 
-Measured: rounding level. Surface pressure l2/max difference 2.9e-4/3.8e-3 hPa (T64L8, both GPU
-variants) and 1.0e-3/1.1e-2 (CUDA) or 8.3e-4/7.6e-3 hPa (Reactant) at T256L24; vorticity 3e-13 to
-1.2e-12 s⁻¹; temperature 8e-6 to 7e-5 K. The surface-pressure differences come from the transform of
-the constant initial pressure, not from the initial state: the grid log surface pressure is
-constant to the last bit on Reactant (both resolutions) and CUDA at T64L8, but varies by 8 (T64L8)
-and 15 ulp (T256L24) on the CPU and 16 ulp on CUDA at T256L24. Not copied: CUDA's own initial state
-is at rounding level, so no copy from the CPU was needed.
+Measured: rounding level. Every variant computes its own initial state.
+
+- **Surface pressure** (l2/max): 2.9e-4/3.8e-3 hPa at T64L8 on both GPU variants; 1.0e-3/1.1e-2 hPa
+  (CUDA) and 8.3e-4/7.6e-3 hPa (Reactant) at T256L24. These come from the transform of the constant
+  initial pressure: the grid log surface pressure is constant to the last bit on Reactant (both
+  resolutions) and CUDA at T64L8, but varies by 8 (T64L8) and 15 ulp (T256L24) on the CPU and 16 ulp
+  on CUDA at T256L24.
+- **Vorticity**: 1.2e-12 s⁻¹ (CUDA, T64L8) to 3.5e-12 s⁻¹ (Reactant, T256L24).
+- **Temperature**: CUDA 6.3e-5 K (T64L8) and 7.1e-5 K (T256L24); Reactant 1.9e-4 K and 5.4e-4 K (max
+  1.6e-3 K, 2e-6 relative). Reactant's initial temperature differs more than CUDA's. That is
+  consistent with Reactant's larger transform error for fields with a large mean (measured by the
+  transform verification, see below). In the first runs Reactant started from the CPU's initial
+  state (day-0 temperature 8e-6 and 2.6e-5 K), and its later ratios to the noise floor were nearly
+  the same (T256L24 vorticity 10.7/5.6/3.6 at days 5/7/9 against 11.3/5.8/4.1 now). So the initial
+  state is not what drives the later differences.
 
 ### Differences to the CPU, ratio to the mean of the noise floor
 
@@ -179,27 +191,27 @@ noise floor's mean.
 |---|---|---|---|---|
 | T64L8 surface pressure [hPa] | noise floor | 8.9e-4–1.2e-3 | 1.0e-3–1.1e-3 | 1.4e-3–1.5e-3 |
 | | cuda | 1.29e-3 (1.23) | 1.39e-3 (1.32) | 1.69e-3 (1.19) |
-| | reactant-gpu | 1.88e-3 (1.80) | 1.89e-3 (1.79) | 2.68e-3 (1.90) |
+| | reactant-gpu | 1.79e-3 (1.71) | 1.92e-3 (1.82) | 2.76e-3 (1.95) |
 | T256L24 surface pressure [hPa] | noise floor | 1.10e-3–1.11e-3 | 1.28e-3–1.34e-3 | 1.63e-3–1.75e-3 |
 | | cuda | 1.72e-3 (1.55) | 1.92e-3 (1.45) | 2.20e-3 (1.30) |
-| | reactant-gpu | 3.02e-3 (2.73) | 3.10e-3 (2.35) | 3.82e-3 (2.26) |
+| | reactant-gpu | 2.96e-3 (2.68) | 3.16e-3 (2.40) | 3.97e-3 (2.35) |
 
 Ratios of the other fields at days 5/7/9:
 
 | | T64L8 vorticity | T64L8 temperature | T256L24 vorticity | T256L24 temperature |
 |---|---|---|---|---|
 | cuda | 1.03 / 1.07 / 1.18 | 1.06 / 1.12 / 1.14 | 1.38 / 1.43 / 1.80 | 1.62 / 1.94 / 2.08 |
-| reactant-gpu | 1.83 / 1.75 / 1.87 | 1.79 / 1.85 / 1.99 | 10.66 / 5.56 / 3.56 | 6.08 / 4.68 / 4.02 |
+| reactant-gpu | 1.86 / 1.86 / 1.91 | 2.13 / 2.00 / 2.10 | 11.28 / 5.77 / 4.10 | 6.80 / 5.22 / 4.84 |
 
 e-folding times of the differences over days 3-9 (vorticity / temperature): noise floor 2.0-2.1 /
 2.0-2.2 days (T64L8) and 2.9 / 2.5-2.6 days (T256L24); cuda 2.0 / 2.0 and 2.5 / 2.2; reactant-gpu
-2.1 / 1.9 and 14.0 / 3.5. Surface pressure hardly grows before day 9 (fits of 10-23 days in all runs).
+2.1 / 2.1 and 11.9 / 3.4. Surface pressure hardly grows before day 9 (fits of 10-23 days in all runs).
 
 Global-mean surface pressure (mass check): it rises by 0.048 hPa (T64L8) and 0.060 hPa (T256L24)
 over 15 days in every run, the CPU reference included, so that is the model's own behaviour
 (the prognostic variable is the logarithm of surface pressure). The largest difference to the
 reference over days 0-9 is 0.9-1.6e-4 hPa for the perturbed CPU runs, 0.9-1.3e-4 hPa for CUDA and
-2.8-3.0e-4 hPa for Reactant (3e-7 relative). No drift.
+2.7-4.1e-4 hPa for Reactant (4e-7 relative). No drift.
 
 ### Reading of the numbers
 
@@ -207,21 +219,24 @@ Measured:
 
 - **CUDA.jl** stays within or just above the noise floor (ratio 1.0-1.3 at T64L8, 1.3-2.1 at
   T256L24). Its differences grow at the noise floor's rate.
-- **Reactant at T64L8** sits at a constant 1.7-2.0 times the noise floor in all three fields, with
+- **Reactant at T64L8** sits at a constant 1.7-2.1 times the noise floor in all three fields, with
   the same growth rate: a larger per-step rounding difference than CUDA's, nothing systematic.
 - **Reactant at T256L24** has a difference that appears within the first day and then hardly
-  grows. Lowest-layer vorticity is 2.8e-8 s⁻¹ at day 1, against 1.4e-9 for the noise floor and
+  grows. Lowest-layer vorticity is 3.0e-8 s⁻¹ at day 1, against 1.4e-9 for the noise floor and
   2.2e-9 for CUDA (field rms 2.3e-6). As chaotic growth of the noise floor catches up, the ratio
-  falls from 10.7 (day 5) to 3.6 (day 9). The difference is zonally symmetric: power by zonal order
-  m = 0 is 100 % (vorticity) and 97 % (temperature) of the difference at day 1 and 94 % (vorticity)
+  falls from 11.3 (day 5) to 4.1 (day 9). The difference is zonally symmetric: power by zonal order
+  m = 0 is 100 % (vorticity) and 99 % (temperature) of the difference at day 1 and 94 % (vorticity)
   at day 5, against 65-77 % for the noise floor and CUDA. It is largest in the tropics at day 1
-  (vorticity 3.6e-8 s⁻¹ at |latitude| < 30°, `jw/analysis/difference_structure.jl`). By degree it sits at 32-127, where the noise floor sits
+  (vorticity 3.7e-8 s⁻¹ at |latitude| < 30°, `jw/analysis/difference_structure.jl`). The first runs
+  (initial state from the CPU, custom compiled time loop) showed the same: 100 %/97 % zonal mean,
+  ratios 10.7 to 3.6. By degree it sits at 32-127, where the noise floor sits
   at 128-191. In the day-9 map of the surface-pressure difference, bands along latitude circles
   dominate.
 - **Ruled out by measurement**:
   - TF32 in matrix products outside the transform. A Reactant run with `NVIDIA_TF32_OVERRIDE=0`
-    and `--xla_gpu_enable_triton_gemm=false` (`results/diagnostics/strict_fp32/`) gives the same ratios at both
-    resolutions (T256L24 vorticity 10.33/5.37/3.53). It differs bitwise from the default run,
+    and `--xla_gpu_enable_triton_gemm=false` (first pipeline, `results/diagnostics/strict_fp32/`)
+    gives the same ratios as the default at both resolutions (T256L24 vorticity 10.33/5.37/3.53
+    against 10.66/5.56/3.56). It differs bitwise from the default run,
     while two default runs are identical, so these settings change the compiled program, but not
     the agreement.
   - The accuracy of the implicit operator's inverse. Reactant inverts with Gauss-Jordan without
@@ -250,7 +265,7 @@ first day (hourly) for CPU, CUDA and Reactant, to see whether the offset appears
 steps (the leapfrog start) or accumulates over the day.
 
 In absolute terms all differences remain far below anything physically visible. The surface-pressure
-difference is at most 3.8e-3 hPa rms at day 9 at T256L24, and the maps are indistinguishable. By the
+difference is at most 4.0e-3 hPa rms at day 9 at T256L24, and the maps are indistinguishable. By the
 handoff's criterion, though, Reactant at T256L24 is a finding: from the first day it is well above the
 noise floor and grows at a different rate.
 
