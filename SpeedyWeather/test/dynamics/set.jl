@@ -67,6 +67,18 @@
     set!(simulation, vorticity = A; step, add = true)
     @test get_step(prog_new.vorticity, step) ≈ (2 .* A_spec_trunc)
 
+    # numbers: a constant field, only the l = m = 0 coefficient is non-zero
+    set!(simulation, temperature = 280; step)
+    temperature = get_step(prog_new.temperature, step)
+    @test all(transform(temperature, model.spectral_transform) .≈ 280)
+    @test count(!iszero, temperature.data) == nlayers
+
+    set!(simulation, temperature = 2; step, add = true)
+    @test all(transform(temperature, model.spectral_transform) .≈ 282)
+
+    set!(simulation, pressure = 11.5; step)
+    @test all(transform(get_step(prog_new.pressure, step), model.spectral_transform) .≈ 11.5)
+
     # grids
     set!(simulation, sea_surface_temperature = A[:, 1]; namespace = :ocean)
     @test prog_new.ocean.sea_surface_temperature[:, 1] == A[:, 1]

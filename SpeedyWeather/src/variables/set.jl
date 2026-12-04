@@ -167,18 +167,12 @@ function set!(
     # appropiate normalization, assume standard 2√π normalisation if no transform is given
     norm_sphere = isnothing(S) ? 2sqrt(π) : S.norm_sphere
 
-    # all elements are zero except for the 0,0 one
+    # all elements are zero except for the l = m = 0 harmonic (the first one of every column, 1-based l = 1).
+    # Selected by degree in one broadcast over all elements, not by assigning into a view of the data:
+    # that is scalar indexing for Reactant, which compiles it (e.g. ConstantPressure initial conditions)
     var_new = zero(var)
-
-    # set the [1, :] row in a GPU-safe way via a view on the underlying data
-    data = var_new.data
-    norm_s = convert(eltype(data), norm_sphere * s)
-    if ndims(data) == 1
-        # 1D LTA: data is a Vector, only one matrix, so a single element
-        view(data, 1:1) .= norm_s
-    else
-        view(data, 1, ntuple(_ -> :, ndims(data) - 1)...) .= norm_s
-    end
+    norm_s = convert(eltype(var_new), norm_sphere * s)
+    var_new.data .= ifelse.(var.spectrum.l_indices .== 1, norm_s, zero(norm_s))
 
     return set!(var, var_new, geometry, S; add, kwargs...)
 end
