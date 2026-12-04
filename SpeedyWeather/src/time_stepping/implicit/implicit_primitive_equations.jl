@@ -198,13 +198,38 @@ function reinitialize!(
         vars::Variables,
     )
     update || return nothing
+    rebuild_operators!(implicit, operator_inputs(implicit, Δt, model, vars)...)
+    return nothing
+end
+
+# what the implicit operators depend on: the time step Δt scaled as in the dynamical core, the
+# global-mean and the grid temperature (for the reference profile), and model components
+function operator_inputs(implicit::ImplicitPrimitiveEquation, Δt, model::PrimitiveEquation, vars::Variables)
     (; geometry, geopotential, atmosphere, adiabatic_conversion) = model
-    scale = vars.prognostic.scale[]                         # implicit solver needs to be initialized with scaled time step
-    # reference temperature profile, isothermal or from the current global-mean temperature profile
-    Tₖ = implicit.temp_profile
+    Δt_scaled = Δt / vars.prognostic.scale[]
+    temp_average = vars.dynamics.average_temperature_profile
     temp_grid = get_prognostic_step(vars.grid.temperature, model.time_stepping, implicit)
-    Tₖ .= reference_temperature(implicit.reference_temperature, vars.dynamics.average_temperature_profile, temp_grid)
-    initialize!(implicit, Δt / scale, Tₖ, geometry, geopotential, atmosphere, adiabatic_conversion)
+    return (Δt_scaled, temp_average, temp_grid, geometry, geopotential, atmosphere, adiabatic_conversion)
+end
+
+"""$(TYPEDSIGNATURES)
+Rebuild the implicit operators with the scaled time step `Δt` and the reference temperature profile,
+isothermal or from the global-mean temperature profile `temp_average` or the grid temperature
+`temp_grid`. Takes only the arguments the operators depend on (not the model or all variables), so
+that Reactant can call it inside a traced conditional, see SpeedyWeatherReactantExt."""
+function rebuild_operators!(
+        implicit::ImplicitPrimitiveEquation,
+        Δt,
+        temp_average,
+        temp_grid,
+        geometry::AbstractGeometry,
+        geopotential::AbstractGeopotential,
+        atmosphere::AbstractAtmosphere,
+        adiabatic_conversion::AbstractAdiabaticConversion,
+    )
+    Tₖ = implicit.temp_profile
+    Tₖ .= reference_temperature(implicit.reference_temperature, temp_average, temp_grid)
+    initialize!(implicit, Δt, Tₖ, geometry, geopotential, atmosphere, adiabatic_conversion)
     return nothing
 end
 

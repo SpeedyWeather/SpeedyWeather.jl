@@ -6,7 +6,7 @@ using SpeedyWeather: TYPEDSIGNATURES
 using Dates
 
 using SpeedyWeather: ReactantDevice, scale!, get_step, unpack, time_step!, time_steps!
-using SpeedyWeather: reactant_compile_options
+using SpeedyWeather: reactant_compile_options, operator_inputs, rebuild_operators!
 
 const ReactantDatesExt = Base.get_extension(
     Reactant, :ReactantDatesExt
@@ -162,17 +162,12 @@ function Dates.daysinmonth(year::Reactant.TracedRNumber, month::Reactant.TracedR
     return ifelse(month == 2, 28 + Dates.isleapyear(year), ifelse(thirty_days, 30, 31))
 end
 
-# Whether the implicit solver has to be reinitialized (time step changed, or the reference temperature
-# profile is scheduled to be recomputed) depends on the traced clock, so `update` is only known at run
-# time. Instead of branching (`@trace if` would trace all captured model components) the reference
-# temperature profile is only updated if `update`, and the operators, deterministic functions of that
-# profile and the time step, are recomputed every time step. Equivalent to `reinitialize!` with a
-# `update::Bool` for other architectures.
-# TODO: This is certainly a bit wasteful, however it matters less than one could think. It adds
-# roughly 0.5ms/step. That makes a T32L8 run 10% slower, but already at T64L8 it's basically within
-# measuring noise. We still might revise this in the future to either a) explicilty trace whether
-# the time step changed or b) just handle the first few steps sepereatly for Reactant (a bit similar
-# to what we used to do in general for the time stepping)
+# Whether the implicit solver has to be reinitialized (time step changed in the leapfrog start, or the
+# reference temperature profile is scheduled to be recomputed) depends on the traced clock, so `update`
+# is only known at run time. The rebuild is therefore a traced conditional that XLA executes only if
+# `update`, as `reinitialize!` with `update::Bool` on other architectures. `track_numbers = false` keeps
+# plain numbers (e.g. `nlayers`) plain, and only what the operators depend on is captured, not the model:
+# every captured traced array becomes an operand and a result of the conditional.
 function SpeedyWeather.reinitialize!(
         implicit::ImplicitPrimitiveEquation,
         update::Reactant.TracedRNumber{Bool},
@@ -180,15 +175,11 @@ function SpeedyWeather.reinitialize!(
         model::SpeedyWeather.PrimitiveEquation,
         vars::SpeedyWeather.Variables,
     )
-    (; geometry, geopotential, atmosphere, adiabatic_conversion) = model
-    (; temp_profile) = implicit
-    # reference temperature profile, isothermal or from the current global-mean temperature profile
-    temp_grid = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, implicit)
-    Tₖ = SpeedyWeather.reference_temperature(implicit.reference_temperature, vars.dynamics.average_temperature_profile, temp_grid)
-    temp_profile .= ifelse.(update, Tₖ, temp_profile)
-
-    scale = vars.prognostic.scale[]         # implicit solver needs to be initialized with scaled time step
-    initialize!(implicit, Δt / scale, temp_profile, geometry, geopotential, atmosphere, adiabatic_conversion)
+    Δt_scaled, temp_average, temp_grid, geometry, geopotential, atmosphere, adiabatic_conversion =
+        operator_inputs(implicit, Δt, model, vars)
+    @trace track_numbers = false if update
+        rebuild_operators!(implicit, Δt_scaled, temp_average, temp_grid, geometry, geopotential, atmosphere, adiabatic_conversion)
+    end
     return nothing
 end
 
