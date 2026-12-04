@@ -51,39 +51,39 @@ Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution 
 
 | T | L | Transform | cpu-arm | cpu-x86 | gpu-nvidia | gpu-amd | reactant-cpu | reactant-nvidia-gpu |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 32 | 8 | LT+FFT | 1308 | 796 | 7272 | — | 1210 | 33256 |
-| 32 | 8 | MT | 772 | 841 | 7428 | — | 1203 | 20266 |
-| 43 | 8 | LT+FFT | 559 | 343 | 5549 | — | 584 | 18188 |
-| 43 | 8 | MT | 253 | 306 | 5582 | — | 464 | 16349 |
-| 64 | 8 | LT+FFT | 152 | 100 | 3274 | — | 195 | 9456 |
+| 32 | 8 | LT+FFT | 1308 | 796 | 7272 | 2517 | 1210 | 33256 |
+| 32 | 8 | MT | 772 | 841 | 7428 | 2474 | 1203 | 20266 |
+| 43 | 8 | LT+FFT | 559 | 343 | 5549 | 1860 | 584 | 18188 |
+| 43 | 8 | MT | 253 | 306 | 5582 | 1898 | 464 | 16349 |
+| 64 | 8 | LT+FFT | 152 | 100 | 3274 | 1270 | 195 | 9456 |
 | 64 | 8 | MT | 52 | 65 | 3270 | — | 120 | 7843 |
-| 86 | 8 | LT+FFT | 58 | 40 | 1269 | — | 87 | 6127 |
-| 86 | 8 | MT | 14 | 21 | 1268 | — | 39 | 2947 |
+| 86 | 8 | LT+FFT | 58 | 40 | 1269 | 822 | 87 | 6127 |
+| 86 | 8 | MT | 14 | 21 | 1268 | 794 | 39 | 2947 |
 | 86 | 16 | LT+FFT | 29 | 21 | 798 | — | 52 | 3426 |
-| 86 | 16 | MT | 8.8 | 12 | 799 | — | 25 | 1852 |
-| 86 | 24 | LT+FFT | 20 | 14 | 696 | — | 27 | 2391 |
-| 86 | 24 | MT | 6.1 | 9.0 | 696 | — | 16 | 1354 |
-| 128 | 8 | LT+FFT | 14 | 11 | 427 | — | 29 | 2260 |
-| 128 | 8 | MT | 1.2 | — | 240 | — | — | 680 |
-| 128 | 16 | LT+FFT | 7.6 | 5.5 | 362 | — | 15 | 1406 |
-| 128 | 16 | MT | 1.2 | — | 146 | — | — | 568 |
-| 128 | 24 | LT+FFT | 5.5 | 3.6 | 315 | — | 7.7 | 934 |
-| 128 | 24 | MT | 1.0 | — | 128 | — | — | 486 |
-| 171 | 8 | LT+FFT | 5.7 | 4.1 | 216 | — | 10 | 1083 |
-| 171 | 8 | MT | — | — | 54 | — | — | 158 |
-| 171 | 16 | LT+FFT | 3.1 | 2.1 | 178 | — | 5.5 | 613 |
-| 171 | 16 | MT | — | — | 36 | — | — | 99 |
-| 171 | 24 | LT+FFT | 1.9 | 1.4 | 152 | — | 2.7 | 390 |
-| 171 | 24 | MT | — | — | 32 | — | — | 79 |
-| 256 | 8 | LT+FFT | 1.4 | 1.0 | 78 | — | 2.6 | 361 |
+| 86 | 16 | MT | 8.8 | 12 | 799 | 522 | 25 | 1852 |
+| 86 | 24 | LT+FFT | 20 | 14 | 696 | 328 | 27 | 2391 |
+| 86 | 24 | MT | 6.1 | 9.0 | 696 | 327 | 16 | 1354 |
+| 128 | 8 | LT+FFT | 14 | 11 | 427 | 113 | 29 | 2260 |
+| 128 | 8 | MT | 1.2 | — | 240 | 118 | — | 680 |
+| 128 | 16 | LT+FFT | 7.6 | 5.5 | 362 | 102 | 15 | 1406 |
+| 128 | 16 | MT | 1.2 | — | 146 | 70 | — | 568 |
+| 128 | 24 | LT+FFT | 5.5 | 3.6 | 315 | 94 | 7.7 | 934 |
+| 128 | 24 | MT | 1.0 | — | 128 | 53 | — | 486 |
+| 171 | 8 | LT+FFT | 5.7 | 4.1 | 216 | 57 | 10 | 1083 |
+| 171 | 8 | MT | — | — | 54 | 32 | — | 158 |
+| 171 | 16 | LT+FFT | 3.1 | 2.1 | 178 | 51 | 5.5 | 613 |
+| 171 | 16 | MT | — | — | 36 | 18 | — | 99 |
+| 171 | 24 | LT+FFT | 1.9 | 1.4 | 152 | 46 | 2.7 | 390 |
+| 171 | 24 | MT | — | — | 32 | 15 | — | 79 |
+| 256 | 8 | LT+FFT | 1.4 | 1.0 | 78 | 20 | 2.6 | 361 |
 | 256 | 16 | LT+FFT | 0.8 | 0.5 | 60 | — | 1.5 | 198 |
-| 256 | 24 | LT+FFT | 0.5 | 0.3 | 49 | — | 0.8 | 125 |
-| 342 | 8 | LT+FFT | — | — | 36 | — | — | 121 |
-| 342 | 16 | LT+FFT | — | — | 26 | — | — | 67 |
+| 256 | 24 | LT+FFT | 0.5 | 0.3 | 49 | 13 | 0.8 | 125 |
+| 342 | 8 | LT+FFT | — | — | 36 | 8.8 | — | 121 |
+| 342 | 16 | LT+FFT | — | — | 26 | 6.5 | — | 67 |
 | 342 | 24 | LT+FFT | — | — | 21 | — | — | 42 |
-| 512 | 8 | LT+FFT | — | — | 11 | — | — | 34 |
-| 512 | 16 | LT+FFT | — | — | 7.6 | — | — | 18 |
-| 512 | 24 | LT+FFT | — | — | 5.7 | — | — | 12 |
+| 512 | 8 | LT+FFT | — | — | 11 | 2.6 | — | 34 |
+| 512 | 16 | LT+FFT | — | — | 7.6 | 1.7 | — | 18 |
+| 512 | 24 | LT+FFT | — | — | 5.7 | 1.2 | — | 12 |
 
 ## Architecture: `cpu-arm`
 
@@ -541,7 +541,7 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 ## Architecture: `gpu-amd`
 
-Created for SpeedyWeather.jl v0.26.0-DEV on Thu, 03 Dec 2026 14:12:44.
+Created for SpeedyWeather.jl v0.26.0-DEV on Thu, 03 Dec 2026 20:40:23.
 
 ### Machine details
 
@@ -561,7 +561,6 @@ Threads: 1 default, 0 interactive, 1 GC (on 128 virtual cores)
 Environment:
   LD_LIBRARY_PATH = /opt/cray/pe/papi/7.2.0.1/lib64:/opt/cray/libfabric/1.22.0/lib64
   JULIA_DEPOT_PATH = /projappl/project_462000008/decristoforo/.julia:
-  JULIA_FLAGS = --threads=1,0
 ```
 
 ```julia
@@ -593,6 +592,44 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 | ShallowWaterModel | 128 | 1 | 192 | 600 | 94 | 10 | 1% | 3.77 MB |
 | ShallowWaterModel | 171 | 1 | 256 | 450 | 41 | 10 | 0% | 6.32 MB |
 | ShallowWaterModel | 256 | 1 | 384 | 300 | 15 | 10 | 0% | 13.39 MB |
+
+### Primitive wet model, resolution
+
+| Model | truncation | L | Rings | Transform | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 2517 | 10 | 2% | 387.11 KB |
+| PrimitiveWetModel | 43 | 8 | 64 | default | 1800 | 1860 | 10 | 1% | 631.34 KB |
+| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 1270 | 10 | 2% | 1.33 MB |
+| PrimitiveWetModel | 86 | 8 | 128 | default | 900 | 822 | 10 | 0% | 2.30 MB |
+| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 113 | 10 | 0% | 5.98 MB |
+| PrimitiveWetModel | 171 | 8 | 256 | default | 450 | 57 | 10 | 0% | 10.17 MB |
+| PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 20 | 10 | 0% | 21.91 MB |
+| PrimitiveWetModel | 342 | 8 | 512 | default | 225 | 8.8 | 10 | 0% | 38.10 MB |
+| PrimitiveWetModel | 512 | 8 | 768 | default | 150 | 2.6 | 10 | 0% | 83.84 MB |
+| PrimitiveWetModel | 86 | 16 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 102 | 10 | 0% | 8.34 MB |
+| PrimitiveWetModel | 171 | 16 | 256 | default | 450 | 51 | 10 | 0% | 14.37 MB |
+| PrimitiveWetModel | 256 | 16 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 342 | 16 | 512 | default | 225 | 6.5 | 10 | 0% | 54.87 MB |
+| PrimitiveWetModel | 512 | 16 | 768 | default | 150 | 1.7 | 10 | 0% | 121.59 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | default | 900 | 328 | 10 | 1% | 4.40 MB |
+| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 94 | 10 | 0% | 10.70 MB |
+| PrimitiveWetModel | 171 | 24 | 256 | default | 450 | 46 | 10 | 0% | 18.56 MB |
+| PrimitiveWetModel | 256 | 24 | 384 | default | 300 | 13 | 10 | 1% | 40.78 MB |
+| PrimitiveWetModel | 342 | 24 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 512 | 24 | 768 | default | 150 | 1.2 | 10 | 0% | 159.34 MB |
+| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 2474 | 10 | 2% | 387.11 KB |
+| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1800 | 1898 | 10 | 1% | 631.34 KB |
+| PrimitiveWetModel | 64 | 8 | 0 | matrix | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 86 | 8 | 128 | matrix | 900 | 794 | 10 | 5% | 2.30 MB |
+| PrimitiveWetModel | 128 | 8 | 192 | matrix | 600 | 118 | 10 | 0% | 5.09 MB |
+| PrimitiveWetModel | 171 | 8 | 256 | matrix | 450 | 32 | 10 | 0% | 8.99 MB |
+| PrimitiveWetModel | 86 | 16 | 128 | matrix | 900 | 522 | 10 | 0% | 3.35 MB |
+| PrimitiveWetModel | 128 | 16 | 192 | matrix | 600 | 70 | 10 | 1% | 7.45 MB |
+| PrimitiveWetModel | 171 | 16 | 256 | matrix | 450 | 18 | 10 | 0% | 13.19 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | matrix | 900 | 327 | 10 | 1% | 4.40 MB |
+| PrimitiveWetModel | 128 | 24 | 192 | matrix | 600 | 53 | 10 | 0% | 9.81 MB |
+| PrimitiveWetModel | 171 | 24 | 256 | matrix | 450 | 15 | 10 | 0% | 17.38 MB |
 
 ### Primitive Equation, Float32 vs Float64
 
