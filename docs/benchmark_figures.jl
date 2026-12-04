@@ -27,7 +27,7 @@ const ARCHITECTURE_NAMES = Dict(
     "gpu-nvidia" => "Nvidia GPU",
     "gpu-amd" => "AMD GPU",
     "gpu-apple" => "Apple GPU",
-    "reactant-cpu" => "Reactant x86",
+    "reactant-cpu" => "Reactant x86 (32 cores)",
     "reactant-nvidia-gpu" => "Reactant Nvidia GPU",
 )
 
