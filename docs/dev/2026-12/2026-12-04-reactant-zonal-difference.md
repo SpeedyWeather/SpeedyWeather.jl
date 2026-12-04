@@ -1,6 +1,6 @@
 # Zonal-mean difference of Reactant GPU to the CPU in the Jablonowski-Williamson test
 
-> Status: **in progress**. Cause narrowed to the traced time step: with all of Reactant's initialisation constants and its initial state substituted into the CPU model the difference stays in full, and the orography is refuted. From the first step, Reactant's zonal-mean divergence and temperature tendencies at degrees above 128 differ from the CPU's by several times their size (CUDA: half, no zonal preference). Running: a stage-by-stage split of one step on both backends, and a measurement of each backend's transform rounding noise in the zonal mean per degree band.
+> Status: **cause identified**. Reactant's truncated-DFT matrix products accumulate the ring sums (the zonal-mean Fourier coefficient, up to 784 terms of equal sign) sequentially in Float32, with 30x the rounding error of an FFT's pairwise butterflies. That white noise in all zonal-mean spectral coefficients is 10x larger than the true high-degree zonal-mean coefficients of the smooth JW fields, is re-injected in every tendency every time step, and drives the persistent zonal-mean drift. Confirmed by measurement on all three backends and by a CPU emulation that reproduces the measured error levels; the orography, the initialisation constants and the initial state are ruled out by substitution. Fix candidates emulated: subtracting a tree-reduced ring mean before the DFT, or Float64 accumulation, both restore FFT accuracy.
 
 Date of initial draft: 2026-12-04
 
@@ -134,10 +134,10 @@ Considered so far, with the evidence:
    CPU's: lowest-layer temperature by 4.5e-4 K rms (20 ulp, max 97), vorticity by 3e-12 s⁻¹, with about half of the
    difference power at degrees above 128 (CUDA: 2.7 ulp rms). Whether these constants and the initial state explain
    the tendency differences below is being tested (CPU step experiment with all of them substituted).
-5. **Traced arithmetic of the time step** (transforms as matrix products, kernels raised to StableHLO, implicit
-   operators rebuilt and inverted in traced code, diffusion). The step experiment (below) shows the difference is in
-   the zonal-mean divergence and temperature tendencies at high degrees from the first step; if the substitution of
-   the constants does not remove it, this is where it comes from.
+5. **Traced arithmetic of the time step: the Fourier transform as a matrix product** (confirmed, see
+   "Rounding noise of the transform in the zonal mean"). The substitution of all constants and the initial state does
+   not remove the step-1 difference; the transform measurement and the emulation identify the sequential Float32
+   accumulation of the ring sums in the truncated DFT as the source.
 
 ### Step-level experiment: findings
 
@@ -198,7 +198,59 @@ degrees 128-257; the m > 0 differences are 4-9 % as before. At day 1 the lowest-
 is 0.162 (grid rms, scaled) against 0.169 without the substitution. Neither the initialisation constants nor the
 initial state contribute measurably; the cause is in the arithmetic of the traced time step (hypothesis 5).
 
-### Stage-by-stage comparison of one time step (hypothesis 5, running)
+### Rounding noise of the transform in the zonal mean (hypothesis 5): found
+
+`transform_m0_noise.jl` / `transform_m0_analysis.jl`: the CPU's own grid fields of the JW state (lowest-layer
+temperature, u, vorticity; the orography) transformed grid→spectral in Float32 on each backend, errors against a
+Float64 CPU transform, rms over the m = 0 coefficients per degree band and over all m > 0 coefficients:
+
+| field (rms of the true m=0 coefficients at l 128-191 / 192-256) | backend | m=0 error l 0-31 / 32-127 / 128-191 / 192-256 | m>0 error |
+|---|---|---|---|
+| temperature (7.9e-6 / 9.7e-6) | CPU | 3.7e-5 / 4.6e-6 / 3.6e-6 / 4.7e-6 | 2.4e-7 |
+| | CUDA | 6.4e-6 / 8.5e-6 / 9.7e-6 / 1.1e-5 | 2.3e-7 |
+| | **Reactant** | **1.3e-4 / 1.2e-4 / 1.2e-4 / 1.1e-4** | 2.8e-7 |
+| u (5.9e-7 / 8.9e-7) | CPU | 7.5e-7 / 1.0e-7 / 7.8e-8 / 9.7e-8 | 4.7e-9 |
+| | CUDA | 1.7e-7 / 2.9e-7 / 2.2e-7 / 1.6e-7 | 3.9e-9 |
+| | **Reactant** | **1.5e-6 / 1.2e-6 / 1.9e-6 / 1.1e-6** | 5.6e-9 |
+| vorticity (1.2e-3 / 4.6e-4) | CPU | 1.6e-6 / 2.5e-7 / 2.5e-7 / 2.2e-7 | 1.2e-8 |
+| | CUDA | 7.2e-7 / 4.7e-7 / 4.4e-7 / 4.6e-7 | 1.1e-8 |
+| | **Reactant** | **4.1e-6 / 3.0e-6 / 4.5e-6 / 4.2e-6** | 1.3e-8 |
+
+Reactant's error in the zonal-mean coefficients is 10-30 times the CPU's and 4-10 times CUDA's, flat over the
+degrees (white), for every field; its m > 0 error is the same as the other backends' (1.0-1.2x). For the
+temperature, Reactant's zonal-mean error (1.2e-4, one ulp of the l = 0 coefficient 1027) is **ten times larger
+than the true zonal-mean coefficients at degrees above 128** (8e-6 to 1e-5): on Reactant these coefficients are
+pure noise, on the CPU they are accurate to about 50 %. This is the step-1 tendency difference: the high-degree
+zonal-mean tendencies of the smooth balanced state are their own transform noise, and Reactant's is several times
+larger. Being deterministic for a slowly varying zonal state it acts as a persistent zonal-mean forcing every step,
+whose integrated effect is the drift of the zonal mean; the m > 0 noise is the same on all backends and grows with
+the flow instead.
+
+Why only m = 0: the zonal-mean Fourier coefficient of a ring is the ring sum, up to 784 terms of equal sign; a
+matrix product accumulates it sequentially in Float32 (cuBLAS k-loop), an FFT in pairwise butterflies. The m > 0
+coefficients of a smooth zonal field nearly cancel and their error is at the level of the terms on every backend.
+Confirmed with a CPU emulation (`fourier_m0_emulation.jl`): for the rings of the lowest-layer temperature, the
+weighted ring sums (about 10.75) have an error of rms 7.0e-7 with FFTW's `rfft`, **2.6e-5 with a sequential Float32
+sum of the east-west pairs times the weight** (what the matrix product does, 37x FFTW) and 5.3e-7 with a pairwise
+Float32 sum. Propagated through a Float64 Legendre transform these ring-sum errors imply a zonal-mean spectral error
+of 3.3-3.9e-6 per band for FFTW (measured on the CPU: 3.6-4.7e-6) and **1.15-1.20e-4 for the sequential sum
+(measured on Reactant: 1.1-1.3e-4)**, flat over the degrees as measured. The mechanism is therefore established:
+the cause of the zonal-mean difference is the Float32 accumulation order of the ring sums in Reactant's Fourier
+transform as a matrix product.
+
+Fix candidates, emulated in the same script: (a) subtract the mean of the pairs of every ring, computed with a tree
+reduction (XLA's `reduce` on the GPU), before the matrix product and add it back to the m = 0 coefficient, so that
+the sequential sum only accumulates small residuals; (b) Float64 accumulation of the Float32 products (a Float64
+`dot_general` for the Fourier stage; on an H100 FP64 tensor-core products run at the speed of the FP32 products
+the transform uses with `full_precision = true`, on consumer GPUs 32x slower). Both bring the implied zonal-mean
+error back to the FFT's level: ring-sum error rms 3.5e-7 (a) and 2.2e-7 (b) against 2.6e-5 as is and 7.0e-7 for
+FFTW; implied zonal-mean spectral error 1.5-2.0e-6 (a) and 0.9-1.1e-6 (b) per band against 1.2e-4 as is and
+3.3-3.9e-6 for FFTW. (a) changes only the
+forward Fourier transform of `SpeedyTransformsReactantExt.jl` (`bands_fourier_forward`, `dft_fourier_forward`) and
+costs one reduction and one subtraction per ring; it also applies to the inverse direction, where the m = 0
+coefficient times the (exactly 1) cosines is only one product per point, so no fix is needed there.
+
+### Stage-by-stage comparison of one time step (hypothesis 5, failed so far)
 
 `stage_experiment.jl`: both backends start from the CPU's initial state and constants (substituted, checked), and
 one time step is split into stages compiled separately on Reactant: (1) `reinitialize!`, `reset_tendencies!`,
