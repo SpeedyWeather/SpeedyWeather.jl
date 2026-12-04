@@ -165,4 +165,41 @@ using Zarr
         end
         foreach(close, datasets)
     end
+
+    # `ArrayOutput` keeps snapshots of the variables in memory: the model's own values (native grid, every
+    # mantissa bit, vorticity and divergence still scaled with the radius). It isn't traced into the compiled
+    # time steps, `output!` copies the variables between them, and the copies stay on the device
+    @testset "ArrayOutput snapshots during run!" begin
+        days = 2
+        simulations = map((SpeedyWeather.CPU(), ReactantDevice())) do architecture
+            output = ArrayOutput(interval = Day(1), groups = (:grid,))
+            initialize!(create_model(PrimitiveDryModel, architecture; output))
+        end
+        sync_variables!(simulations...)     # same initial state on CPU and Reactant
+        for simulation in simulations
+            run!(simulation; period = Day(days), output = true)
+        end
+
+        snapshots_cpu, snapshots = map(simulation -> simulation.model.output.output, simulations)
+        @test length(snapshots) == length(snapshots_cpu) == days + 1     # initial conditions + one per day
+
+        # independent copies on the device, the last one is the final state
+        host(x) = Array(on_architecture(SpeedyWeather.CPU(), x))
+        temperature = map(snapshot -> snapshot.grid.temperature.data, snapshots)
+        @test all(data -> SpeedyWeather.ismatching(ReactantDevice(), data), temperature)
+        @test host(temperature[1]) != host(temperature[end])
+        @test host(temperature[end]) == host(simulations[2].variables.grid.temperature.data)
+
+        # the same snapshots as on the CPU
+        tolerances = PRIMITIVE_TOLERANCES.time_stepping
+        for (i, (snapshot_cpu, snapshot)) in enumerate(zip(snapshots_cpu, snapshots))
+            for name in keys(snapshot_cpu.grid)
+                cpu = snapshot_cpu.grid[name]
+                cpu isa AbstractArray || continue
+                @testset "snapshot $i: $name" begin
+                    @test isapprox(Array(cpu), host(snapshot.grid[name]), rtol = get(tolerances, name, tolerances.default))
+                end
+            end
+        end
+    end
 end
