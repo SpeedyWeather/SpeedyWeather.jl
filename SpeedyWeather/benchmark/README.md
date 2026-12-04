@@ -56,10 +56,10 @@ Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution 
 | 43 | 8 | LT+FFT | 559 | 343 | 5549 | 1860 | 584 | 18188 |
 | 43 | 8 | MT | 253 | 306 | 5582 | 1898 | 464 | 16349 |
 | 64 | 8 | LT+FFT | 152 | 100 | 3274 | 1270 | 195 | 9456 |
-| 64 | 8 | MT | 52 | 65 | 3270 | — | 120 | 7843 |
+| 64 | 8 | MT | 52 | 65 | 3270 | 1305 | 120 | 7843 |
 | 86 | 8 | LT+FFT | 58 | 40 | 1269 | 822 | 87 | 6127 |
 | 86 | 8 | MT | 14 | 21 | 1268 | 794 | 39 | 2947 |
-| 86 | 16 | LT+FFT | 29 | 21 | 798 | — | 52 | 3426 |
+| 86 | 16 | LT+FFT | 29 | 21 | 798 | 515 | 52 | 3426 |
 | 86 | 16 | MT | 8.8 | 12 | 799 | 522 | 25 | 1852 |
 | 86 | 24 | LT+FFT | 20 | 14 | 696 | 328 | 27 | 2391 |
 | 86 | 24 | MT | 6.1 | 9.0 | 696 | 327 | 16 | 1354 |
@@ -76,11 +76,11 @@ Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution 
 | 171 | 24 | LT+FFT | 1.9 | 1.4 | 152 | 46 | 2.7 | 390 |
 | 171 | 24 | MT | — | — | 32 | 15 | — | 79 |
 | 256 | 8 | LT+FFT | 1.4 | 1.0 | 78 | 20 | 2.6 | 361 |
-| 256 | 16 | LT+FFT | 0.8 | 0.5 | 60 | — | 1.5 | 198 |
+| 256 | 16 | LT+FFT | 0.8 | 0.5 | 60 | 16 | 1.5 | 198 |
 | 256 | 24 | LT+FFT | 0.5 | 0.3 | 49 | 13 | 0.8 | 125 |
 | 342 | 8 | LT+FFT | — | — | 36 | 8.8 | — | 121 |
 | 342 | 16 | LT+FFT | — | — | 26 | 6.5 | — | 67 |
-| 342 | 24 | LT+FFT | — | — | 21 | — | — | 42 |
+| 342 | 24 | LT+FFT | — | — | 21 | 5.0 | — | 42 |
 | 512 | 8 | LT+FFT | — | — | 11 | 2.6 | — | 34 |
 | 512 | 16 | LT+FFT | — | — | 7.6 | 1.7 | — | 18 |
 | 512 | 24 | LT+FFT | — | — | 5.7 | 1.2 | — | 12 |
@@ -541,7 +541,7 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 
 ## Architecture: `gpu-amd`
 
-Created for SpeedyWeather.jl v0.26.0-DEV on Thu, 03 Dec 2026 20:40:23.
+Created for SpeedyWeather.jl v0.26.0-DEV on Fri, 04 Dec 2026 10:13:20.
 
 ### Machine details
 
@@ -606,21 +606,21 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 | PrimitiveWetModel | 256 | 8 | 384 | default | 300 | 20 | 10 | 0% | 21.91 MB |
 | PrimitiveWetModel | 342 | 8 | 512 | default | 225 | 8.8 | 10 | 0% | 38.10 MB |
 | PrimitiveWetModel | 512 | 8 | 768 | default | 150 | 2.6 | 10 | 0% | 83.84 MB |
-| PrimitiveWetModel | 86 | 16 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 86 | 16 | 128 | default | 900 | 515 | 10 | 1% | 3.35 MB |
 | PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 102 | 10 | 0% | 8.34 MB |
 | PrimitiveWetModel | 171 | 16 | 256 | default | 450 | 51 | 10 | 0% | 14.37 MB |
-| PrimitiveWetModel | 256 | 16 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 256 | 16 | 384 | default | 300 | 16 | 10 | 0% | 31.34 MB |
 | PrimitiveWetModel | 342 | 16 | 512 | default | 225 | 6.5 | 10 | 0% | 54.87 MB |
 | PrimitiveWetModel | 512 | 16 | 768 | default | 150 | 1.7 | 10 | 0% | 121.59 MB |
 | PrimitiveWetModel | 86 | 24 | 128 | default | 900 | 328 | 10 | 1% | 4.40 MB |
 | PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 94 | 10 | 0% | 10.70 MB |
 | PrimitiveWetModel | 171 | 24 | 256 | default | 450 | 46 | 10 | 0% | 18.56 MB |
 | PrimitiveWetModel | 256 | 24 | 384 | default | 300 | 13 | 10 | 1% | 40.78 MB |
-| PrimitiveWetModel | 342 | 24 | 0 | default | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 342 | 24 | 512 | default | 225 | 5.0 | 10 | 0% | 71.65 MB |
 | PrimitiveWetModel | 512 | 24 | 768 | default | 150 | 1.2 | 10 | 0% | 159.34 MB |
 | PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 2474 | 10 | 2% | 387.11 KB |
 | PrimitiveWetModel | 43 | 8 | 64 | matrix | 1800 | 1898 | 10 | 1% | 631.34 KB |
-| PrimitiveWetModel | 64 | 8 | 0 | matrix | 0 | not run | — | — | 0 bytes |
+| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 1305 | 10 | 7% | 1.33 MB |
 | PrimitiveWetModel | 86 | 8 | 128 | matrix | 900 | 794 | 10 | 5% | 2.30 MB |
 | PrimitiveWetModel | 128 | 8 | 192 | matrix | 600 | 118 | 10 | 0% | 5.09 MB |
 | PrimitiveWetModel | 171 | 8 | 256 | matrix | 450 | 32 | 10 | 0% | 8.99 MB |
