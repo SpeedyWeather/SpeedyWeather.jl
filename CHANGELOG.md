@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix the longitude and latitude units written to NetCDF by `ParticleTracker`. [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1455)
 - Preserve seconds and milliseconds in the time origins of NetCDF, Zarr and particle trajectory output [#1458](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1458/)
 - Revised benchmark figure generation for publication [#1452](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1452)
 - Adjusted buildkite CI of JuliaGPU testing, CI for externals always needs approval [#1449](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1449) [#1451](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1451)

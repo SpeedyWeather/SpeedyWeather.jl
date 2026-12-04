@@ -93,13 +93,13 @@ function initialize!(
     # coordinates of particles (the variables inside netCDF)
     defVar(
         dataset, "lon", NF, ("particle", "time"), attrib =
-            Dict("long_name" => "longitude", "units" => "degrees_north"),
+            Dict("long_name" => "longitude", "units" => "degrees_east"),
         deflatelevel = particle_tracker.compression_level, shuffle = particle_tracker.shuffle
     )
 
     defVar(
         dataset, "lat", NF, ("particle", "time"), attrib =
-            Dict("long_name" => "latitude", "units" => "degrees_east"),
+            Dict("long_name" => "latitude", "units" => "degrees_north"),
         deflatelevel = particle_tracker.compression_level, shuffle = particle_tracker.shuffle
     )
 
