@@ -25,7 +25,7 @@ data_matches_spectrum(data::AbstractArray, spectrum::AbstractSpectrum) =
 
 function Base.DimensionMismatch(data::AbstractArray, spectrum::AbstractSpectrum)
     nz = nonzeros(spectrum)
-    S = nonparametric_type(spectrum)
+    S = nameof(typeof(spectrum))
     return DimensionMismatch("$(summary(data)) cannot be used to create a LowerTriangularArray with $nz non-zeros in a $(spectrum.lmax)x$(spectrum.mmax) $S")
 end
 
