@@ -16,6 +16,27 @@ Reactant.set_default_backend("gpu")
     @test !any(isnan, on_architecture(SpeedyWeather.CPU(), simulation.variables.prognostic.vorticity))
 end
 
+# Some GPUs run Float32 matrix products in a reduced precision by default (TF32 on Nvidia GPUs), which rounds the
+# zonal means of a field with a large mean in the transform (errors of 0.1 for a mean of 250). The matrix products
+# of the SpectralTransform are in full precision by default: the errors are those of Float32.
+@testset "Reactant GPU: SpectralTransform in full precision" begin
+    arch = SpeedyWeather.ReactantDevice()
+    spectral_grid = SpectralGrid(architecture = arch, nlayers = 1)
+    spectral_grid_cpu = SpectralGrid(nlayers = 1)
+    S = SpectralTransform(spectral_grid)
+    S_cpu = SpectralTransform(spectral_grid_cpu)
+    @test S.full_precision
+
+    field_cpu = rand(Float32, spectral_grid_cpu.grid) .+ 250
+    coeffs_cpu = transform(field_cpu, S_cpu)
+    field_back_cpu = transform(coeffs_cpu, S_cpu)
+    coeffs = transform(on_architecture(arch, field_cpu), S)
+    field_back = transform(on_architecture(arch, coeffs_cpu), S)
+
+    @test real(Array(coeffs.data)[1]) ≈ real(coeffs_cpu.data[1]) rtol = 1.0e-6     # the global mean
+    @test maximum(abs, Array(field_back.data) .- field_back_cpu.data) < 2.5e-3      # 1e-5 of the mean
+end
+
 # `fill_fused_parents!`, `fused_members` and `variables_on_cpu` are defined in copy_variables.jl
 @testset "Reactant GPU: deepcopy keeps every fused variable a view of its copied parent" begin
     spectral_grid = SpectralGrid(architecture = SpeedyWeather.ReactantDevice())

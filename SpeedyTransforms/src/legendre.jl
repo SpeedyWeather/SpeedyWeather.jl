@@ -43,6 +43,9 @@ function _legendre!(
         S::SpectralTransform;                   # precomputed transform
         unscale_coslat::Bool = false,           # unscale by cosine of latitude on the fly?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(g_north, g_south, specs, S, unscale_coslat)
+
     (; nlat_half) = S.grid                  # dimensions
     (; lmax, mmax) = S.spectrum            # 1-based max degree l, order m of spherical harmonics
     (; legendre_polynomials) = S            # precomputed Legendre polynomials
@@ -136,6 +139,9 @@ function _legendre!(                        # GRID TO SPECTRAL
         S::SpectralTransform;                   # precomputed transform
         add::Bool = false,                      # accumulate onto `specs` instead of overwriting it?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(specs, f_north, f_south, S, add)
+
     (; nlat) = S                            # dimensions
     (; nlat_half) = S.grid
     (; lmax, mmax) = S.spectrum             # 1-based max degree l, order m of spherical harmonics

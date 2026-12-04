@@ -315,19 +315,26 @@ function _fourier_serial!(                  # SPECTRAL TO GRID
 end
 
 """$(TYPEDSIGNATURES)
-Forward and inverse matrices of the Fourier transform as a truncated DFT (`fourier_dft = true`), only
-implemented on Reactant, see SpeedyTransformsReactantExt. Empty vectors on other architectures."""
+Forward and inverse matrices of the Fourier transform as a truncated DFT with all rings padded to the
+longest, only on Reactant (its Fourier transform, see SpeedyTransformsReactantExt). Empty vectors on other
+architectures, which use FFTs."""
 function dense_fourier_matrices(
-        architecture::AbstractArchitecture, ::Type{NF}, fourier_dft::Bool, nlons, lon_offsets, solid_angles, mmax,
+        architecture::AbstractArchitecture, ::Type{NF}, nlons, lon_offsets, solid_angles, mmax,
     ) where {NF}
     empty_vector() = on_architecture(architecture, zeros(NF, 0))
     return empty_vector(), empty_vector()
 end
 
 """$(TYPEDSIGNATURES)
+Matrices of the Fourier transform as a truncated DFT in `dft_bands` bands of latitude rings with the
+east-west symmetry of the rings, only implemented on Reactant, see SpeedyTransformsReactantExt."""
+fourier_band_matrices(architecture::AbstractArchitecture, NF, dft_bands, nlons, lon1s, solid_angles, mmax) =
+    throw(ArgumentError("dft_bands > 0 is only implemented for ReactantDevice, not $architecture."))
+
+"""$(TYPEDSIGNATURES)
 Generate the per-ring FFT plans for `architecture` from the arrays they will be applied to, see the
-method below. Architectures without plans (Reactant, XLA plans the FFTs of a compiled program
-itself) extend this."""
+method below. Architectures without plans (Reactant, whose Fourier transform is a truncated DFT without
+FFTs) extend this."""
 function plan_FFTs(
         architecture::AbstractArchitecture,
         planned_K::AbstractVector{<:Integer},

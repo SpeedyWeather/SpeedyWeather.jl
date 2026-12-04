@@ -243,7 +243,9 @@ end
             spectral_grid_cpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid)
             spectral_grid_gpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid, architecture = SpeedyWeather.GPU)
             S_cpu = SpectralTransform(spectral_grid_cpu)
-            S_gpu = SpectralTransform(spectral_grid_gpu)
+            # the kernels without bands of orders, whatever the default of the backend (the Legendre
+            # transform in bands is tested in its own testset below)
+            S_gpu = SpectralTransform(spectral_grid_gpu; legendre_bands = 0)
             cpu_arch = S_cpu.architecture
             nfreqs = S_cpu.nlons .÷ 2 .+ 1      # frequencies per ring the Fourier transform reads
 
@@ -304,7 +306,7 @@ end
         spectral_grid_cpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid = HEALPixGrid)
         spectral_grid_gpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid = HEALPixGrid, architecture = SpeedyWeather.GPU)
         S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut)
-        S_gpu = SpectralTransform(spectral_grid_gpu; LegendreShortcut)
+        S_gpu = SpectralTransform(spectral_grid_gpu; LegendreShortcut, legendre_bands = 0)
         cpu_arch = S_cpu.architecture
 
         # guard: this really is the non-monotonic case the kernels have to cope with
@@ -690,4 +692,110 @@ end
     S = SpectralTransform(spectral_grid)
     @test SpeedyTransforms.ensure_batched_plans!(S, S.nlayers + 1) == false
     @test !haskey(S.rfft_plans_batched, S.nlayers + 1)
+end
+
+# The Legendre transform in bands of orders: one batched matrix product per band and direction
+# (`NNlib.batched_mul!`, the batched product of the backend) with kernels around it, see
+# SpeedyTransforms/src/legendre_bands.jl. The same transform as on the CPU and as with the kernels without
+# bands on the device.
+@testset "Legendre transform in bands of orders" begin
+    NF, truncation, nlayers = Float32, 32, 4
+    rtol = 100 * eps(NF)
+    cpu_arch = SpeedyWeather.CPU()
+
+    @testset for Grid in grid_list, legendre_bands in (1, 3)
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
+        S_cpu = SpectralTransform(spectral_grid_cpu)
+        S_kernels = SpectralTransform(spectral_grid_gpu; legendre_bands = 0)
+        S = SpectralTransform(spectral_grid_gpu; legendre_bands)
+        gpu_arch = S.architecture
+
+        # the matrices of the bands replace the two copies of the polynomials on the device
+        (; bands, polynomials, workspace) = S.legendre_bands
+        @test length(bands) == legendre_bands
+        @test all(P -> architecture(P) isa SpeedyWeather.GPU, polynomials)
+        @test size(S.legendre_polynomials.data, 2) == length(S.legendre_polynomials_transposed) == 0
+
+        # also for fewer layers than the transform was created for
+        for K in (nlayers, nlayers - 1)
+            coeffs_cpu = rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, K)
+            field_cpu = rand(NF, spectral_grid_cpu.grid, K)
+            coeffs, field = on_architecture(gpu_arch, coeffs_cpu), on_architecture(gpu_arch, field_cpu)
+
+            for unscale_coslat in (false, true)
+                # scratch memory that is read before it is written would show up as NaN
+                for scratch in (S.scratch_memory.north, S.scratch_memory.south, workspace.operands, workspace.results)
+                    fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
+                end
+                field_bands = on_architecture(cpu_arch, transform(coeffs, S; unscale_coslat).data)
+                @test field_bands ≈ transform(coeffs_cpu, S_cpu; unscale_coslat).data rtol = rtol
+                @test field_bands ≈ on_architecture(cpu_arch, transform(coeffs, S_kernels; unscale_coslat).data) rtol = rtol
+            end
+
+            for scratch in (S.scratch_memory.north, S.scratch_memory.south, workspace.operands, workspace.results)
+                fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
+            end
+            coeffs_bands = on_architecture(cpu_arch, transform(field, S).data)
+            @test coeffs_bands ≈ transform(field_cpu, S_cpu).data rtol = rtol
+            @test coeffs_bands ≈ on_architecture(cpu_arch, transform(field, S_kernels).data) rtol = rtol
+        end
+    end
+
+    # A ring closer to the Equator can have fewer orders than one closer to the pole (see "non-monotonic
+    # Legendre shortcut" above): the matrices of a band are zero for the orders a ring doesn't have, and the
+    # kernels around the products write zeros for them
+    @testset "non-monotonic Legendre shortcut" begin
+        LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid, architecture = SpeedyWeather.GPU)
+        S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut)
+        S = SpectralTransform(spectral_grid_gpu; LegendreShortcut, legendre_bands = 3)
+        @test !issorted(S_cpu.mmax_truncation)
+
+        coeffs_cpu = rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, nlayers)
+        field_cpu = transform(coeffs_cpu, S_cpu)
+        field = transform(on_architecture(S.architecture, coeffs_cpu), S)
+        @test on_architecture(cpu_arch, field.data) ≈ field_cpu.data rtol = rtol
+        @test on_architecture(cpu_arch, transform(field, S).data) ≈ transform(field_cpu, S_cpu).data rtol = rtol
+    end
+
+    # by default in bands of orders only where they were measured to be faster: on CUDA and Metal from T128 on
+    @testset "default number of bands" begin
+        (; default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION) = SpeedyTransforms
+        gpu_arch = SpeedyWeather.GPU()
+        for truncation in (32, GPU_BANDS_MIN_TRUNCATION, 256, 1024)
+            spectrum = Spectrum(; truncation, architecture = gpu_arch)
+            bands = gpu_backend in (:CUDA, :Metal) && truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
+            @test default_legendre_bands(gpu_arch, spectrum) == bands
+        end
+        @test default_legendre_bands(gpu_arch, Spectrum(; truncation = 256, architecture = gpu_arch)) in (0, 4)
+        S = SpectralTransform(SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU))
+        @test isnothing(S.legendre_bands)       # at T32
+    end
+
+    # on views into a larger array, as the variables of a model are views into their fused parent
+    @testset "views into a larger array" begin
+        spectral_grid = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
+        S_kernels = SpectralTransform(spectral_grid; legendre_bands = 0)
+        S = SpectralTransform(spectral_grid; legendre_bands = 3)
+        layers = (nlayers + 1):(2nlayers)
+
+        coeffs_parent = rand(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers)
+        coeffs_parent = on_architecture(S.architecture, coeffs_parent)
+        coeffs = LowerTriangularArray(view(coeffs_parent.data, :, layers), spectral_grid.spectrum)
+        field_parent = on_architecture(S.architecture, zeros(NF, on_architecture(cpu_arch, spectral_grid.grid), 3nlayers))
+        field = Field(view(field_parent.data, :, layers), spectral_grid.grid)
+
+        transform!(field, coeffs, S)
+        reference = transform(coeffs, S_kernels)
+        @test on_architecture(cpu_arch, field.data) ≈ on_architecture(cpu_arch, reference.data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, field_parent.data)[:, 1:nlayers])      # only the view is written
+
+        coeffs_back_parent = on_architecture(S.architecture, zeros(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers))
+        coeffs_back = LowerTriangularArray(view(coeffs_back_parent.data, :, layers), spectral_grid.spectrum)
+        transform!(coeffs_back, field, S)
+        @test on_architecture(cpu_arch, coeffs_back.data) ≈ on_architecture(cpu_arch, transform(reference, S_kernels).data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, coeffs_back_parent.data)[:, 1:nlayers])
+    end
 end

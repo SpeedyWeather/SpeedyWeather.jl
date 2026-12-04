@@ -9,11 +9,18 @@ using SpeedyTransforms
 using SpeedyTransforms.RingGrids
 using SpeedyTransforms.LowerTriangularArrays
 
-import SpeedyTransforms: SpectralTransform, _fourier_batched!,
-    GraphBackend, get_cache, run_graph!, forward_loop!, inverse_loop!, graph_key
+import SpeedyTransforms: SpectralTransform, _fourier_batched!, default_legendre_bands, default_bands,
+    GPU_BANDS_MIN_TRUNCATION, GraphBackend, get_cache, run_graph!, forward_loop!, inverse_loop!, graph_key
 import SpeedyTransforms.RingGrids: AbstractField
 
 import SpeedyWeatherInternals.Architectures: GPU
+
+# The Legendre transform in bands of orders (batched matrix products with cuBLAS, legendre_bands.jl) by
+# default on CUDA from T128 on, with the same number of bands as on Reactant: on an H100 a transform there
+# and back of 73 layers is 4% faster than with the kernels without bands at T128, 20% at T256, 46% at T512
+# and 71% at T1024. Below T128 the kernels without bands are faster.
+default_legendre_bands(::CUDA.CUDABackend, spectrum::AbstractSpectrum) =
+    spectrum.mmax < GPU_BANDS_MIN_TRUNCATION ? 0 : default_bands(spectrum)
 
 # =====================================================================================
 # CUDA GRAPHS ACCELERATION OF THE BATCHED FOURIER TRANSFORM

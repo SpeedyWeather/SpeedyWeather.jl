@@ -80,6 +80,9 @@ function _legendre!(
         unscale_coslat::Bool = false,               # unscale by cosine of latitude on the fly?
     ) where {NF}
 
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(g_north, g_south, specs, S, unscale_coslat)
+
     (; nlat_half) = S.grid              # dimensions
     (; legendre_polynomials_transposed) = S     # precomputed Legendre polynomials, (j, lm)
     (; jm_indices) = S                  # (j, m) loop indices precomputed for threads
@@ -167,6 +170,9 @@ function _legendre!(                        # GRID TO SPECTRAL
         scratch_memory::ColumnScratchMemory,    # scratch memory (not used here, but for CPU _legendre!)
         S::SpectralTransform{NF, <:Architectures.GPU},        # precomputed transform
     ) where {NF}
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(specs, f_north, f_south, S, false)
+
     (; legendre_polynomials) = S            # precomputed Legendre polynomials
     (; lm_indices, jm_indices) = S          # coefficient indices precomputed for threads
     (; solid_angles, lon_offsets) = S

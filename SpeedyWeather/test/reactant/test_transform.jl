@@ -21,40 +21,72 @@
     @test on_architecture(SpeedyWeather.CPU(), field_back.data) ≈ field_back_cpu.data
 end
 
-# The SpectralTransform on Reactant (SpeedyTransformsReactantExt), with the Fourier transform as truncated
-# DFT (`fourier_dft = true`, the default) or with FFTs per group of rings of equal length, Legendre transform
-# as a batched matrix multiply. Compared with the CPU transform (FFTW) eagerly (outside of compilation) and
-# compiled, on views into a fused parent array as the model's variables are. The grids cover rings in
-# north/south pairs (octahedral), all rings of equal length (full grid), an odd number of rings with an
-# equator in a run of equal rings (HEALPix) and an equator ring on its own (OctaHEALPix, OctahedralClenshaw).
-@testset "SpectralTransform on Reactant, fourier_dft = $fourier_dft" for fourier_dft in (true, false)
+# The SpectralTransform on Reactant (SpeedyTransformsReactantExt) in its layouts: the default (Fourier transform as
+# truncated DFT with the east-west symmetry in bands of rings, Legendre transform in bands of orders, one band of
+# each at this resolution), with several bands, and with the matrices of all rings and all orders (`dense`: all
+# rings padded to the longest, all orders to all degrees and rings). There are no FFTs on Reactant.
+# Compared with the CPU transform (FFTW) eagerly (outside of compilation) and compiled, on views into a fused parent
+# array as the model's variables are. The grids cover rings in north/south pairs (octahedral), all rings of equal
+# length (full grid), an odd number of rings with an equator in a run of equal rings (HEALPix) and an equator ring on
+# its own (OctaHEALPix, OctahedralClenshaw).
+@testset "SpectralTransform on Reactant, $layout" for (layout, keywords) in pairs(
+        (default = (;), bands = (; dft_bands = 3, legendre_bands = 3), dense = (; dft_bands = 0, legendre_bands = 0))
+    )
     arch = ReactantDevice()
     nlayers = 3
     relative_error(a, b) = maximum(abs, Array(a) - Array(b)) / maximum(abs, Array(b))
+    (; nbytes) = SpeedyWeather.SpeedyTransforms
 
     for Grid in (OctahedralGaussianGrid, FullGaussianGrid, HEALPixGrid, OctaHEALPixGrid, OctahedralClenshawGrid)
         spectral_grid = SpectralGrid(; architecture = arch, truncation = TRUNCATION, nlayers, Grid)
         spectral_grid_cpu = SpectralGrid(; truncation = TRUNCATION, nlayers, Grid)
-        S = SpectralTransform(spectral_grid; fourier_dft)
+        S = SpectralTransform(spectral_grid; keywords...)
         S_cpu = SpectralTransform(spectral_grid_cpu)
         @test S.gpu_graphs == false             # XLA runs a compiled program as one graph itself
-        @test isnothing(S.rfft_plans_batched)   # no FFT plans, XLA plans the FFTs
-        # only the dense copy of the polynomials is used, the others are empty (`length`, not `isempty`: on a
-        # concrete Reactant array `isempty` checks whether its buffer was deleted, not its length)
+        @test isnothing(S.rfft_plans_batched)   # no FFT plans, the Fourier transform is a truncated DFT
+        # only the copies of the polynomials for Reactant are used, the others are empty (`length`, not `isempty`:
+        # on a concrete Reactant array `isempty` checks whether its buffer was deleted, not its length)
         @test size(S.legendre_polynomials.data, 2) == 0
         @test length(S.legendre_polynomials_transposed) == 0
-        @test S.fourier_dft == fourier_dft
-        (; mmax) = S.spectrum
-        dft_size = fourier_dft ? 2mmax * maximum(S.nlons) * spectral_grid.grid.nlat_half : 0
-        @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == dft_size
-        # `show` reports the size of the data (not of the Reactant array wrapper) and the DFT only if used
-        @test SpeedyWeather.SpeedyTransforms.nbytes(S.fourier_matrix_forward) == sizeof(Float32) * dft_size
-        @test occursin("truncated DFT", sprint(show, S)) == fourier_dft
+        @test S.full_precision                  # matrix products in the highest precision by default
+        (; lmax, mmax) = S.spectrum
+        (; nlat_half) = spectral_grid.grid
+
+        # the matrices of the Fourier transform: of the bands or of all rings padded to the longest
+        if layout in (:default, :bands)
+            # at most the bands asked for: bands of the same size are merged (all rings of a full grid, the rings
+            # of equal length of the HEALPix grids)
+            @test 1 <= length(S.dft_bands.bands) <= (layout == :default || Grid == FullGaussianGrid ? 1 : 3)
+            layout == :bands && Grid == OctahedralGaussianGrid && @test length(S.dft_bands.bands) == 3
+            @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
+            @test nbytes(S.dft_bands) == sizeof(Float32) * 2 * sum(2 * b.npairs * b.N_orders * length(b.rings) for b in S.dft_bands.bands)
+        else
+            @test isnothing(S.dft_bands)
+            dft_size = 2mmax * maximum(S.nlons) * nlat_half
+            @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == dft_size
+            # `show` reports the size of the data (not of the Reactant array wrapper)
+            @test nbytes(S.fourier_matrix_forward) == sizeof(Float32) * dft_size
+        end
+        # the polynomials of the Legendre transform: of the bands or of all orders, degrees and rings
+        if layout == :dense
+            @test isnothing(S.legendre_bands)
+            @test length(S.legendre_polynomials_dense) == 2 * mmax * ((lmax + 1) ÷ 2) * nlat_half
+        else
+            @test length(S.legendre_bands.bands) == (layout == :bands ? 3 : 1)
+            @test length(S.legendre_polynomials_dense) == 0
+        end
+        description = sprint(show, S)
+        @test occursin("truncated DFT", description)
+        @test occursin(r"in \d+ bands? of rings", description) == !isnothing(S.dft_bands)
+        @test occursin(r"in \d+ bands? of orders", description) == !isnothing(S.legendre_bands)
+        @test occursin("full precision", description)
         @test size(S.scratch_memory.north, 2) == 0         # the transform needs no scratch memory on Reactant
 
         # no layer dimension (vectors, as single-layer variables in the model), one layer, several layers
-        # (only several layers on the grids with a single equator ring, which only differ in the Fourier transform)
-        layer_cases = Grid in (OctaHEALPixGrid, OctahedralClenshawGrid) ? ((nlayers,),) : ((), (1,), (nlayers,))
+        # (only several layers on the grids with a single equator ring, which only differ in the Fourier transform,
+        # and for the layouts that aren't the default)
+        several_only = Grid in (OctaHEALPixGrid, OctahedralClenshawGrid) || layout in (:bands, :dense)
+        layer_cases = several_only ? ((nlayers,),) : ((), (1,), (nlayers,))
         for layers in layer_cases
             field_cpu = rand(Float32, spectral_grid_cpu.grid, layers...)
             coeffs_cpu = transform(field_cpu, S_cpu)
@@ -88,10 +120,10 @@ end
     end
 end
 
-# The Fourier transform as truncated DFT (`fourier_dft = true`) against the standard FFTs, for correctness and
-# precision: its matrices and the traced Fourier stages (DFT and FFTs) ring by ring against the Fourier transform of
-# the CPU SpectralTransform (FFTW), and the whole transform against the CPU SpectralTransform in Float64 (agrees to
-# rounding) and Float32 (its error vs a Float64 reference not larger than that of the FFT transforms).
+# The Fourier transform as truncated DFT (the Fourier transform on Reactant) against FFTs, for correctness and
+# precision: its matrices and the traced Fourier stages ring by ring against the Fourier transform of the CPU
+# SpectralTransform (FFTW), and the whole transform against the CPU SpectralTransform in Float64 (agrees to
+# rounding) and Float32 (its error vs a Float64 reference not larger than that of the transform with FFTW).
 const SpeedyTransformsReactantExt = Base.get_extension(SpeedyWeather.SpeedyTransforms, :SpeedyTransformsReactantExt)
 
 """Fourier coefficients (nlat_half, mmax, 2, K) of the northern (1) and southern (2) rings of `data` from the Fourier
@@ -127,12 +159,6 @@ end
     relative_error(a, b) = maximum(abs, Array(a) .- Array(b)) / maximum(abs, Array(b))
     grids = (OctahedralGaussianGrid, FullGaussianGrid, HEALPixGrid, OctaHEALPixGrid, FullClenshawGrid, OctahedralClenshawGrid)
 
-    # default: the DFT up to DFT_MAX_TRUNCATION on Reactant, never on other architectures
-    (; DFT_MAX_TRUNCATION, default_fourier_dft) = SpeedyWeather.SpeedyTransforms
-    @test default_fourier_dft(arch, Spectrum(truncation = DFT_MAX_TRUNCATION; architecture = arch))
-    @test !default_fourier_dft(arch, Spectrum(truncation = DFT_MAX_TRUNCATION + 1; architecture = arch))
-    @test !default_fourier_dft(SpeedyWeather.CPU(), Spectrum(truncation = 32))
-
     # the matrices on the host, ring by ring vs FFTW rfft/brfft (with the weights and rotations of the FFT path)
     @testset "DFT matrices, $Grid" for Grid in grids
         S = SpectralTransform(SpectralGrid(; truncation = TRUNCATION, nlayers = 1, Grid, NF = Float64))
@@ -155,14 +181,14 @@ end
         end
     end
 
-    # the traced Fourier stages on Reactant (the truncated DFT and the FFTs, which share their interface) vs FFTW,
-    # ring by ring
-    (; dft_fourier_forward, dft_fourier_inverse, fft_fourier_forward, fft_fourier_inverse) = SpeedyTransformsReactantExt
-    @testset "Traced Fourier stages, $fourier_forward, $Grid, $NF" for (fourier_forward, fourier_inverse) in
-            ((dft_fourier_forward, dft_fourier_inverse), (fft_fourier_forward, fft_fourier_inverse)),
+    # the traced Fourier stages on Reactant (the truncated DFT of all rings and in bands of rings, which share
+    # their interface) vs FFTW, ring by ring
+    (; dft_fourier_forward, dft_fourier_inverse, bands_fourier_forward, bands_fourier_inverse) = SpeedyTransformsReactantExt
+    @testset "Traced Fourier stages, $fourier_forward, $Grid, $NF" for (fourier_forward, fourier_inverse, dft_bands) in
+            ((dft_fourier_forward, dft_fourier_inverse, 0), (bands_fourier_forward, bands_fourier_inverse, 3)),
             Grid in (OctahedralGaussianGrid, HEALPixGrid, OctahedralClenshawGrid), NF in (Float64, Float32)
         spectral_grid = SpectralGrid(; truncation = TRUNCATION, nlayers = K, Grid, NF, architecture = arch)
-        S = SpectralTransform(spectral_grid)        # the DFT matrices are only built for the DFT
+        S = SpectralTransform(spectral_grid; dft_bands)     # the matrices of the DFT of all rings or of its bands
         S64 = SpectralTransform(SpectralGrid(; truncation = TRUNCATION, nlayers = K, Grid, NF = Float64))
         (; mmax) = S.spectrum
         nlat_half = spectral_grid.grid.nlat_half
@@ -179,9 +205,10 @@ end
         @test relative_error(data, fftw_inverse_grid(ComplexF64.(spectra), S64)) < tolerance
     end
 
-    # the whole transform: DFT vs FFTW (CPU) and vs the FFT path on Reactant. Float64: equal up to rounding.
-    # Float32: the error vs the Float64 FFTW transform not larger (up to a factor for the randomness) than FFTW's
-    @testset "Transform with DFT vs FFTs, $Grid" for Grid in grids
+    # the whole transform on Reactant in its layouts vs the transform on the CPU (FFTW). Float64: equal up to
+    # rounding. Float32: the error vs the Float64 FFTW transform not larger (up to a factor for the randomness)
+    # than FFTW's
+    @testset "Transform with DFT vs FFTW, $Grid" for Grid in grids
         spectral_grid64 = SpectralGrid(; truncation = TRUNCATION, nlayers = K, Grid, NF = Float64)
         S64 = SpectralTransform(spectral_grid64)
         field64 = rand(Float64, spectral_grid64.grid, K)
@@ -196,8 +223,9 @@ end
 
             results = map(
                 (
-                    dft = SpectralTransform(spectral_grid; fourier_dft = true),
-                    fft = SpectralTransform(spectral_grid; fourier_dft = false),
+                    default = SpectralTransform(spectral_grid),     # one band of rings and of orders at this resolution
+                    bands = SpectralTransform(spectral_grid; dft_bands = 3, legendre_bands = 3),
+                    dense = SpectralTransform(spectral_grid; dft_bands = 0, legendre_bands = 0),
                     fftw = SpectralTransform(spectral_grid_cpu),
                 )
             ) do S
@@ -207,19 +235,102 @@ end
             end
 
             if NF == Float64
-                for direction in 1:2
-                    @test relative_error(results.dft[direction], results.fftw[direction]) < 1.0e-13
-                    @test relative_error(results.dft[direction], results.fft[direction]) < 1.0e-13
+                for direction in 1:2, dft in (results.default, results.bands, results.dense)
+                    @test relative_error(dft[direction], results.fftw[direction]) < 1.0e-13
                 end
             else
-                for (direction, reference) in ((1, coeffs64.data), (2, field_back64.data))
-                    error_dft = relative_error(results.dft[direction], reference)
+                for (direction, reference) in ((1, coeffs64.data), (2, field_back64.data)), dft in (results.default, results.bands, results.dense)
+                    error_dft = relative_error(dft[direction], reference)
                     error_fftw = relative_error(results.fftw[direction], reference)
-                    error_fft = relative_error(results.fft[direction], reference)
                     @test error_dft < 1.0e-6
-                    @test error_dft < 4 * max(error_fftw, error_fft)
+                    @test error_dft < 4 * error_fftw
                 end
             end
         end
     end
+end
+
+# The bands of the transform on Reactant: the truncated DFT in bands of consecutive latitude rings, each padded only
+# to its own longest ring and highest order (`dft_bands`), and the Legendre transform in bands of consecutive
+# orders, each with only the degrees of its lowest order and the rings that have it (`legendre_bands`). Their
+# defaults, and the precision of the matrix products (`full_precision`).
+@testset "Bands and precision of the transform, $Grid" for Grid in (OctahedralGaussianGrid, HEALPixGrid)
+    arch = ReactantDevice()
+    spectral_grid = SpectralGrid(; architecture = arch, truncation = TRUNCATION, nlayers = 2, Grid)
+    spectral_grid_cpu = SpectralGrid(; truncation = TRUNCATION, nlayers = 2, Grid)
+    (; lmax, mmax) = spectral_grid.spectrum
+    (; nlat_half) = spectral_grid.grid
+
+    S = SpectralTransform(spectral_grid; dft_bands = 4, legendre_bands = 4)
+    ring_bands, order_bands = S.dft_bands.bands, S.legendre_bands.bands
+    @test 1 <= length(ring_bands) <= 4
+    @test reduce(vcat, [collect(band.rings) for band in ring_bands]) == 1:nlat_half        # every ring once
+    @test all(band -> band.npairs == maximum(S.nlons[band.rings]) ÷ 2, ring_bands)         # padded to its longest ring
+    @test all(band -> band.N_orders == min(mmax, band.npairs + 1), ring_bands)              # up to its Nyquist frequency
+    @test length(order_bands) == 4
+    @test reduce(vcat, [collect(band.orders) for band in order_bands]) == 1:mmax           # every order once
+    # only the degrees l >= m of the lowest order of a band (per parity), the rings from the first that has it
+    @test all(band -> band.ndegrees == (lmax - first(band.orders) + 2) ÷ 2, order_bands)
+    @test all(band -> band.rings == findfirst(>=(first(band.orders) - 1), S.mmax_truncation):nlat_half, order_bands)
+    @test [length(P) for P in S.legendre_bands.polynomials] == [length(band.rings) * band.ndegrees * length(band.orders) * 2 for band in order_bands]
+
+    # more bands than rings or orders: one ring or order per band at most
+    S = SpectralTransform(spectral_grid; dft_bands = 1000, legendre_bands = 1000)
+    @test length(S.dft_bands.bands) <= nlat_half
+    @test length(S.legendre_bands.bands) == mmax
+
+    # defaults: the more bands of each the higher the truncation (one at low resolution), none on other
+    # architectures
+    (; DEFAULT_BANDS, DEFAULT_BANDS_ABOVE, default_dft_bands, default_legendre_bands) = SpeedyWeather.SpeedyTransforms
+    grid = spectral_grid.grid
+    @test first(DEFAULT_BANDS).second == 1
+    @test issorted([first.(DEFAULT_BANDS)...]) && issorted([last.(DEFAULT_BANDS)..., DEFAULT_BANDS_ABOVE])
+    for (truncation, bands) in DEFAULT_BANDS       # up to and including the truncation
+        spectrum = Spectrum(; truncation, architecture = arch)
+        @test default_dft_bands(arch, spectrum, grid) == default_legendre_bands(arch, spectrum) == bands
+    end
+    high = Spectrum(truncation = last(DEFAULT_BANDS).first + 1; architecture = arch)
+    @test default_dft_bands(arch, high, grid) == default_legendre_bands(arch, high) == DEFAULT_BANDS_ABOVE
+    @test default_dft_bands(SpeedyWeather.CPU(), high, spectral_grid_cpu.grid) == default_legendre_bands(SpeedyWeather.CPU(), high) == 0
+    S_cpu = SpectralTransform(spectral_grid_cpu)
+    @test isnothing(S_cpu.dft_bands) && isnothing(S_cpu.legendre_bands)
+    @test_throws ArgumentError SpectralTransform(spectral_grid_cpu; dft_bands = 2)                     # only on Reactant
+    # the Legendre transform in bands of orders has the same bands and matrices on every architecture, on
+    # Reactant without the index tables and scratch memory of the kernels
+    S_bands, S_cpu_bands = SpectralTransform(spectral_grid; legendre_bands = 4), SpectralTransform(spectral_grid_cpu; legendre_bands = 4)
+    @test S_bands.legendre_bands.bands == S_cpu_bands.legendre_bands.bands
+    @test all(Array(P) == P_cpu for (P, P_cpu) in zip(S_bands.legendre_bands.polynomials, S_cpu_bands.legendre_bands.polynomials))
+    @test isnothing(S_bands.legendre_bands.workspace) && !isnothing(S_cpu_bands.legendre_bands.workspace)
+    @test_throws MethodError SpectralTransform(spectral_grid; fourier_dft = false)                     # no FFTs on Reactant
+    @test_throws ArgumentError SpectralTransform(spectral_grid; legendre_bands = -1)
+
+    # precision: the matrix products of the transform are in the highest precision by default, with
+    # `full_precision = false` in the default of the device. On the CPU backend both give the same.
+    relative_error(a, b) = maximum(abs, Array(a) - Array(b)) / maximum(abs, Array(b))
+    field_cpu = rand(Float32, spectral_grid_cpu.grid, 2) .+ 100
+    coeffs_cpu = transform(field_cpu, S_cpu)
+    field = on_architecture(arch, field_cpu)
+    for full_precision in (true, false), bands in (0, 2)
+        S = SpectralTransform(spectral_grid; full_precision, dft_bands = bands, legendre_bands = bands)
+        @test S.full_precision == full_precision
+        @test occursin(full_precision ? "full precision" : "default of the device", sprint(show, S))
+        @test relative_error(transform(field, S).data, coeffs_cpu.data) < 1.0e-5
+        # all four matrix products of a transform there and back ask for the highest precision, or none
+        coeffs = zeros(ComplexF32, spectral_grid.spectrum, 2)
+        function roundtrip!(coeffs, field, S)
+            transform!(coeffs, field, S)
+            transform!(field, coeffs, S)
+            return nothing
+        end
+        products = filter(contains("stablehlo.dot_general"), split(repr(@code_hlo roundtrip!(coeffs, copy(field), S)), "\n"))
+        # one product per stage and direction, in bands one per band (bands of rings of the same size are merged)
+        @test length(products) == (bands == 0 ? 4 : 2 * (length(S.dft_bands.bands) + length(S.legendre_bands.bands)))
+        @test count(contains("precision = [HIGHEST, HIGHEST]"), products) == (full_precision ? length(products) : 0)
+    end
+end
+
+# all rings of a full grid have the same length: one band of rings, whatever is asked for
+@testset "Bands of rings on a full grid" begin
+    S = SpectralTransform(SpectralGrid(; architecture = ReactantDevice(), truncation = TRUNCATION, Grid = FullGaussianGrid); dft_bands = 4)
+    @test length(S.dft_bands.bands) == 1
 end
