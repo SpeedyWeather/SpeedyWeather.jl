@@ -138,18 +138,20 @@
         humid_ref_none = similar(vars.scratch.grid.b)
         temp_ref_ent = similar(vars.scratch.grid.a)
         humid_ref_ent = similar(vars.scratch.grid.b)
+        cape_per_layer_none = similar(vars.scratch.grid.a)
+        cape_per_layer_ent = similar(vars.scratch.grid.a)
         entrainment = ConstantEntrainment(spectral_grid; entrainment_rate = 0.3)
 
         any_different = false
         deeper_with_entrainment = 0
         for ij in 1:spectral_grid.npoints
-            lzb_none = SpeedyWeather.pseudo_adiabat!(
+            lzb_none, _ = SpeedyWeather.pseudo_adiabat!(
                 ij, temp_ref_none, humid_ref_none, temp, humid, geopotential,
-                pₛ[ij], σ, model.atmosphere, RH, NoEntrainment(),
+                pₛ[ij], σ, model.atmosphere, RH, NoEntrainment(), cape_per_layer_none
             )
-            lzb_ent = SpeedyWeather.pseudo_adiabat!(
+            lzb_ent, _ = SpeedyWeather.pseudo_adiabat!(
                 ij, temp_ref_ent, humid_ref_ent, temp, humid, geopotential,
-                pₛ[ij], σ, model.atmosphere, RH, entrainment,
+                pₛ[ij], σ, model.atmosphere, RH, entrainment, cape_per_layer_ent
             )
             # entrainment dilutes the rising parcel with environmental air, which generally
             # reduces its buoyancy, so the LZB with entrainment is usually not above (i.e. not a
@@ -180,13 +182,20 @@
         σ = model.geometry.σ_levels_full
         temp_ref_profile = vars.scratch.grid.a
         humid_ref_profile = vars.scratch.grid.b
+        cape_per_layer = similar(vars.scratch.grid.a)
 
         for ij in (1, spectral_grid.npoints ÷ 2, spectral_grid.npoints)
-            lzb = SpeedyWeather.pseudo_adiabat!(
+            lzb, cape = SpeedyWeather.pseudo_adiabat!(
                 ij, temp_ref_profile, humid_ref_profile, temp, humid, geopotential,
                 pₛ[ij], σ, model.atmosphere, model.convection.relative_humidity, model.convection.entrainment,
+                cape_per_layer,
             )
             @test 1 <= lzb <= nlayers
+            @test isfinite(cape)
+            @test cape >= 0
+            @test all(isfinite, view(cape_per_layer, ij, :))
+            @test all(view(cape_per_layer, ij, :) .>= 0)
+            @test cape ≈ sum(view(cape_per_layer, ij, :))
             @test !any(isnan, view(temp_ref_profile, ij, :))
             @test !any(isnan, view(humid_ref_profile, ij, :))
             for k in 1:(lzb - 1)
