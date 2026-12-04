@@ -188,7 +188,15 @@ results file per resolution, `batching/results/T<truncation>L<nlayers>.json`: al
 speedup, the batch sizes planned and the number of CUDA graphs per size, the check, the device, the
 commit and the package versions. An existing file is skipped unless `--overwrite`, so a preempted job can
 be requeued. `report_batching.jl` writes `batching_summary.md`, `batching.csv` and `batching.{png,pdf}`
-into `batching/figures/`.
+into `batching/figures/`. The figure is formatted as the PrimitiveWet figure of the documentation's
+benchmarks page and reuses its helpers (`docs/benchmark_figures.jl`, the Nvidia GPU's colour there).
+
+Result (2026-12-04, one H100, L8; details in the write-up): batching the transforms makes the whole time
+step 3.5× faster at T32, 4.0–4.5× from T43 to T342, and 4.2× at T512. The speedup is the same in both
+rounds to within 0.01. At T128–T512 the batched SYPD matches the benchmark README's gpu-nvidia LT+FFT
+rows within 1%. The split is bitwise identical without Legendre bands (and at T171); with bands it
+differs at rounding level, less than the CPU model does. The full sweep takes 34 min on one H100
+(job script: 16 CPUs, 64 GB, `gpupreempt`).
 
 ## Adding a variant
 

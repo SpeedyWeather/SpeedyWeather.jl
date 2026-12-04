@@ -1,6 +1,6 @@
 # Speedup from batching the spectral transforms on the GPU
 
-> Status: **in progress**. Script written and smoke-tested, H100 sweep submitted.
+> Status: **completed**. Batching the transforms makes PrimitiveWet L8 on an H100 3.5× (T32) to 4.5× (T171) faster, with results identical to rounding.
 
 Date of initial draft: 2026-12-04
 
@@ -25,6 +25,10 @@ Base revision: ebe893506acd72bd2323107201735af49631092f
   the user before writing the script.
 - Only the FFT + Legendre transform (`SpectralTransform`), no matrix-transform arm (user).
 - T342 and T512 are included because the paper's gpu-nvidia table has them.
+- Figure reformatted as the PrimitiveWet row figure of the documentation's benchmarks page (user).
+- Ran as job 3823896 (one H100, 34 min). The branch got two commits during the job (f5a50cbac and
+  34a9c1178, adding these scripts, no model source), so the results files record different commits.
+  All resolutions ran the same model source, that of the base revision.
 
 ## Problem description
 
@@ -82,7 +86,9 @@ No change to the model or package source. New, in `SpeedyWeather/verification/ba
   10 timed runs per arm and round and 2 rounds; the order of the arms swaps between rounds (batched,
   split, then split, batched) to cancel drifts of the GPU. Both models stay allocated during the timing.
 - `report_batching.jl`: reads the results and writes a table (markdown, CSV) and a figure (SYPD of both
-  arms and the speedup against truncation) into `batching/figures/`.
+  arms and the speedup against truncation) into `batching/figures/`. The figure is formatted as the
+  PrimitiveWet row figure of the documentation's benchmarks page (`docs/benchmark_figures.jl`, whose
+  helpers it includes).
 
 Results: one JSON per resolution in `batching/results/` (gitignored), with all timed runs, the median
 and spread, the batch sizes each transform has plans for after the runs, the number of CUDA graphs per
@@ -91,6 +97,48 @@ the resolutions that are already done.
 
 Speedup = median time of the split arm / median time of the batched arm (= SYPD batched / SYPD split),
 over all timed runs. The per-round ratios show how reproducible it is.
+
+## Results
+
+One H100 80GB (node csl14c246), CUDA 6.4.1, Julia 1.12.2 with 1 thread, 2026-12-04. 10 timed runs per arm
+and round, 2 rounds. Table and figure: `SpeedyWeather/verification/batching/figures/` (`batching_summary.md`,
+`batching.csv`, `batching.png`/`.pdf`), copies in the work directory
+`/p/tmp/maxgelbr/code/claude_batching_2026-12-04/`.
+
+| T | Steps per run | SYPD batched | SYPD split | Speedup | Check: split vs batched | Check: CPU vs batched |
+|---|---|---|---|---|---|---|
+| 32 | 2402 | 6850 | 1934 | 3.54 | bitwise | 2.1e-04 |
+| 43 | 1574 | 4257 | 1066 | 3.99 | bitwise | 2.6e-04 |
+| 64 | 478 | 1886 | 450 | 4.19 | bitwise | 2.6e-04 |
+| 86 | 198 | 1037 | 240 | 4.33 | bitwise | 5.7e-04 |
+| 128 | 102 | 441 | 100 | 4.40 | 3.2e-04 | 4.2e-04 |
+| 171 | 102 | 228 | 51 | 4.47 | bitwise | 4.9e-04 |
+| 256 | 102 | 90 | 20 | 4.43 | 5.4e-04 | 6.6e-04 |
+| 342 | 102 | 46 | 11 | 4.32 | 7.0e-04 | 8.1e-04 |
+| 512 | 102 | 17 | 4.0 | 4.17 | 8.3e-04 | 1.1e-03 |
+
+Check columns: the largest relative l2 difference over the prognostic variables (always divergence)
+after 10 steps from the same initial state.
+
+- **Speedup.** The model runs 3.5× faster with batched transforms at T32, 4.0–4.5× from T43 to T342, and
+  4.2× at T512. This is the whole time step including physics, so the split transforms cost more extra
+  time than the entire batched time step takes. The speedup is the same in both rounds to within 0.01,
+  and the spread of the timed runs is at most 3% (batched T43), mostly below 0.5%. The cause of its shape
+  across resolutions (lower at the ends, highest at T171) was not investigated; there was no profiling.
+- **Agreement with the paper benchmarks.** At T128–T512 the batched arm matches the gpu-nvidia LT+FFT
+  rows of `SpeedyWeather/benchmark/README.md` (2026-12-01) within 1%: 441/436, 228/227, 90/90, 46/45,
+  17/17 SYPD (here/README). At T32–T86 the README rows are the matrix transform (see Background), which
+  is faster there: 7617, 5741, 3279, 1265 SYPD against 6850, 4257, 1886, 1037 SYPD with LT+FFT here.
+- **Correctness.** At T32–T86 and T171 the split is bitwise identical to the batched arm. At T128 and
+  T256–T512 (all with Legendre bands, where the transform is a cuBLAS matrix multiplication) it differs
+  at rounding level. The difference is smaller than the CPU model's difference to the batched arm at
+  every resolution (relative l2, all variables). The relative maximum difference of divergence at T342
+  is slightly larger (4.6e-3 against 4.0e-3). T171 also has bands but is bitwise identical, so cuBLAS
+  evidently chose an algorithm that gives the same rounding for 8 as for 73 columns there.
+- **Override and graphs.** At every resolution the split transform had plans only for K = 1 and 8, and
+  the batched one for 1, 8, 16, 18, 33, 49 and 73; 16 and 49 were planned but never used (no graphs).
+  The split arm had at most 17 CUDA graphs per size and direction, the batched arm at most 8, far
+  below `MAX_GRAPHS` = 64.
 
 ## Testing and verification
 
@@ -111,7 +159,10 @@ over all timed runs. The per-round ratios show how reproducible it is.
 - Sanity check: the batched arm at T128–T512 should agree with the gpu-nvidia LT+FFT rows of the
   benchmark README within the usual ±20% (same GPU type, same timing method; the code has changed
   slightly since 2026-12-01).
-- Smoke test on the login node's A40 (T32 and T128, short runs) before submitting.
+- Smoke test on the login node's A40 (T32 and T128, short runs) before submitting: speedup 3.5 and 3.7,
+  override and check as above.
+
+All of these held in the H100 run (see Results).
 
 ## Documentation changes
 

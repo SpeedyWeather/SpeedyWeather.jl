@@ -25,12 +25,26 @@ using CairoMakie
 using Printf, Statistics
 import JSON3
 
-# style as the figures of jw/compare_jw.jl
-const SLOT_COLORS = ["#257de0", "#f47230"]      # categorical slots 1 and 2: batched, split
-const INK, INK_SECONDARY, GRID_COLOR = "#191919", "#666666", "#e7e7e7"
+# The figure is formatted as the PrimitiveWet figures of the benchmarks page of the documentation (the row
+# figure, `write_overview_row_figure`), whose helpers are reused: colour of the architecture (the Nvidia
+# GPU's colour there), legend entries, resolution labels in degrees. Loads SpeedyWeather.
+include(joinpath(@__DIR__, "..", "..", "..", "docs", "benchmark_figures.jl"))
+
 const ARMS = ("batched", "split")
-const ARM_LABELS = Dict("batched" => "batched transforms (default)", "split" => "one transform per variable")
-const ARM_MARKERS = Dict("batched" => :circle, "split" => :rect)
+# line styles of the arms, as `TRANSFORM_STYLES` of benchmark_figures.jl: batched as LT+FT there, split
+# in a style that is not that of the matrix transform (dashed diamonds)
+const ARM_STYLES = Dict(
+    "batched" => (short = "batched (default)", marker = :circle, linestyle = :solid),
+    "split" => (short = "one transform per variable", marker = :rect, linestyle = :dot),
+)
+
+"""Colour of the Nvidia GPU in the figures of the benchmarks page: by its position among the
+architectures of the benchmark results (`architecture_color`, `sorted_arch_labels`)."""
+function nvidia_color()
+    labels = sorted_arch_labels(load_results())
+    index = something(findfirst(==("gpu-nvidia"), labels), findfirst(==("gpu-nvidia"), ARCH_ORDER))
+    return architecture_color(index)
+end
 
 function read_results(results_dir)
     files = filter(file -> occursin(r"^T\d+L\d+\.json$", file), readdir(results_dir))
@@ -89,64 +103,57 @@ function write_csv(path, results)
     return path
 end
 
-function style_axis!(axis)
-    axis.xgridcolor = GRID_COLOR
-    axis.ygridcolor = GRID_COLOR
-    axis.xlabelcolor = INK_SECONDARY
-    axis.ylabelcolor = INK_SECONDARY
-    axis.xticklabelcolor = INK_SECONDARY
-    axis.yticklabelcolor = INK_SECONDARY
-    axis.leftspinecolor = "#c2c2c2"
-    axis.bottomspinecolor = "#c2c2c2"
-    axis.topspinevisible = false
-    axis.rightspinevisible = false
-    return axis
-end
-
-"""Ticks at 1, 2, 5 times powers of 10 between `low` and `high`, labelled as plain numbers."""
-function plain_log_ticks(low, high)
-    values = [m * 10.0^k for k in floor(Int, log10(low)):ceil(Int, log10(high)) for m in (1, 2, 5)]
-    values = filter(v -> low <= v <= high, values)
-    return (values, [v >= 1 ? string(round(Int, v)) : string(v) for v in values])
-end
-
-"""Two panels against truncation (one layer count): SYPD of both arms with the range of the timed runs,
-and the speedup from batching with the per-round values."""
-function batching_figure(results)
+"""Two panels in a row as the PrimitiveWet row figure of the benchmarks page (`write_overview_row_figure`
+in docs/benchmark_figures.jl), sharing the truncation axis: SYPD of both arms against truncation, the
+points of the batched arm labelled with their resolution in degrees, and the speedup from batching."""
+function batching_figure(results; size = (1000, 460))
     truncations = [result["truncation"] for result in results]
     nlayers = only(unique(result["nlayers"] for result in results))
-    ticks = (truncations, string.(truncations))
-    figure = Figure(size = (1000, 420), fontsize = 13)
+    color = nvidia_color()
+    figure = Figure(; size, figure_padding = (4, 12, 4, 4))
 
-    lowest = minimum(result["arms"][arm]["SYPD_slowest"] for result in results, arm in ARMS)
-    highest = maximum(result["arms"][arm]["SYPD_fastest"] for result in results, arm in ARMS)
-    axis_sypd = style_axis!(Axis(figure[1, 1]; xscale = log10, yscale = log10, xticks = ticks,
-        yticks = plain_log_ticks(lowest / 1.5, highest * 1.5),
-        xlabel = "Spectral truncation (L$nlayers)", ylabel = "Simulated years per day"))
-    for (i, arm) in enumerate(ARMS)
+    axis_sypd = Axis(figure[1, 1]; title = "$nlayers layers", ylabel = "SYPD (simulated years per wallclock day)", yscale = log10)
+    for arm in ARMS
+        style = ARM_STYLES[arm]
         sypd = [result["arms"][arm]["SYPD"] for result in results]
-        slowest = [result["arms"][arm]["SYPD_slowest"] for result in results]
-        fastest = [result["arms"][arm]["SYPD_fastest"] for result in results]
-        rangebars!(axis_sypd, truncations, slowest, fastest; color = SLOT_COLORS[i], whiskerwidth = 6, linewidth = 1.5)
-        scatterlines!(axis_sypd, truncations, sypd; color = SLOT_COLORS[i], linewidth = 2, marker = ARM_MARKERS[arm],
-            markersize = 9, strokecolor = :white, strokewidth = 1, label = ARM_LABELS[arm])
+        scatterlines!(axis_sypd, truncations, sypd; color, marker = style.marker, linestyle = style.linestyle, linewidth = 2, markersize = 10)
     end
-    axislegend(axis_sypd; position = :rt, framevisible = false, labelcolor = INK_SECONDARY)
+    batched = [result["arms"]["batched"]["SYPD"] for result in results]
+    for (result, sypd) in zip(results, batched)
+        text!(
+            axis_sypd, result["truncation"], sypd; text = format_degrees(resolution_degrees(result["nlat"])),
+            align = (:left, :bottom), offset = (4, 4), fontsize = 10, color = (:black, 0.6),
+        )
+    end
+    ylims!(axis_sypd, nothing, 2.5 * maximum(batched))     # fit the resolution labels, as on the benchmarks page
 
-    axis_speedup = style_axis!(Axis(figure[1, 2]; xscale = log10, xticks = ticks,
-        xlabel = "Spectral truncation (L$nlayers)", ylabel = "Speedup from batching (split / batched time)"))
-    hlines!(axis_speedup, [1]; color = INK_SECONDARY, linewidth = 1, linestyle = :dash)
-    for result in results, speedup in result["speedup_per_round"]
-        scatter!(axis_speedup, [result["truncation"]], [speedup]; color = (SLOT_COLORS[1], 0.45), markersize = 6)
-    end
     speedups = [result["speedup"] for result in results]
-    scatterlines!(axis_speedup, truncations, speedups; color = SLOT_COLORS[1], linewidth = 2, markersize = 9,
-        strokecolor = :white, strokewidth = 1)
-    for (truncation, speedup) in zip(truncations, speedups)
-        text!(axis_speedup, truncation, speedup; text = @sprintf("%.2f", speedup), align = (:center, :bottom),
-            offset = (0, 7), fontsize = 11, color = INK_SECONDARY)
+    axis_speedup = Axis(figure[1, 2]; title = "Speedup from batching", ylabel = "split time / batched time", yticks = 0:10)
+    scatterlines!(axis_speedup, truncations, speedups; color, marker = :circle, linewidth = 2, markersize = 10)
+    # label only the first, the largest and the last speedup (the low truncations are too close together for
+    # all), below the line where it rises towards the next point, above it otherwise
+    for i in unique([1, argmax(speedups), length(speedups)])
+        rising = i < length(speedups) && speedups[i + 1] > speedups[i]
+        text!(
+            axis_speedup, truncations[i], speedups[i]; text = @sprintf("%.2f", speedups[i]),
+            align = (:left, rising ? :top : :bottom), offset = (4, rising ? -4 : 4), fontsize = 10, color = (:black, 0.6),
+        )
     end
-    ylims!(axis_speedup, 0, 1.15 * maximum(maximum(result["speedup_per_round"]) for result in results))
+    ylims!(axis_speedup, 0, 1.2 * maximum(speedups))
+
+    linkxaxes!(axis_sypd, axis_speedup)
+    xlims!(axis_sypd, nothing, 1.1 * maximum(truncations))
+    Label(figure[2, 1:2], "Spectral truncation T")
+    rowgap!(figure.layout, 1, 4)
+    Legend(
+        figure[3, 1:2],
+        [[LineElement(; color, linewidth = 3)], [legend_element(:gray30, ARM_STYLES[arm]) for arm in ARMS]],
+        [[ARCHITECTURE_NAMES["gpu-nvidia"]], [ARM_STYLES[arm].short for arm in ARMS]],
+        ["Architecture", "Transforms (LT+FT)"];
+        orientation = :horizontal, titleposition = :left, framevisible = false, nbanks = 2,
+        patchsize = (40, 12), padding = (0, 0, 0, 0),
+    )
+    rowgap!(figure.layout, 2, 6)
     return figure
 end
 

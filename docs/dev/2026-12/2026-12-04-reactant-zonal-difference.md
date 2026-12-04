@@ -250,13 +250,52 @@ forward Fourier transform of `SpeedyTransformsReactantExt.jl` (`bands_fourier_fo
 costs one reduction and one subtraction per ring; it also applies to the inverse direction, where the m = 0
 coefficient times the (exactly 1) cosines is only one product per point, so no fix is needed there.
 
-### Stage-by-stage comparison of one time step (hypothesis 5, failed so far)
+### Fix candidate (a) implemented as an override and measured
 
-`stage_experiment.jl`: both backends start from the CPU's initial state and constants (substituted, checked), and
-one time step is split into stages compiled separately on Reactant: (1) `reinitialize!`, `reset_tendencies!`,
-`dynamics_tendencies!` (explicit tendencies), (2) `implicit_correction!`, (3) `horizontal_diffusion!`, (4)
-`update_prognostic!` and `transform!`. Snapshots after every stage of the first 3 steps (`stages/<variant>/`),
-compared with `compare_jls.jl`. This shows which stage first produces the zonal-mean high-degree difference.
+`step_experiment/fourier_fix_reactant.jl` overrides `bands_fourier_forward` of the Reactant extension (included
+after the packages, the repository untouched): the mean of the east-west pair sums of every ring is computed with a
+fused Float64 reduction over the ring's own pairs, subtracted before the matrix product and added back to the m = 0
+coefficient as `Float32(mean × Σ_p W[0, p])` with the row sum also in Float64. A first version with the mean reduced
+in Float32 only halved the error at high degrees: XLA's reduction of 392 values of about 580 is the limiting rounding
+then. With the Float64 mean (`transform_m0_noise.jl --fix`):
+
+| field | m=0 error l 0-31 / 32-127 / 128-191 / 192-256: CPU | Reactant as is | **Reactant with fix** | m>0: CPU / as is / fix |
+|---|---|---|---|---|
+| temperature | 3.7e-5 / 4.6e-6 / 3.6e-6 / 4.7e-6 | 1.3e-4 / 1.2e-4 / 1.2e-4 / 1.1e-4 | **3.7e-5 / 4.1e-6 / 2.3e-6 / 2.3e-6** | 2.4e-7 / 2.8e-7 / **6.6e-8** |
+| u | 7.5e-7 / 1.0e-7 / 7.8e-8 / 9.7e-8 | 1.5e-6 / 1.2e-6 / 1.9e-6 / 1.1e-6 | **7.5e-7 / 7.3e-8 / 6.3e-8 / 6.2e-8** | 4.7e-9 / 5.6e-9 / **1.3e-9** |
+| vorticity | 1.6e-6 / 2.5e-7 / 2.5e-7 / 2.2e-7 | 4.1e-6 / 3.0e-6 / 4.5e-6 / 4.2e-6 | **1.2e-6 / 1.8e-7 / 1.4e-7 / 1.4e-7** | 1.2e-8 / 1.3e-8 / **3.5e-9** |
+
+With the fix Reactant's zonal-mean error is at or below the CPU's in every band, and its m > 0 error is 4x below
+the CPU's (the residuals of a nearly zonal ring are small, so the whole product rounds less). The reduction and the
+subtraction are elementwise, memory-bound work on an array the transform materialises anyway.
+
+Performance (required: the transform must not get slower): `transform_timing.jl` times the compiled grid→spectral
+and spectral→grid transforms at T256 and T512 with K = 217 fields (the batched transform of a 24-layer model) and
+one compiled `time_step!` of the JW T256L24 model, baseline against fix, two runs each, alone on the login node's
+A40; results below once measured. The paper's H100 numbers need a cluster job.
+
+### Stage-by-stage comparison of one time step: the explicit dynamics carry it
+
+`stage_experiment.jl`: both backends start from the CPU's initial state and constants (substituted and checked,
+step 0 bitwise identical), and one time step is split into stages compiled separately on Reactant: (1)
+`reinitialize!`, `reset_tendencies!`, `dynamics_tendencies!` (explicit tendencies), (2) `implicit_correction!`,
+(3) `horizontal_diffusion!`, (4) `update_prognostic!` and `transform!`. On the CPU the split reproduces
+`time_step!` bitwise (steps 1-3). Comparison (`compare_jls.jl`, `analysis_stages.txt`), step 1, divergence
+tendency, zonal-mean part, difference as a multiple of the CPU's zonal-mean rms:
+
+| after stage | top layer | lowest layer | m=0 share | at l ≥ 128 |
+|---|---|---|---|---|
+| 1 explicit dynamics | **15.6x** | 1.2x | 99-100 % | 97-99 % |
+| 2 implicit correction | 16.9x | 4.5x | 97-99 % | 98-100 % |
+| 3 horizontal diffusion | 17.8x | 3.5x | 97-100 % | 96-99 % |
+
+The difference is there after the explicit dynamics, before the implicit correction and the diffusion, which
+only reshape it. Inside stage 1 the grid-space explicit tendencies agree to rounding (zonal-mean difference of
+the v tendency 5e-8 of its rms, of the temperature tendency 2e-8), the vorticity and temperature tendencies in
+spectral space agree to 5e-2 of their tiny zonal-mean part, and the spectral divergence tendency does not: the
+difference arises in the grid→spectral transform of the explicit tendencies and the spectral operators applied
+to them, consistent with the transform measurement above. (A run that also stores the batched transform's
+output before the spectral operators is in progress, to see the transformed v tendency itself.)
 
 ### Step-level experiment (done, findings above)
 
