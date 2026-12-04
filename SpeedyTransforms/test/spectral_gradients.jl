@@ -314,6 +314,35 @@ end
     end
 end
 
+@testset "Radius in ∇²!, ∇⁻²!" begin
+    @testset for NF in (Float32, Float64)
+
+        spectrum = Spectrum(31)
+        alms = randn(Complex{NF}, spectrum)
+        S = SpectralTransform(alms)
+
+        R = 10
+        @test ∇²(alms, S, radius = R) ≈ ∇²(alms, S) / R^2
+        @test ∇⁻²(alms, S, radius = R) ≈ ∇⁻²(alms, S) * R^2
+
+        initial = zero(alms)
+        initial[2] = 1
+        for (op!, unit_result, scale) in ((∇²!, ∇²(alms, S), inv(NF(R)^2)), (∇⁻²!, ∇⁻²(alms, S), NF(R)^2))
+            accumulated = copy(initial)
+            op!(accumulated, zero(alms), S; add = true, radius = R)
+            @test accumulated == initial
+
+            op!(accumulated, alms, S; add = true, radius = R)
+            @test accumulated ≈ initial + unit_result * scale
+
+            # flipsign and add combined
+            accumulated = copy(initial)
+            op!(accumulated, alms, S; add = true, flipsign = true, radius = R)
+            @test accumulated ≈ initial - unit_result * scale
+        end
+    end
+end
+
 @testset "∇×∇=0 and ∇⋅∇=∇²" begin
     @testset for nlayers in (1, 2)
         @testset for NF in (Float32, Float64)

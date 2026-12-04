@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed `divergence!` and `curl!` so that accumulating a gradient at non-unit radius preserves the existing output.
+- Fixed `divergence!`, `curl!`, `∇²!` and `∇⁻²!` so that accumulating a gradient at non-unit radius preserves the existing output [#1457](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1457)
 - Revised benchmark figure generation for publication [#1452](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1452)
 - Adjusted buildkite CI of JuliaGPU testing, CI for externals always needs approval [#1449](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1449) [#1451](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1451)
 - Fix the differentiability of the Terrarium land coupling: coupler-defined Terrarium `Field`s (e.g. the top-layer soil porosity) are built once at allocation instead of in `timestep!`, plus an Enzyme test for the coupled model (not yet run in CI); the Terrarium state is held in a `TerrariumVariables` container that is dropped when the `Variables` are adapted into kernel arguments [#1405](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1405)
