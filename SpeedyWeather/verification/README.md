@@ -3,7 +3,9 @@
 Scripts that check whether the GPU and Reactant code paths reproduce the CPU reference: the
 Jablonowski-Williamson baroclinic wave (a dynamical-core test of the whole model) and the round
 trips of the spectral transform. Every run is in Float32, the model default. Both share the variant
-registry `variants.jl`. The scripts use the benchmark environment (`--project=SpeedyWeather/benchmark`).
+registry `variants.jl`. In addition, `batching/` measures how much faster the model runs on the GPU
+because it batches its spectral transforms. The scripts use the benchmark environment
+(`--project=SpeedyWeather/benchmark`).
 
 In the baroclinic wave, bitwise agreement is not expected: the backends order operations differently
 and the flow is chaotic, so rounding differences grow. A backend's difference from the CPU reference
@@ -38,6 +40,13 @@ The spectral transform round trips, in `transform/`:
 | `transform/transform_common.jl` | Input, norms, breakdowns and results file of the transform round trips. |
 | `transform/run_transform.jl` | One variant's transform round trips, one-way differences to the CPU and errors against the Float64 CPU transform at several truncations. |
 | `transform/compare_transform.jl` | Tables and figures from all transform results found. |
+
+The speedup from batching the transforms on the GPU, in `batching/`:
+
+| File | Purpose |
+|---|---|
+| `batching/run_batching.jl` | Batched against split (one transform per variable) transforms on CUDA, PrimitiveWet at several truncations: timings and a correctness check. |
+| `batching/report_batching.jl` | Table and figure from the batching results. |
 
 Each test writes its results and figures into `results/` and `figures/` in its own directory, both
 ignored by git.
@@ -139,6 +148,47 @@ it if the directory has several). `compare_transform.jl` writes `transform_summa
 ratios to the CPU, resolved transform settings, checks), `transform_errors.csv` and the figures into
 `transform/figures/` (`--figures-dir`). A new variant in
 `variants.jl` appears in the tables and figures without changes.
+
+## Transform batching on the GPU
+
+How much faster the PrimitiveWet model runs on CUDA because the dynamical core transforms many
+layer-variables in one call. For example, the tendencies of vorticity, divergence, temperature,
+humidity, their fluxes and surface pressure are 9L+1 columns of one fused array, transformed in one
+call. Write-up: `docs/dev/2026-12/2026-12-04-transform-batching-verification.md`.
+
+```bash
+julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl
+```
+
+Two models per resolution, both with the FFT + Legendre `SpectralTransform`, also below T100 where the
+model's default on the GPU is the dense matrix transform:
+
+- **batched**: the GPU default `transform_batch`, every call is one batched transform;
+- **split**: `transform_batch = [1, nlayers]`, and `run_batching.jl` adds a method of
+  `SpeedyTransforms._needs_chunking` that makes this transform split its calls as on the CPU
+  (`_transform_chunked!`): chunks of `nlayers` columns, the rest one at a time. That is one transform
+  per variable, e.g. 73 columns become 10 calls. Only the transforms are split; the other operations on
+  the fused arrays stay batched.
+
+Setting `transform_batch = [1, nlayers]` alone would not change anything on the GPU: a batch size that
+was not planned in advance is planned on its first call and cached.
+
+The timing is that of the benchmarks' `run_benchmark!` (`benchmark/benchmark_suite.jl`, whose helpers
+are reused): the same steps (with `--length 2`, as the paper benchmarks), a warm-up, and every timed run
+reset to the same initial state so the captured CUDA graphs are replayed. There are 10 timed runs per arm
+and round and 2 rounds; the order of the arms swaps between rounds. Speedup = median time split / median
+time batched. Before timing, both arms and the CPU model run 10 steps from the same initial state, and
+their prognostic variables are compared to the batched arm. The split must not differ more than the CPU
+model does. The script stops if the split transform has plans for any batch size other than 1 and
+`nlayers`, i.e. if the chunking did not take effect.
+
+Defaults: T32, 43, 64, 86, 128, 171, 256, 342 and 512 with 8 layers (`--truncations`, `--nlayers`). One
+results file per resolution, `batching/results/T<truncation>L<nlayers>.json`: all timed runs, SYPD and
+speedup, the batch sizes planned and the number of CUDA graphs per size, the check, the device, the
+commit and the package versions. An existing file is skipped unless `--overwrite`, so a preempted job can
+be requeued. `report_batching.jl` writes `batching_summary.md`, `batching.csv` and `batching.{png,pdf}`
+into `batching/figures/`.
 
 ## Adding a variant
 

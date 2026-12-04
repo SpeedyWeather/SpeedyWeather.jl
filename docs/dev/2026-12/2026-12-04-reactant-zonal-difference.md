@@ -1,6 +1,6 @@
 # Zonal-mean difference of Reactant GPU to the CPU in the Jablonowski-Williamson test
 
-> Status: **in progress**. Structure of the difference quantified from the existing runs; leading hypothesis: a rounding-level, zonally symmetric difference in the grid orography (computed by each backend's own kernel, never copied) as a persistent lower-boundary forcing. Tests running: orography perturbed per ring on the CPU, step-level CPU vs Reactant comparison, dumps of the orography on both backends.
+> Status: **in progress**. Cause narrowed to the traced time step: with all of Reactant's initialisation constants and its initial state substituted into the CPU model the difference stays in full, and the orography is refuted. From the first step, Reactant's zonal-mean divergence and temperature tendencies at degrees above 128 differ from the CPU's by several times their size (CUDA: half, no zonal preference). Running: a stage-by-stage split of one step on both backends, and a measurement of each backend's transform rounding noise in the zonal mean per degree band.
 
 Date of initial draft: 2026-12-04
 
@@ -21,6 +21,12 @@ Base revision: dbdf82d91 (branch `mg/verification`)
 > 2026-12-04 17:30: orography hypothesis added after reading `geopotential!` (the grid orography enters the
 > lowest-layer geopotential directly). A first perturbation test of the *spectral* surface geopotential was
 > discarded: that field is not used by the dynamics.
+>
+> 2026-12-04 22:00 (session resumed): results of the perturbation run, the step-level experiment (CPU, Reactant, CUDA),
+> the dumps of the model constants and the transcendental tests added; orography hypothesis refuted; new findings
+> on the initialisation constants and the step-1 tendencies. Scripts of this investigation are in the work directory
+> `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/` (`step_experiment/`, `orography_perturbation/`,
+> `analysis_scripts/`).
 
 ## Problem description
 
@@ -104,48 +110,103 @@ Considered so far, with the evidence:
    parallel session, Reactant's m = 0 error 1.0-1.3x the CPU's (verification write-up).
 2. ~~Rounding errors perfectly coherent along bit-identical rings on Reactant~~ (would give exactly the
    √nlon ≈ 28 of the tropics at T256): rings are not bit-identical on any backend (above).
-3. **A fixed, zonally symmetric difference in the lower boundary: the orography.** The dynamics use the
-   grid orography directly, `geopotential[ij, nlayers] = gravity * orography[ij] + ...`
-   (`dynamics/geopotential.jl`), and the `ZonalRidge` orography is computed once at `initialize!` by a
-   kernel with `sin`, `cos` and integer powers of the latitude (`dynamics/orography.jl`), on Reactant as a
-   kernel raised to StableHLO with XLA's own Float32 transcendentals. The orography is part of the
-   model, not of the variables, so it was *not* copied from the CPU in the runs analysed (only the
-   prognostic state was). A rounding-level difference of the orography per ring is exactly a static,
-   zonally symmetric, ring-scale perturbation of the lower boundary condition. Order of magnitude: the
-   lowest-layer geopotential is dominated by g·orography (about 1e3 m²/s²), whose Float32 ulp is about
-   1e-4 m²/s²; a persistent error of that size in the pressure-gradient force of the divergence equation
-   at degree 64 (∇² ≈ 1e-10 m⁻²) gives a divergence tendency of 1e-14 s⁻², i.e. a divergent circulation of
-   a few 1e-12 s⁻¹ per step that the gravity-wave adjustment turns into a balanced lowest-layer anomaly;
-   over a day a few 1e-4 K in temperature (through the vertical advection of the surface lapse rate across
-   the thin lowest layer) and, in thermal-wind balance at the 3° scale, 1e-3 m/s and 1e-8 s⁻¹ in vorticity,
-   the observed size. This mechanism is persistent (hence flat after the adjustment), zonal (the ridge is),
-   lowest-layer, and gives the same signature at T64L8. CUDA computes the same kernel with CUDA.jl's
-   libdevice `sin`/`cos`, which may agree with the CPU's to the bit more often than XLA's. **Being
-   tested** (below).
-4. **Zonally symmetric per-step error in a vertical operation** (vertical integration Σ_k Δσ_k D_k and
-   its partial sums for σ̇, vertical advection across the thin lowest layer, geopotential integration),
-   as reordered by XLA. Would also act as a steady forcing; the step-level experiment separates it from 3
-   (the tendencies of the identical initial state would differ systematically in some layer).
-5. **Implicit correction operator built in traced Float32 and inverted without pivoting**: ruled out
-   as inaccurate in the verification write-up (2-3e-7 relative, as LU), but a *fixed* per-degree
-   difference of 3e-7 in S⁻¹ is a systematic operator difference applied every step. Open (the step
-   experiment measures the tendencies after the implicit correction).
+3. ~~A fixed, zonally symmetric difference in the lower boundary: the orography.~~ The dynamics use the grid
+   orography directly (`geopotential!`), computed once by a kernel with `sin`, `cos` and integer powers of the
+   latitude (`ZonalRidge`), never copied from the CPU. Measured: the orography differs from the CPU's by up to
+   1e-4 m (1020 ulp, rms 79 ulp; the formula cancels and amplifies the 1-ulp differences of the GPU's `sin`/`cos`),
+   but **identically on CUDA and Reactant** (both use libdevice `__nv_sinf`/`__nv_cosf`, bitwise the same
+   orography), and CUDA shows no zonal signature. Refuted twice more by CPU runs (`orography_perturbation/`):
+   with every ring of the orography multiplied by 1 + 1e-7 ξ (rms 1.7 ulp) and with Reactant's actual orography
+   substituted, the day-1 and day-2 differences to the CPU reference are at the noise floor (tropical zonal-mean
+   vorticity 6-7e-10 against 9e-10 for the perturbed-vorticity run).
+4. **Initialisation constants that differ on Reactant** (dumps of all array fields of the model components,
+   `step_experiment/dump_model_arrays.jl`, `compare_dumps.jl`). XLA's Float32 division on the GPU is not correctly
+   rounded (max 0.67 ulp against 0.49 on the CPU; 1 ulp off in 6 of 24 layers, `xla_log_division.jl`), and
+   `R_dry * log(σ_half / σ_full)` for ratios near 1 amplifies that to 286 ulp in the two lowest layers of
+   `Δp_geopot_full`/`Δp_geopot_half` (relative 2e-5 of the lowest layer's hydrostatic thickness; `log(x) - log(y)`
+   would reduce it to 16 ulp). CUDA's constants match the CPU's to 0-1 ulp. The consequence is a zonally symmetric
+   (T(φ) × 3.4e-5 = 1e-2 m²/s²) offset of the lowest-layer geopotential and of all layers above, and the same relative
+   difference in the implicit operator R. All array fields of the model components compared (`compare_dumps.jl`): the
+   adiabatic-conversion constants, the geometry (σ levels, latitudes, cos factors) and the transform constants are
+   bitwise equal; besides `Δp_geopot_*` only the horizontal-diffusion coefficients differ (explicit `expl`,
+   `expl_div` up to 9 ulp, rms 3.5; implicit `impl`, `impl_div` up to 4 ulp), the orography (above) and the unused
+   spectral surface geopotential. The **initial state** computed by `set!` on Reactant also differs zonally from the
+   CPU's: lowest-layer temperature by 4.5e-4 K rms (20 ulp, max 97), vorticity by 3e-12 s⁻¹, with about half of the
+   difference power at degrees above 128 (CUDA: 2.7 ulp rms). Whether these constants and the initial state explain
+   the tendency differences below is being tested (CPU step experiment with all of them substituted).
+5. **Traced arithmetic of the time step** (transforms as matrix products, kernels raised to StableHLO, implicit
+   operators rebuilt and inverted in traced code, diffusion). The step experiment (below) shows the difference is in
+   the zonal-mean divergence and temperature tendencies at high degrees from the first step; if the substitution of
+   the constants does not remove it, this is where it comes from.
+
+### Step-level experiment: findings
+
+`step_experiment/` (`step_experiment.jl`, `step_analysis.jl`, `extra_degree_check.jl`): T256L24, `time_step!` step by
+step on CPU, Reactant GPU (login-node A40) and CUDA, each from its own initial state; snapshots after steps 0-4, 6, 12,
+24, 72, 145, 289 (= day 1). Differences to the CPU per variable, layer and zonal order m (rms over the m = 0 and the
+m > 0 coefficients separately, relative to the CPU's rms of the same set; "field" is the CPU's rms over all
+coefficients). Scaled units (vorticity and divergence times the radius).
+
+Final spectral tendencies of step 1 (the Euler step), lowest layer:
+
+| tendency | CPU rms (m=0 / m>0) | Reactant diff m=0 / m>0 | CUDA diff m=0 / m>0 |
+|---|---|---|---|
+| divergence | 12.8 / 3.9 | **54 (4.2x) / 0.54 (0.14x)**, 97 % m=0 | 6.4 (0.5x) / 0.68 (0.17x), 26 % m=0 |
+| temperature | 0.024 / 0.40 | **0.16 (6.7x) / 0.0015**, 98 % m=0 | 0.020 (0.84x) / 0.0019, 30 % m=0 |
+| vorticity | 0.27 / 3.1 | 0.0035 (0.013x) / 0.00067 | 0.0005 (0.002x) / 0.00055 |
+
+and in the top layer the Reactant divergence-tendency difference is 1692 against a CPU m=0 rms of 104 (16x); CUDA
+114 (1.1x). The Reactant difference sits at degrees 128-257 (94 % of its power in the lowest layer; the extra degree
+l = lmax+1 is zero on all backends, `extra_degree_check.jl`), even degrees dominating. So from the identical
+(to 1e-6) initial state, Reactant's zonal-mean divergence and temperature tendencies at the highest degrees are
+several times different from the CPU's; CUDA's differ by about half their size, without preference for m = 0.
+(The zonal-mean high-degree divergence tendency of the CPU itself, 12.8, is larger than its m > 0 part, i.e. the
+balanced zonal state produces a strong high-degree zonal divergence tendency that the diffusion and the implicit
+correction damp every step.)
+
+State differences: the lowest-layer zonal-mean vorticity difference grows from step 1 on, roughly linearly in time
+over the first hours (rms of the m = 0 coefficients: 4.8e-6 at step 1, 2.1e-5 at step 2, 1.4e-4 at step 3, 8.6e-4
+at step 6, 1.9e-3 at step 12, 4.5e-3 at step 24, 1.4e-2 at step 72, 2.0e-2 at step 145, 4.4e-2 at step 289),
+reaching the 2.7e-8 s⁻¹ grid zonal-mean rms of the verification runs at day 1; CUDA reaches 3.0e-3 at step 289
+(15x less). The zonal-mean divergence difference saturates within hours at 2-6x the CPU's zonal-mean divergence.
+The high-degree part of the temperature difference decays within the day on both backends.
 
 ## Tests
 
-### Orography perturbed per ring on the CPU (hypothesis 3, running)
+### Orography perturbed per ring and substituted on the CPU (hypothesis 3): no signature
 
 `orography_perturbation_run.jl` (work directory `orography_perturbation/`): the CPU run of the
 verification with only the grid orography perturbed after `initialize!(model)`, every latitude ring
 multiplied by `1 + 1e-7 ξ_j` (ξ standard normal, seed 1; rms 1.7 ulp of Float32), 2 days, results as
-`cpu_orography_seed1` next to links to the CPU reference. If this run shows the Reactant signature (zonal-mean
-lowest-layer vorticity difference of order 1e-8 in the tropics at day 1, flat to day 2, eddy part at the
-noise floor), the mechanism is confirmed; the actual Reactant-vs-CPU orography difference
-(`dump_model_arrays.jl`, dumps of the orography, geometry and transform constants on both backends) then
-shows whether it is of that size, and a CPU run with Reactant's orography substituted can reproduce the
-difference quantitatively.
+`cpu_orography_seed1` next to links to the CPU reference. Result: no signature (vorticity zonal-mean rms in the tropics 6.9e-10 at day 1, 9.5e-10 at day 2, against
+8.7e-10 / 1.1e-9 for the perturbed-vorticity run; temperature likewise). `substitute_run.jl` with Reactant's actual
+orography (from the dumps, relative change 1.9e-7): 6.1e-10 / 1.3e-9, also the noise floor.
 
-### Step-level experiment (running)
+### CPU step experiment with Reactant's constants and initial state (hypothesis 4): not the cause
+
+`step_experiment.jl cpu --constants dumps/reactant-gpu.jls --initial-state results/reactant-gpu/step_0.jls`:
+every array of the model components geometry, geopotential, adiabatic conversion, horizontal diffusion and orography
+replaced by Reactant's values, then the scaled spectral state replaced by Reactant's step 0 and transformed to the
+grid. Compared with the Reactant snapshots at steps 1-289: if the step-1 tendency difference drops to CUDA's level,
+the constants are the cause; if it stays, the traced time step is. Self-test passed: with the CPU's own dumps the
+substitution reproduces the plain CPU run bitwise (steps 1-3, all saved arrays).
+
+Result: **the difference stays in full.** With the spectral state at step 0 bitwise identical and all constants
+Reactant's, the step-1 divergence tendency of Reactant still differs by 3.8x the CPU's zonal-mean rms in the top layer
+(1609 against a CPU m=0 rms of 419; lowest layer 1.26x), the temperature tendency by 3.6x, 99 % m = 0, at
+degrees 128-257; the m > 0 differences are 4-9 % as before. At day 1 the lowest-layer zonal-mean vorticity difference
+is 0.162 (grid rms, scaled) against 0.169 without the substitution. Neither the initialisation constants nor the
+initial state contribute measurably; the cause is in the arithmetic of the traced time step (hypothesis 5).
+
+### Stage-by-stage comparison of one time step (hypothesis 5, running)
+
+`stage_experiment.jl`: both backends start from the CPU's initial state and constants (substituted, checked), and
+one time step is split into stages compiled separately on Reactant: (1) `reinitialize!`, `reset_tendencies!`,
+`dynamics_tendencies!` (explicit tendencies), (2) `implicit_correction!`, (3) `horizontal_diffusion!`, (4)
+`update_prognostic!` and `transform!`. Snapshots after every stage of the first 3 steps (`stages/<variant>/`),
+compared with `compare_jls.jl`. This shows which stage first produces the zonal-mean high-degree difference.
+
+### Step-level experiment (done, findings above)
 
 `step_experiment.jl` (scratch, work directory `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/step_experiment/`):
 the JW case at T256L24 as in `jw/cases.jl`, the initial state computed on each backend (the merged
@@ -158,4 +219,4 @@ order (m = 0 against m > 0), which shows (a) whether the tendencies of the ident
 already differ systematically in some term and layer, and (b) whether the state difference jumps at
 the leapfrog start or accumulates.
 
-Results: pending.
+
