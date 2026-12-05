@@ -78,6 +78,7 @@ if "unit" in GROUPS
     include("test_implicit.jl")
     include("test_drag.jl")
     include("test_thermodynamics.jl")
+    include("test_initial_conditions.jl")
     include("differentation.jl")
 end
 

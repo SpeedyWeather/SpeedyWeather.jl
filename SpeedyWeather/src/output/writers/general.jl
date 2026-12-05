@@ -1,6 +1,9 @@
 abstract type AbstractOutput <: AbstractModelComponent end
 abstract type AbstractOutputVariable <: AbstractModelComponent end
 
+# CF time coordinates use hours relative to an epoch with the precision of the model clock.
+cf_time_units(origin) = "hours since " * Dates.format(origin, Dates.dateformat"yyyy-mm-dd HH:MM:SS.sss")
+
 # default number format for output
 const DEFAULT_OUTPUT_NF = Float32
 const DEFAULT_OUTPUT_INTERVAL = Hour(6)
