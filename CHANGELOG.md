@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
 - Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
 - Fixed `divergence!`, `curl!`, `∇²!` and `∇⁻²!` so that accumulating a gradient at non-unit radius preserves the existing output as expected [#1457](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1457)
 - Fix the longitude and latitude units written to NetCDF by `ParticleTracker`. [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1455)
