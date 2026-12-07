@@ -300,6 +300,25 @@ function Reactant.make_tracer(seen, @nospecialize(prev::CompiledOutput), @nospec
     return prev
 end
 
+# Neither are the output writers that store snapshots of the variables (`ArrayOutput`, `JLD2Output`):
+# their `output!` runs on the host between the compiled programs, so no compiled program needs them,
+# and traced the stored snapshots would become arguments of every compiled program (tracing also
+# fails on their `groups::Tuple{Vararg{Symbol}}` field)
+Reactant.traced_type_inner(
+    @nospecialize(T::Type{<:SpeedyWeather.AbstractVariablesOutput}), seen, @nospecialize(mode::Reactant.TraceMode),
+    @nospecialize(track_numbers::Type), @nospecialize(ndevices), @nospecialize(runtime),
+) = T
+
+function Reactant.make_tracer(
+        seen, @nospecialize(prev::SpeedyWeather.AbstractVariablesOutput), @nospecialize(path), mode; kwargs...
+    )
+    if mode == Reactant.TracedToTypes
+        push!(path, Core.Typeof(prev))
+        return nothing
+    end
+    return prev
+end
+
 # all output variables into their fields, to be compiled as one program
 function interpolate_outputs!(fields::Tuple, variables::Tuple, output, simulation)
     foreach(fields, variables) do field, variable

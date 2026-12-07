@@ -72,8 +72,8 @@ end
     SpeedyWeather.run!(sim, steps = 3)
 
     # Terrarium sub-steps each SpeedyWeather step and both clocks stay in sync
-    @test sim.variables.prognostic.land.terrarium.clock.iteration > 3
-    @test sim.variables.prognostic.land.terrarium.clock.time == sim.variables.prognostic.clock.time
+    @test sim.variables.prognostic.land.terrarium.state.clock.iteration > 3
+    @test sim.variables.prognostic.land.terrarium.state.clock.time == sim.variables.prognostic.clock.time
 
     @test all(isfinite, sim.variables.prognostic.land.soil_temperature)
     @test all(isfinite, sim.variables.prognostic.land.soil_moisture)
@@ -82,7 +82,7 @@ end
     @test all(isfinite, sim.variables.grid.pressure)
 
     # Spot-check the Terrarium state itself for NaNs in the soil column.
-    state = sim.variables.prognostic.land.terrarium
+    state = sim.variables.prognostic.land.terrarium.state
     @test all(isfinite, Terrarium.interior(state.temperature))
     @test all(isfinite, Terrarium.interior(state.saturation_water_ice))
     @test all(isfinite, Terrarium.interior(state.skin_temperature))
@@ -98,6 +98,9 @@ end
     @test haskey(land_vars, :soil_moisture_capacity)
     mask = SWTerrarium.land_mask(model.land)
     @test all(0 .< land_vars.soil_moisture_capacity[mask] .<= 1)   # porosity is a volume fraction
+    # the capacity is copied from the coupler-defined porosity Field, computed once at initialization
+    porosity = sim.variables.prognostic.land.terrarium.coupling.soil_porosity
+    @test land_vars.soil_moisture_capacity[mask] ≈ Terrarium.interior(porosity)[:, 1, 1]
     @test all(isfinite, land_vars.albedo)                           # LearnedLandAlbedo now sees real soil moisture
 end
 
@@ -113,17 +116,18 @@ end
     sim = SpeedyWeather.initialize!(model)
     nsteps = 3
     SpeedyWeather.run!(sim, steps = nsteps)
-    terrarium_clock = sim.variables.prognostic.land.terrarium.clock
+    terrarium_clock = sim.variables.prognostic.land.terrarium.state.clock
     @test terrarium_clock.iteration == nsteps
     @test terrarium_clock.time == sim.variables.prognostic.clock.time
 
-    # adapting the variables (e.g. into kernel arguments) adapts the mutable Terrarium state to a NamedTuple
-    # (Terrarium's own `adapt_structure`) and keeps everything else
+    # adapting the variables (e.g. into kernel arguments) drops the Terrarium state and coupling fields,
+    # which SpeedyWeather kernels never read, and keeps everything else
     adapted = SpeedyWeather.Adapt.adapt(Array, sim.variables)
-    @test adapted.prognostic.land.terrarium isa NamedTuple
+    @test isnothing(adapted.prognostic.land.terrarium)
+    @test sim.variables.prognostic.land.terrarium isa SWTerrarium.TerrariumVariables
     @test adapted.prognostic.land.soil_temperature == sim.variables.prognostic.land.soil_temperature
     @test adapted.grid.temperature == sim.variables.grid.temperature
-    @test sim.variables.prognostic.land.terrarium isa Terrarium.StateVariables
+    @test sim.variables.prognostic.land.terrarium.state isa Terrarium.StateVariables
 
     # a maximum sub-step `Δt` splits each SpeedyWeather step into the fewest equal sub-steps not longer than `Δt`
     @test SWTerrarium.terrarium_substeps(nothing, Millisecond(Minute(20))) == 1
@@ -182,13 +186,13 @@ end
 
     SpeedyWeather.run!(sim, steps = 3)
 
-    @test sim.variables.prognostic.land.terrarium.clock.iteration > 3
-    @test sim.variables.prognostic.land.terrarium.clock.time == sim.variables.prognostic.clock.time
+    @test sim.variables.prognostic.land.terrarium.state.clock.iteration > 3
+    @test sim.variables.prognostic.land.terrarium.state.clock.time == sim.variables.prognostic.clock.time
     @test all(isfinite, sim.variables.prognostic.land.soil_temperature)
     @test all(isfinite, sim.variables.grid.temperature)
     @test all(isfinite, sim.variables.grid.pressure)
 
-    state = sim.variables.prognostic.land.terrarium
+    state = sim.variables.prognostic.land.terrarium.state
     @test all(isfinite, Terrarium.interior(state.temperature))
 end
 

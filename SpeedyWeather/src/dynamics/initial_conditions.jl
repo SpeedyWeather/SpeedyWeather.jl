@@ -1161,20 +1161,22 @@ function initialize!(
     (; amplitude, lmin, lmax) = initial_conditions
     (; spectrum) = η
 
-    # start with matrix to have matrix indexing
-    ηm = on_architecture(η, randn(Complex{NF}, spectrum.lmax, spectrum.mmax))
+    # start with matrix to have matrix indexing, on the CPU: converting a matrix into a
+    # LowerTriangularMatrix is only implemented there (and Reactant has no complex random numbers)
+    ηm = randn(Complex{NF}, spectrum.lmax, spectrum.mmax)
 
     # zero out other wavenumbers
     ηm[1:min(lmin, spectrum.lmax), :] .= 0
     ηm[min(lmax + 2, spectrum.lmax):spectrum.lmax, :] .= 0
 
-    # convert to LowerTriangularMatrix with vector indexing
-    η = LowerTriangularMatrix(ηm, spectrum)
+    # convert to LowerTriangularMatrix with vector indexing, move its data to the architecture of η
+    η_cpu = LowerTriangularMatrix(ηm, Spectrum(spectrum, architecture = CPU()))
+    η = LowerTriangularMatrix(on_architecture(spectrum, η_cpu.data), spectrum)
 
     # scale to amplitude
+    # largest displacement as one reduction, Reactant can't compile `extrema` (a reduction to a tuple)
     η_grid = transform(η, model.spectral_transform)
-    η_min, η_max = extrema(η_grid)
-    η .*= (amplitude / max(abs(η_min), abs(η_max)))
+    η .*= (amplitude / maximum(abs, η_grid.data))
     set!(vars, model; η = η)
 
     return nothing
