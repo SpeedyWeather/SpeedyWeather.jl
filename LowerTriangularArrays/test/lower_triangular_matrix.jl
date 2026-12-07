@@ -941,6 +941,22 @@ end
     @test LowerTriangularArrays.lta_view(L, :) isa LowerTriangularArray     # this is LTA representable though!
 end
 
+@testset "LTA constructor inlined into lta_view" begin
+    # Enzyme needs this: a LowerTriangularArray returned from a constructor call is not tracked as active,
+    # so `fill!(lta_view(L, :), 0)` would be skipped in the reverse pass (wrong gradients in SpeedyWeather)
+    invoked_method(mi::Core.MethodInstance) = mi.def
+    invoked_method(ci) = ci.def.def                 # a CodeInstance on Julia ≥ 1.12
+    constructors = methods(LowerTriangularArray)
+    for (L, args) in (
+            (randn(LowerTriangularArray{ComplexF32}, 5, 5), (:,)),
+            (randn(LowerTriangularArray{ComplexF32}, 5, 5, 2), (:, :)),
+        )
+        code = only(code_typed(LowerTriangularArrays.lta_view, typeof.((L, args...))))[1].code
+        invoked = [invoked_method(stmt.args[1]) for stmt in code if Meta.isexpr(stmt, :invoke)]
+        @test !any(in(constructors), invoked)
+    end
+end
+
 @testset "truncate_extra_degree!" begin
     @testset for NF in (Float32, ComplexF64)
         @testset for nlayers in ((), (3,))

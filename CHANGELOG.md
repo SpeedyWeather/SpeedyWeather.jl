@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Honor `output_grid` when loading local files with `RingGrids.get_asset` [#1456](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1456)
+- Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
+- Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
 - Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
 - Fixed `divergence!`, `curl!`, `∇²!` and `∇⁻²!` so that accumulating a gradient at non-unit radius preserves the existing output as expected [#1457](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1457)
 - Fix the longitude and latitude units written to NetCDF by `ParticleTracker`. [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1455)
