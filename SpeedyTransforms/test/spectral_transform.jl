@@ -440,6 +440,14 @@ end
     @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
     @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = 1)
 
+    # the zonal-mean shift of the truncated DFT (`dft_shift`, tested on Reactant) is stored, unused on the CPU
+    @test S.dft_shift == false && isempty(S.dft_shift_weights)
+    S_shift = SpectralTransform(spectrum; dft_shift = true)
+    @test S_shift.dft_shift && length(S_shift.dft_shift_weights) == RingGrids.get_nlat(S.grid)
+    @test all(S_shift.dft_shift_weights .> 0)
+    field = rand(Float32, S.grid)
+    @test transform(field, S_shift) == transform(field, S)
+
     # the number of bands that Reactant uses by default grows with the truncation
     (; DEFAULT_BANDS, DEFAULT_BANDS_ABOVE, default_bands) = SpeedyTransforms
     @test default_bands(spectrum) == 1

@@ -563,6 +563,23 @@ layers transforms at once) takes, with the kernels without bands and with the de
 | T512       | 27.9 ms       | 15.1 ms  | 15.1 ms                         | 2.3 ms                     |
 | T1024      | 149.8 ms      | 44.0 ms  | 116.3 ms                        | 10.6 ms                    |
 
+### Accuracy of the zonal mean
+
+The matrix products accumulate the sum of a ring (its zonal mean, the order ``m = 0``) sequentially in
+Float32, with 10 to 30 times the rounding error of an FFT, whose butterflies add pairwise. That error is
+white in the degree ``l``, larger than the true zonal-mean coefficients of a smooth field at high degrees,
+and enters the tendencies anew at every time step: in the Jablonowski-Williamson baroclinic wave at T256
+the zonal mean of the lowest layer drifted from the CPU by an order of magnitude more than on the other
+backends. With `dft_shift = true` the forward transform first subtracts a shift from every ring (half the
+sum of the ring's first east-west pair from both points of every pair, or the first point without the
+symmetry) and adds it back to ``m = 0`` in Float64. Any per-ring shift cancels exactly, so the products only
+accumulate small residuals, and the zonal mean is as accurate as with an FFT (the orders ``m > 0`` even
+more so). It costs 2-4% of the forward transform, the inverse is unchanged; off by default.
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; dft_shift = true)
+```
+
 The gain grows with the resolution and with the number of layers; for a single layer the bands are as fast
 as the kernels. Below T128 the three kernel launches of the bands cost more than the one launch without
 them (6% of the transform at T32), hence the default of no bands there. With the Legendre transform in

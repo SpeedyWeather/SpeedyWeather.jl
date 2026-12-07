@@ -43,6 +43,11 @@ import SpeedyTransforms: dense_position, dense_lhalf, band_indices     # layouts
 #      "FOURIER AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS";
 #    - one per direction over all rings zero-padded to the longest (`dft_bands = 0`, for grids with an odd
 #      number of longitudes on a ring), see "FOURIER AS TRUNCATED DFT".
+#    With `dft_shift` of the `SpectralTransform` both subtract a per-ring shift from the grid points before
+#    the product and add it back to the zonal mean (m = 0): the product accumulates the ring sums sequentially
+#    in Float32, with 10-30 times the rounding error of an FFT's pairwise butterflies, which drifts the zonal
+#    mean of a model; shifted, it only accumulates small residuals, and any per-ring shift cancels exactly
+#    (see docs/dev/2026-12/2026-12-04-reactant-zonal-difference.md).
 #  - Legendre: `dot_general`s batched over the parity (even or odd degree l-m, which gives the
 #    north/south symmetry) and the order m, two ways (`legendre_bands` of the `SpectralTransform`):
 #    - in bands of orders (`legendre_bands > 0`, the default), one per band and direction, see "LEGENDRE
@@ -447,10 +452,19 @@ function dft_fourier_forward(data, S::ReactantSpectralTransform)
     gather, _ = ring_indices(S)
     padded = cat(data, zeros(eltype(data), 1, K); dims = 1)                 # zero row for the padding
     rings = reshape(padded[gather, :], nlon_max, nlat_half, 2, K)
+    if S.dft_shift      # the first point of every ring (and hemisphere) off all its points, see `bands_fourier_forward`
+        shift = reshape(padded[gather[1:nlon_max:end], :], 1, nlat_half, 2, K)
+        rings = rings .- shift
+    end
     matrix = reshape(S.fourier_matrix_forward, 2mmax, nlon_max, nlat_half)
 
     # W[r, i, j] * rings[i, j, h, k] summed over the longitudes i -> [j, r, h, k]
     spectra = dot_product(matrix, rings, S; batching_dimensions = ([3], [2]), contracting_dimensions = ([2], [1]))
+    if S.dft_shift      # the shift back into the real part of m = 0 (the first row): times the ring's points times its weight
+        row_sums = reshape([S.nlons[j] * S.dft_shift_weights[j] for j in 1:nlat_half], nlat_half, 1, 1, 1)
+        correction = eltype(data).(reshape(Float64.(shift), nlat_half, 1, 2, K) .* row_sums)       # (ring, 1, north/south, K)
+        spectra = cat(spectra[:, 1:1, :, :] .+ correction, spectra[:, 2:end, :, :]; dims = 2)
+    end
     return reshape(spectra, nlat_half, mmax, 2, 2, K)
 end
 
@@ -628,14 +642,38 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
         first_point, second_point = band_gather_indices(S, band)
         first_values = reshape(padded[first_point, :], band.npairs, nrings, 2, K)
         second_values = reshape(padded[second_point, :], band.npairs, nrings, 2, K)
+        if S.dft_shift
+            # half the sum of the first pair of every ring (one value per ring, hemisphere and field, gathered on
+            # its own) off both points: the sums become small residuals, the differences stay, and the pairs keep
+            # the form `concat(add, subtract)` that XLA fuses with the gathers into one kernel (a shift of the sums
+            # alone is rewritten into a subtraction of two concatenations, a kernel 50 % slower)
+            shift = reshape(padded[first_point[1:band.npairs:end], :] .+ padded[second_point[1:band.npairs:end], :], 1, nrings, 2, K)
+            half_shift = shift ./ 2
+            first_values = first_values .- half_shift
+            second_values = second_values .- half_shift
+        end
         pairs = stack_pair(first_values .+ second_values, first_values .- second_values, 3)    # (pair, ring, cosines/sines, north/south, K)
         matrix = reshape(forward[b], band.N_orders, band.npairs, nrings, 2)
         # W[m, p, j, q] * pairs[p, j, q, h, k] summed over the pairs p -> [j, q, m, h, k]
         sums = dot_product(matrix, pairs, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
-        if band.N_orders < mmax                                  # zero beyond the orders of the band
-            sums = cat(sums, zeros(eltype(sums), nrings, 2, mmax - band.N_orders, 2, K); dims = 3)
+        if S.dft_shift
+            # the shift back into m = 0: times the row sum of the m = 0 cosine row (the ring's pairs times its
+            # weight, a host constant), in Float64 and rounded once
+            row_sums = reshape([(S.nlons[j] ÷ 2) * S.dft_shift_weights[j] for j in band.rings], nrings, 1, 1, 1)
+            correction = eltype(data).(reshape(Float64.(shift), nrings, 1, 2, K) .* row_sums)       # (ring, 1, north/south, K)
+            cosines = cat(sums[:, 1, 1:1, :, :] .+ correction, sums[:, 1, 2:end, :, :]; dims = 2)   # (ring, order, north/south, K)
+            sines = sums[:, 2, :, :, :]
+            if band.N_orders < mmax                              # zero beyond the orders of the band
+                cosines = cat(cosines, zeros(eltype(cosines), nrings, mmax - band.N_orders, 2, K); dims = 2)
+                sines = cat(sines, zeros(eltype(sines), nrings, mmax - band.N_orders, 2, K); dims = 2)
+            end
+            push!(cosine_sums, cosines); push!(sine_sums, sines)
+        else
+            if band.N_orders < mmax                              # zero beyond the orders of the band
+                sums = cat(sums, zeros(eltype(sums), nrings, 2, mmax - band.N_orders, 2, K); dims = 3)
+            end
+            push!(cosine_sums, sums[:, 1, :, :, :]); push!(sine_sums, sums[:, 2, :, :, :])
         end
-        push!(cosine_sums, sums[:, 1, :, :, :]); push!(sine_sums, sums[:, 2, :, :, :])
     end
     cosine_sums, sine_sums = cat(cosine_sums...; dims = 1), cat(sine_sums...; dims = 1)     # (nlat_half, mmax, north/south, K)
 

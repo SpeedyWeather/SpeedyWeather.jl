@@ -141,6 +141,17 @@ struct SpectralTransform{
     # transform are in the highest precision, with `false` in the default of the device. Unused on other
     # architectures.
     full_precision::Bool
+
+    # ZONAL-MEAN SHIFT OF THE TRUNCATED DFT on Reactant, see SpeedyTransformsReactantExt: the matrix products
+    # accumulate the sum of a ring (its zonal mean, the order m = 0) sequentially in Float32, with 10-30 times the
+    # rounding error of an FFT, enough to drift the zonal mean of a model (docs/dev/2026-12/2026-12-04-reactant-
+    # zonal-difference.md). With `true` the forward transform subtracts a per-ring shift (half the sum of the
+    # first east-west pair from both points of every pair, or the first point without the symmetry) from the grid
+    # points, so that the products only accumulate small residuals, and adds it back to m = 0 in Float64 with
+    # `dft_shift_weights`: the solid angle of every ring rounded to `NF`, as the matrices have it (empty with
+    # `false`). A few percent of the forward transform; unused on other architectures.
+    dft_shift::Bool
+    dft_shift_weights::Vector{Float64}
 end
 
 # eltype of a transform is the number format used within
@@ -215,7 +226,9 @@ $(TYPEDSIGNATURES)
 Generator function for a SpectralTransform struct. With `NF` the number format,
 `Grid` the grid type `<:AbstractGrid` and spectral truncation `lmax, mmax` this function sets up
 necessary constants for the spetral transform. Also plans the Fourier transforms, retrieves the colatitudes,
-and preallocates the Legendre polynomials and quadrature weights."""
+and preallocates the Legendre polynomials and quadrature weights. On Reactant the Fourier transform is a
+truncated DFT in `dft_bands` bands of rings; `dft_shift = true` makes its zonal mean as accurate as an FFT's
+(see the struct)."""
 function SpectralTransform(
         spectrum::AbstractSpectrum,                     # Spectral truncation
         grid::AbstractGrid;                             # grid used and resolution, e.g. FullGaussianGrid
@@ -227,6 +240,7 @@ function SpectralTransform(
         dft_bands::Integer = default_dft_bands(spectrum.architecture, spectrum, grid),                  # bands of latitude rings of the symmetric truncated DFT, 0: all rings padded to the longest (Reactant only)
         legendre_bands::Integer = default_legendre_bands(spectrum.architecture, spectrum),              # bands of orders of the Legendre transform as batched matrix products, 0: without bands
         full_precision::Bool = true,            # matrix products in the highest precision instead of the default of the device (Reactant only)
+        dft_shift::Bool = false,                # per-ring shift before the truncated DFT for an accurate zonal mean (Reactant only)
     )
     dft_bands > 0 && !(spectrum.architecture isa ReactantDevice) &&
         throw(ArgumentError("dft_bands > 0 (the Fourier transform as truncated DFT) is only implemented for ReactantDevice, not $(spectrum.architecture)."))
@@ -302,6 +316,9 @@ function SpectralTransform(
     # and sum up to 2 over all latitudes as ∫sin(θ)dθ = 2 over 0...π.
     # Δϕ = 2π/nlon is the azimuth every grid point covers
     solid_angles = get_solid_angles(grid)
+
+    # the solid angles rounded to NF, as the matrices of the truncated DFT have them, for the shift of `dft_shift`
+    dft_shift_weights = dft_shift ? Float64.(NF.(solid_angles)) : Float64[]
 
     # FOURIER TRANSFORM AS TRUNCATED DFT ON REACTANT, see the struct fields, empty elsewhere
     # (and with the DFT in bands of latitude rings, which has its own matrices)
@@ -445,6 +462,7 @@ function SpectralTransform(
         dft_band_matrices,
         legendre_band_matrices_,
         full_precision,
+        dft_shift, dft_shift_weights,
     )
 end
 

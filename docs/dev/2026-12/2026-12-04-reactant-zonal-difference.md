@@ -1,6 +1,6 @@
 # Zonal-mean difference of Reactant GPU to the CPU in the Jablonowski-Williamson test
 
-> Status: **cause identified**. Reactant's truncated-DFT matrix products accumulate the ring sums (the zonal-mean Fourier coefficient, up to 784 terms of equal sign) sequentially in Float32, with 30x the rounding error of an FFT's pairwise butterflies. That white noise in all zonal-mean spectral coefficients is 10x larger than the true high-degree zonal-mean coefficients of the smooth JW fields, is re-injected in every tendency every time step, and drives the persistent zonal-mean drift. Confirmed by measurement on all three backends and by a CPU emulation that reproduces the measured error levels; the orography, the initialisation constants and the initial state are ruled out by substitution. Fix candidates emulated: subtracting a tree-reduced ring mean before the DFT, or Float64 accumulation, both restore FFT accuracy.
+> Status: **completed as an investigation; the fix is an override, not yet in the repository**. Cause identified and the fix found and validated: subtracting half the ring's first pair sum from both points of every east-west pair before the truncated-DFT product and adding it back to m = 0 (`shift_host`) gives Reactant the CPU's zonal-mean accuracy, removes the model-level drift, and costs +3 % (T256) / +2 % (T512) of the forward transform on the H100 (+4 % / +1.4 % on the A40; +0.9 % of a time step), the inverse transform and the GEMM untouched; the single-subtraction form is free on the A40 but +8 % at T256 on the H100. Not slower than the baseline was the goal; this is the closest of nine variants, the rest of the gap sits in one fused kernel. Reactant's truncated-DFT matrix products accumulate the ring sums (the zonal-mean Fourier coefficient, up to 784 terms of equal sign) sequentially in Float32, with 30x the rounding error of an FFT's pairwise butterflies. That white noise in all zonal-mean spectral coefficients is 10x larger than the true high-degree zonal-mean coefficients of the smooth JW fields, is re-injected in every tendency every time step, and drives the persistent zonal-mean drift. Confirmed by measurement on all three backends and by a CPU emulation that reproduces the measured error levels; the orography, the initialisation constants and the initial state are ruled out by substitution. Fix candidates emulated: subtracting a tree-reduced ring mean before the DFT, or Float64 accumulation, both restore FFT accuracy. Candidate (a), as an override of the Reactant extension's `bands_fourier_forward`, brings the one-day zonal-mean difference of the T256L24 JW run from 15x CUDA's to 0.7x CUDA's (vorticity, lowest layer) with the eddy part unchanged.
 
 Date of initial draft: 2026-12-04
 
@@ -27,6 +27,18 @@ Base revision: dbdf82d91 (branch `mg/verification`)
 > on the initialisation constants and the step-1 tendencies. Scripts of this investigation are in the work directory
 > `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/` (`step_experiment/`, `orography_perturbation/`,
 > `analysis_scripts/`).
+>
+> 2026-12-05 00:30: fix (a) validated at the model level (one-day run with the override, compared with the CPU, CUDA
+> and Reactant as is); the stage-1 comparison extended to the transformed products, which shows the kinetic energy
+> carrying the zonal-mean noise and the Laplacian of the divergence tendency amplifying it; the transform timing
+> redone with a device synchronisation after the first measurement turned out to be dominated by the host read used
+> to wait for the device (identical 95 ms at T256 and T512).
+>
+> 2026-12-05 afternoon to 2026-12-07: the Float64 fix measured 53 % slower at T256; variants (`FOURIER_FIX` in
+> `fourier_fix_reactant.jl`) measured for accuracy and time; XLA's optimized HLO compared to find the cost (a
+> concatenate rewrite by the optimizer); the half-shift and finally the single-subtraction variant `shift_one`
+> found within noise of the baseline on the A40; model-level runs with `shift_host` and `shift_one`; H100 timing of
+> the variants (jobs 3835604, 3866203). Status set to completed as an investigation.
 
 ## Problem description
 
@@ -269,10 +281,142 @@ With the fix Reactant's zonal-mean error is at or below the CPU's in every band,
 the CPU's (the residuals of a nearly zonal ring are small, so the whole product rounds less). The reduction and the
 subtraction are elementwise, memory-bound work on an array the transform materialises anyway.
 
+Model level (`step_experiment.jl reactant-gpu --fix --name reactant-gpu-fix`, the one-day JW run of the step-level
+experiment with the override, `step_analysis.jl cpu <variant> 1,289`): difference to the CPU of the spectral
+prognostic variables in the lowest layer, zonal-mean (m = 0) and eddy (m > 0) parts, each relative to the rms of the
+CPU's coefficients of the same part, after the first step and after one day (step 289):
+
+| variable, lowest layer | step | m=0: Reactant as is | CUDA | **Reactant with fix** | m>0: as is | CUDA | **fix** |
+|---|---|---|---|---|---|---|---|
+| vorticity | 1 | 1.5e-6 | 3.5e-7 | **2.5e-7** | 9.5e-6 | 8.0e-6 | **9.1e-6** |
+| vorticity | 289 | 1.3e-2 | 9.1e-4 | **6.7e-4** | 2.8e-2 | 1.6e-2 | **1.7e-2** |
+| divergence | 1 | 4.2 | 5.0e-1 | **4.4e-1** | 2.6e-3 | 3.3e-3 | **2.4e-3** |
+| divergence | 289 | 2.0 | 1.1e-1 | **7.1e-2** | 1.8e-1 | 8.1e-2 | **7.2e-2** |
+| temperature | 1 | 1.8e-6 | 1.8e-7 | **1.7e-7** | 3.5e-2 | 3.1e-2 | **2.2e-2** |
+| temperature | 289 | 1.7e-6 | 1.7e-7 | **1.8e-7** | 3.3e-3 | 1.8e-3 | **2.9e-3** |
+| surface pressure | 289 | 1.3e-7 | 3.4e-8 | **2.6e-8** | 5.2e-3 | 3.0e-3 | **4.6e-3** |
+
+(The zonal-mean divergence of the JW state is nearly zero, hence the large relative numbers in that row.) With the
+fix the zonal-mean difference of Reactant is at or below CUDA's in every variable, after the first step and after
+one day: the absolute zonal-mean vorticity difference after one day drops from 4.4e-2 to 2.2e-3 (CUDA 3.0e-3), its
+share of the total difference from 100 % to 62 % (CUDA 78 %), and its spectrum is no longer concentrated at high
+degrees. The eddy differences are unchanged within the spread of the backends. The persistent zonal-mean drift of
+the verification runs is therefore fully explained by the zonal-mean rounding noise of the truncated DFT.
+
 Performance (required: the transform must not get slower): `transform_timing.jl` times the compiled grid→spectral
 and spectral→grid transforms at T256 and T512 with K = 217 fields (the batched transform of a 24-layer model) and
-one compiled `time_step!` of the JW T256L24 model, baseline against fix, two runs each, alone on the login node's
-A40; results below once measured. The paper's H100 numbers need a cluster job.
+one compiled `time_step!` of the JW T256L24 model, baseline against fix, alone on the login node's A40, median of
+20 blocks of 10 calls with `Reactant.synchronize` on the output after every call (a first measurement that waited
+with a host read of one element was invalid: the read cost 90 ms per call, the same 95 ms came out at T256 and T512).
+
+| A40, K = 217 fields | baseline | fix, Float64 mean | change |
+|---|---|---|---|
+| T256 grid→spectral | 6.87 ms | 10.52 ms | **+53 %** |
+| T256 spectral→grid | 12.46 ms | 12.45 ms | 0 (unchanged code) |
+| T512 grid→spectral | 43.17 ms | 54.52 ms | **+26 %** |
+| T512 spectral→grid | 58.43 ms | 58.45 ms | 0 |
+| JW T256L24 `time_step!` | 21.6 ms | 24.0 ms | +11 % (the synchronisation does not always cover the whole step: minimum 0.6 ms) |
+
+The minimum and the median agree to 0.1 % for the transforms (a second baseline run reproduced 6.871 and 43.167 ms),
+so the slowdown is real and far outside the noise: **the Float64 variant fails the requirement.** Variants of the
+same idea (`fourier_fix_reactant.jl`, selected with `FOURIER_FIX`), accuracy from `transform_m0_noise.jl --fix`
+(the JW temperature, zonal-mean error rms per degree band against the Float64 reference, and the m > 0 error) and
+time from `transform_timing.jl --fix --no-jw` (grid→spectral, K = 217, A40; the inverse is untouched):
+
+| variant | what | m=0 error, l 0-31 / 32-127 / 128-191 / 192-256 | m>0 | T256 | T512 |
+|---|---|---|---|---|---|
+| CPU (FFTW) | | 3.7e-5 / 4.6e-6 / 3.6e-6 / 4.7e-6 | 2.4e-7 | | |
+| Reactant as is | sequential Float32 ring sums | 1.3e-4 / 1.2e-4 / 1.2e-4 / 1.1e-4 | 2.8e-7 | 6.87 ms | 43.17 ms |
+| `float64` | Float64 ring mean subtracted, Float64 add-back | 3.7e-5 / 4.1e-6 / 2.3e-6 / 2.3e-6 | 6.6e-8 | 10.52 (+53 %) | 54.52 (+26 %) |
+| `float32mean` | Float32 ring mean, add-back in Float64 with the row sum of the matrix | 3.6e-5 / 4.2e-6 / 2.2e-6 / 2.3e-6 | 6.6e-8 | 10.45 (+52 %) | 54.55 (+26 %) |
+| `tree_m0` | no subtraction, m = 0 replaced by weight × XLA tree reduction of the ring | 4.6e-5 / 5.5e-6 / 4.4e-6 / 4.6e-6 | 2.8e-7 | 7.30 (+6 %) | 47.08 (+9 %) |
+| `shift1` | the ring's first pair sum subtracted (a tiny gather, fuses), add-back in Float64, one concat | 3.7e-5 / 4.5e-6 / 2.0e-6 / 2.2e-6 | 6.6e-8 | 10.05 (+46 %) | 52.71 (+22 %) |
+| `aug` | the shift added back by the product: an extra matrix column (row sum) and an extra gathered slot (the shift) | 3.9e-5 / 4.3e-6 / 3.4e-6 / 2.5e-6 | 6.6e-8 | 13.10 (+91 %) | 75.96 (+76 %) |
+| **`shift_half`** | half the first pair sum subtracted from both gathered points, `concat(x + y, x - y)` kept, add-back in Float64 | **3.7e-5 / 4.3e-6 / 2.1e-6 / 2.1e-6** | **1e-13** | **7.16 (+4.1 %)** | **43.81 (+1.5 %)** |
+| `shift_host` | `shift_half` with the row sums as host constants (17 fused kernels, as the baseline) | same | same | 7.13 (+4.1 %) | 43.73 (+1.4 %) |
+| **`shift_one`** | the whole shift subtracted from the first point only, `concat((g1 - s) + g2, g1 - g2)`, host row sums | **same** (bitwise, except vorticity at 1e-10) | **same** | **6.92 (+0.5 %)** | **43.73 (+1.2 %)** |
+| `shift_nocorr` | `shift_one` without the add-back (wrong; timing probe) | | | 6.91 | 43.81 |
+
+`shift1` settles where the cost sits: no reduction at all, one gathered value per ring subtracted, and still +46 %.
+`aug` is accurate too (the product does add its slot last) but slower still: its contraction length 393 is no longer
+a multiple of the GEMM's tile. XLA's optimized HLO (`hlo_dump.jl` with `--xla_dump_to`, `hlo/baseline`,
+`hlo/shift1`) shows what `shift1` pays for: in both, each band's operand is formed by one fused kernel (two gathers,
+sum and difference, concatenation) and multiplied by the same Triton GEMM fusion, with no additional large array.
+But the optimizer rewrote the baseline's `concat(g1 + g2, g1 - g2)` with the shift, `concat(g1 + g2 - s, g1 - g2)`,
+into `concat(g1 + g2, g1) - concat(broadcast(s), g2)`: a subtract-rooted loop fusion with two concatenates and a
+broadcast inside instead of XLA's concatenate emitter, and that kernel is 3 ms slower. The cost is an optimizer
+artefact, not inherent to the shift. Hence one more variant, `shift_half`: half the shift subtracted from both
+gathered points before the sum and the difference, `x = g1 - s/2`, `y = g2 - s/2`, `concat(x + y, x - y)`, which keeps
+the baseline's pattern (an add and a subtract under the concatenate, which the rewrite does not touch); the
+difference `x - y` equals `g1 - g2` up to rounding, exactly where the residuals are small. It works: the optimized
+HLO of `shift_half` (`hlo/shift_half`) has the same concatenate-rooted operand fusions as the baseline, the
+zonal-mean error is the CPU's, and the m > 0 error all but vanishes (1e-13 instead of 2.8e-7: the products of the
+small residuals round far less). The forward transform costs 7.16 instead of 6.87 ms at T256 (+4.1 %) and 43.81
+instead of 43.17 ms at T512 (+1.5 %); the inverse is unchanged, so the pair of transforms is +1.5 % and +0.6 %. The
+remaining 0.3 ms: the baseline runs 17 fused kernels, `shift_half` 21, the four extra ones the tiny reductions of
+the row sums from the (traced) matrix, plus the two gathers of the shift and the extra subtractions inside the big
+fusions. `shift_host` takes the row sums as host constants instead (the ring's pairs times its solid angle, from the grid
+type: `get_solid_angles(S.grid)` is traced inside the compiled transform, and `eltype(data)` is the traced number
+type there, so the plain format has to come from the transform's type parameter). That removes the four kernels
+(17 fused kernels, as the baseline) but not the time: 7.13 ms at T256 (+4.1 %, baseline 6.85 in the same session)
+and 43.73 at T512 (+1.4 %). The remaining 0.3 ms (T256) / 0.6 ms (T512) are inside the two big fusions: the operand
+kernel now reads the broadcast shift and subtracts twice per pair, the final kernel adds the correction. Two probes
+(`shift_one`: the whole shift subtracted from the first point only, one subtraction per pair and the differences
+bit-identical to the baseline; `shift_nocorr`: the same without the add-back, wrong but a timing probe) settle it:
+the add-back costs nothing (`shift_nocorr` = `shift_one`), the second subtraction of the half-shift did. `shift_one`
+is within the run-to-run spread of the baseline at T256 (6.92 against 6.85-6.88 ms, +0.5 %) and +0.5 ms at T512
+(+1.2 %); its coefficients are bitwise those of `shift_half` for temperature, u and orography and differ by 1e-10
+for vorticity (the subtractions are exact for these data). On the H100, however, `shift_one` is the slower form
+(next table), so the recommendation below is the half-shift.
+
+Model level with `shift_host` (`results/reactant-gpu-shift_host`, one day, difference to the CPU, lowest layer,
+relative to the CPU's rms of the same coefficients): vorticity m = 0 7.0e-4 (as is 1.3e-2, CUDA 9.1e-4, Float64
+variant 6.7e-4), m > 0 1.7e-2 (as is 2.8e-2, CUDA 1.6e-2); divergence m = 0 7.2e-2 (as is 2.0, CUDA 1.1e-1);
+temperature m = 0 1.8e-7 (as is 1.7e-6, CUDA 1.7e-7); surface pressure m = 0 2.8e-8 (as is 1.3e-7, CUDA 3.4e-8). The
+cheap variant removes the zonal-mean drift exactly as the Float64 one did: Reactant's zonal-mean difference is at
+or below CUDA's in every variable. The same holds for `shift_one` (`results/reactant-gpu-shift_one`, step 289,
+lowest layer): vorticity m = 0 6.3e-4 relative (absolute 2.1e-3 against CUDA's 3.0e-3 and 4.4e-2 as is), m > 0
+1.7e-2; divergence m = 0 8.5e-2; temperature m = 0 1.8e-7; surface pressure m = 0 2.8e-8; after the first step the
+numbers are those of `shift_host` to three digits. On the H100 (jobs 3835604 and 3866203, `submit_timing_h100.sh`, two runs each, K = 217; the baseline of the second
+job was 1.645 / 1.650 ms at T256 and 9.108 / 9.167 ms at T512, the percentages are against the baseline of the same job):
+
+| H100 | baseline | `shift_half` | `shift_host` | `shift_one` |
+|---|---|---|---|---|
+| T256 grid→spectral | 1.651 / 1.652 ms | 1.712 / 1.709 (+3.6 %) | 1.702 / 1.702 and 1.701 / 1.694 (+3.1 %) | 1.788 / 1.780 (**+8.3 %**) |
+| T256 spectral→grid | 1.897 / 1.900 | 1.900 / 1.896 | 1.899 / 1.897 | 1.900 / 1.894 |
+| T512 grid→spectral | 9.206 / 9.211 | 9.413 / 9.407 (+2.2 %) | 9.390 / 9.394 and 9.346 / 9.334 (+2.1 %) | 9.299 / 9.286 (+1.7 %) |
+| T512 spectral→grid | 14.311 / 14.313 | 14.315 / 14.308 | 14.314 / 14.316 | 14.208 / 14.197 |
+| JW T256L24 `time_step!` | 4.01 / 4.00 | 4.05 / 4.05 (+1 %) | 4.04 / 4.04 (+0.9 %) | 4.17 / 4.16 (+4 %) |
+
+(The time step's synchronisation does not always cover the whole step, minimum 0.5 ms, so its median is a rough
+figure.) The cheapest form depends on the GPU: on the A40 the single subtraction (`shift_one`) is within noise of
+the baseline at T256, on the H100 it is the slowest of the three there (+8 %, and +4 % on the time step), while the
+half-shift (`shift_host`) costs +3 % at T256 and +2 % at T512 on the H100 and +0.9 % on the time step. The two forms
+differ only in which fused kernel XLA emits for the operand; neither reaches the baseline on the H100. **For the
+repository the half-shift form (`shift_host`) is the one to implement**: the same accuracy, and the smaller and more
+uniform cost on the paper's GPU (+3 % / +2 % of the forward transform, +1.5 % / +1 % of the pair of transforms,
++0.9 % of a T256L24 time step, within that measurement's noise). What remains between it and the baseline is the
+broadcast shift read and the two subtractions inside the operand kernel; a dump of the H100's optimized HLO
+(`hlo_dump.jl` in a job) would show why the single-subtraction kernel is slower there, if that last percent matters.
+Three things follow. The mean's own precision is irrelevant (`float32mean` has `float64`'s accuracy): any per-ring
+shift cancels exactly, only the add-back's row sum has to be accurate, which is what the earlier Float32 attempt got
+wrong (its row sum was reduced by XLA in Float32). The cost of the mean variants is not the arithmetic but the
+reduction *before* the product: the stacked pairs can only be formed once the ring means exist, so the fused
+gather-add-stack kernel splits and the gathered field is materialised and read again. And `tree_m0` restores the
+CPU's accuracy (its m > 0 error stays that of the unchanged product) for one extra reduction and one concatenation,
++6-9 %: better, not free. Two more variants are under test:
+
+- `shift1`: subtract the ring's *first* pair sum instead of its mean (a gather of one value per ring and field, so
+  the subtraction fuses into the kernel that forms the pairs), add it back in Float64 as shift × row sum, one
+  concatenation. For a smooth field the residuals are of the size of the variation along the ring, as with the mean.
+- `aug`: the same shift, added back by the matrix product itself: the forward matrix of every band gets one extra
+  "pair" column (the row sum at m = 0, zeros elsewhere) and the gathered pairs one extra slot holding the shift
+  (a mask keeps the slot unshifted): no reduction, no concatenation, no extra pass; the product contracts 393
+  instead of 392 terms. It relies on the slot being accumulated last (the product's k-loop runs in order; the
+  accuracy test shows whether it does).
+
+The paper's H100 numbers need a cluster job (`submit_timing_h100.sh`, gpupreempt), to be run with the variant that
+passes.
 
 ### Stage-by-stage comparison of one time step: the explicit dynamics carry it
 
@@ -294,8 +438,18 @@ only reshape it. Inside stage 1 the grid-space explicit tendencies agree to roun
 the v tendency 5e-8 of its rms, of the temperature tendency 2e-8), the vorticity and temperature tendencies in
 spectral space agree to 5e-2 of their tiny zonal-mean part, and the spectral divergence tendency does not: the
 difference arises in the grid→spectral transform of the explicit tendencies and the spectral operators applied
-to them, consistent with the transform measurement above. (A run that also stores the batched transform's
-output before the spectral operators is in progress, to see the transformed v tendency itself.)
+to them, consistent with the transform measurement above. The transformed products stored in stage 1 show which term: the spectral kinetic energy (transformed from the
+grid for the divergence tendency) differs in its zonal mean by 1.2e-1 in the top layer, where the JW jet makes it
+largest (4e-7 of its zonal-mean rms, 57 % of the difference at l ≥ 128, where the CPU's coefficients are tiny), and
+by 4.5e-4 in the lowest layer. The divergence tendency contains −∇²(kinetic energy + geopotential), and the Laplacian
+multiplies a coefficient of degree l by l(l+1): white zonal-mean noise of 1.2e-1 becomes up to 1.2e-1 × 257 × 258
+≈ 8e3 near the truncation, the size of the measured 3.4e3 zonal-mean difference of the top-layer divergence tendency
+(0.4 of that in the lowest layer, where the kinetic energy is 600x smaller and the measured difference 13). The uT
+and vT products of the temperature advection differ by 1e-6 of their zonal-mean rms and the temperature and
+vorticity tendencies, which involve no Laplacian of a transformed product, only in their tiny zonal-mean parts. The
+Laplacian of the transformed kinetic energy is thus the amplifier that turns the transform's zonal-mean rounding
+noise into a 15x zonal-mean divergence-tendency difference, in the top layer most. (The stage snapshots do not hold
+the fused transform buffers; the kinetic energy is stored as its own spectral array.)
 
 ### Step-level experiment (done, findings above)
 

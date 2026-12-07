@@ -334,3 +334,62 @@ end
     S = SpectralTransform(SpectralGrid(; architecture = ReactantDevice(), truncation = TRUNCATION, Grid = FullGaussianGrid); dft_bands = 4)
     @test length(S.dft_bands.bands) == 1
 end
+
+# The zonal-mean shift of the truncated DFT (`dft_shift`): a per-ring shift subtracted before the matrix product and
+# added back to m = 0, so that the product doesn't accumulate the ring sums sequentially in Float32. With and without
+# the east-west symmetry, on a grid of north/south pairs and one with a lone equator ring. A field constant along
+# every ring has residuals of exactly zero after the shift, so all its coefficients of order m > 0 are exactly zero.
+@testset "SpectralTransform on Reactant with the zonal-mean shift, $layout" for (layout, keywords) in pairs(
+        (bands = (; dft_shift = true), dense = (; dft_bands = 0, dft_shift = true))
+    )
+    arch = ReactantDevice()
+    nlayers = 2
+    relative_error(a, b) = maximum(abs, Array(a) - Array(b)) / maximum(abs, Array(b))
+    for Grid in (OctahedralGaussianGrid,)
+        spectral_grid = SpectralGrid(; architecture = arch, truncation = TRUNCATION, nlayers, Grid)
+        spectral_grid_cpu = SpectralGrid(; truncation = TRUNCATION, nlayers, Grid)
+        S = SpectralTransform(spectral_grid; keywords...)
+        S_cpu = SpectralTransform(spectral_grid_cpu)
+        @test S.dft_shift
+        @test !SpectralTransform(spectral_grid).dft_shift          # off by default
+        @test length(S.dft_shift_weights) == SpeedyWeather.RingGrids.get_nlat(spectral_grid.grid)
+        @test all(S.dft_shift_weights .> 0)
+        @test occursin("zonal-mean shift", sprint(show, S))
+        @test (layout == :dense) == isnothing(S.dft_bands)
+
+        # the transform without the shift up to rounding, in both directions, eagerly and compiled
+        field_cpu = rand(Float32, spectral_grid_cpu.grid, nlayers)
+        coeffs_cpu = transform(field_cpu, S_cpu)
+        field_back_cpu = transform(coeffs_cpu, S_cpu; unscale_coslat = true)
+        field = on_architecture(arch, field_cpu)
+        coeffs = transform(field, S)
+        field_back = transform(coeffs, S; unscale_coslat = true)
+        @test relative_error(coeffs.data, coeffs_cpu.data) < 1.0e-5
+        @test relative_error(field_back.data, field_back_cpu.data) < 1.0e-5
+
+        coeffs2 = zeros(ComplexF32, spectral_grid.spectrum, nlayers)
+        field2 = zeros(Float32, spectral_grid.grid, nlayers)
+        function shifted_roundtrip!(coeffs, field_out, field_in, S)
+            transform!(coeffs, field_in, S)
+            transform!(field_out, coeffs, S; unscale_coslat = true)
+            return nothing
+        end
+        compiled_roundtrip! = @compile compile_options = SpeedyWeather.reactant_compile_options() shifted_roundtrip!(coeffs2, field2, field, S)
+        compiled_roundtrip!(coeffs2, field2, field, S)
+        @test relative_error(coeffs2.data, coeffs_cpu.data) < 1.0e-5
+        @test relative_error(field2.data, field_back_cpu.data) < 1.0e-5
+
+        # a field constant along every ring: zero residuals, all coefficients of the orders m > 0 exactly zero,
+        # the zonal mean (the first `lmax` coefficients, order m = 0) that of the CPU up to rounding
+        zonal_cpu = zeros(Float32, spectral_grid_cpu.grid, nlayers)
+        latd = SpeedyWeather.RingGrids.get_latd(spectral_grid_cpu.grid)
+        for (j, ring) in enumerate(SpeedyWeather.RingGrids.eachring(spectral_grid_cpu.grid)), k in 1:nlayers
+            zonal_cpu.data[ring, k] .= 250 + 30 * cosd(latd[j]) + k
+        end
+        zonal_coeffs = Array(transform(on_architecture(arch, zonal_cpu), S).data)
+        zonal_coeffs_cpu = transform(zonal_cpu, S_cpu).data
+        (; lmax) = spectral_grid.spectrum
+        @test all(iszero, zonal_coeffs[(lmax + 1):end, :])
+        @test relative_error(zonal_coeffs[1:lmax, :], zonal_coeffs_cpu[1:lmax, :]) < 1.0e-5
+    end
+end
