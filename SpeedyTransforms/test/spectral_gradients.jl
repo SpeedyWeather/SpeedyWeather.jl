@@ -7,7 +7,9 @@
             S = SpectralTransform(spectrum, grid; NF, nlayers)
 
             vor = randn(complex(NF), spectrum, nlayers)
-            # truncate_extra_degree!(vor)   # not needed
+            truncate_extra_degree!(vor)
+            SpeedyTransforms.zero_imaginary_zonal_modes!(vor)
+            vor[1, :] .= 0   # zero global mean vorticity
 
             div = zeros(complex(NF), spectrum, nlayers)
             U = zero(div)
@@ -42,7 +44,8 @@
             transform!(û, u, S)
             transform!(v̂, v, S)
 
-            divergence!(vor, û, v̂, S)
+            fill!(div, NaN)
+            divergence!(div, û, v̂, S)
 
             for lm in eachindex(div)
                 @test abs(div[lm]) < sqrt(eps(NF))
@@ -195,6 +198,17 @@ end
         ζ1 = curl(U, V, S, radius = R)
         ζ2 = curl(U, V, S)
         @test ζ1 ≈ ζ2 / R
+
+        initial = zero(U)
+        initial[2] = 1
+        for (op!, unit_result) in ((divergence!, D2), (curl!, ζ2))
+            accumulated = copy(initial)
+            op!(accumulated, zero(U), zero(V), S; add = true, radius = R)
+            @test accumulated == initial
+
+            op!(accumulated, U, V, S; add = true, radius = R)
+            @test accumulated ≈ initial + unit_result / R
+        end
     end
 end
 
@@ -300,6 +314,35 @@ end
         ∇⁻²!(alms2, alms, S)
         ∇²!(alms3, alms2, S)
         @test alms ≈ alms3
+    end
+end
+
+@testset "Radius in ∇²!, ∇⁻²!" begin
+    @testset for NF in (Float32, Float64)
+
+        spectrum = Spectrum(31)
+        alms = randn(Complex{NF}, spectrum)
+        S = SpectralTransform(alms)
+
+        R = 10
+        @test ∇²(alms, S, radius = R) ≈ ∇²(alms, S) / R^2
+        @test ∇⁻²(alms, S, radius = R) ≈ ∇⁻²(alms, S) * R^2
+
+        initial = zero(alms)
+        initial[2] = 1
+        for (op!, unit_result, scale) in ((∇²!, ∇²(alms, S), inv(NF(R)^2)), (∇⁻²!, ∇⁻²(alms, S), NF(R)^2))
+            accumulated = copy(initial)
+            op!(accumulated, zero(alms), S; add = true, radius = R)
+            @test accumulated == initial
+
+            op!(accumulated, alms, S; add = true, radius = R)
+            @test accumulated ≈ initial + unit_result * scale
+
+            # flipsign and add combined
+            accumulated = copy(initial)
+            op!(accumulated, alms, S; add = true, flipsign = true, radius = R)
+            @test accumulated ≈ initial - unit_result * scale
+        end
     end
 end
 

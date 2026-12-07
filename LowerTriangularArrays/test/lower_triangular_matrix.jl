@@ -29,6 +29,9 @@ import SpeedyWeatherInternals.Architectures: architecture, on_architecture
             @test_throws BoundsError L[1, 2] = 1
             @test_throws BoundsError L[lmax * mmax + 1] = 1
 
+            # data of the wrong length for the spectrum, e.g. the full matrix
+            @test_throws DimensionMismatch LowerTriangularMatrix(A[:], L.spectrum)
+
             @test Matrix(L) == A
 
             @test all(L[:, 1] .== A[:, 1])
@@ -936,6 +939,22 @@ end
     @test LowerTriangularArrays.lta_view(L, 1:3) isa SubArray
     @test LowerTriangularArrays.lta_view(L, 1) isa SubArray
     @test LowerTriangularArrays.lta_view(L, :) isa LowerTriangularArray     # this is LTA representable though!
+end
+
+@testset "LTA constructor inlined into lta_view" begin
+    # Enzyme needs this: a LowerTriangularArray returned from a constructor call is not tracked as active,
+    # so `fill!(lta_view(L, :), 0)` would be skipped in the reverse pass (wrong gradients in SpeedyWeather)
+    invoked_method(mi::Core.MethodInstance) = mi.def
+    invoked_method(ci) = ci.def.def                 # a CodeInstance on Julia ≥ 1.12
+    constructors = methods(LowerTriangularArray)
+    for (L, args) in (
+            (randn(LowerTriangularArray{ComplexF32}, 5, 5), (:,)),
+            (randn(LowerTriangularArray{ComplexF32}, 5, 5, 2), (:, :)),
+        )
+        code = only(code_typed(LowerTriangularArrays.lta_view, typeof.((L, args...))))[1].code
+        invoked = [invoked_method(stmt.args[1]) for stmt in code if Meta.isexpr(stmt, :invoke)]
+        @test !any(in(constructors), invoked)
+    end
 end
 
 @testset "truncate_extra_degree!" begin
