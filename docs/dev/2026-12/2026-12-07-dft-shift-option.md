@@ -64,6 +64,15 @@ Reactant's zonal-mean error equals the CPU's in every degree band and the model-
 Off by default; the forward transform costs 2-4 % more with it. The dense path (`dft_bands = 0`) is covered
 for correctness, its cost was not measured (grids with an odd number of longitudes only).
 
+## Verification rerun (requested)
+
+Once the option is accepted, the Jablonowski-Williamson and the transform round-trip verification are rerun with
+Reactant as is and with the shift: the variant `reactant-gpu-shift` (`SpectralTransform(spectral_grid; dft_shift =
+true)`, otherwise `reactant-gpu`) is in `SpeedyWeather/verification/variants.jl`, and the job scripts of the rerun
+(JW T64L8 and T256L24, transform T32-T512 and T1024 at dealiasing 3, both variants, results next to the existing
+ones) are in `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/jobs/rerun_dft_shift/` (`submit_all.sh`); not
+submitted.
+
 ## Future work
 
 Whether to make it the default on Reactant once its cost on the paper's GPU is accepted.

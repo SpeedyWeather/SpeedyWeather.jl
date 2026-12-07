@@ -53,6 +53,16 @@ const VARIANTS = Dict(
         device = () -> reactant_device(),
         include = ["backends/reactant.jl"],
     ),
+    "reactant-gpu-shift" => (;
+        label = "Reactant GPU, zonal-mean shift",
+        description = "Reactant on the GPU with the zonal-mean shift of the truncated DFT (SpectralTransform with dft_shift = true), otherwise as reactant-gpu",
+        packages = [:CUDA, :Reactant],
+        setup = () -> reactant_backend!("gpu"),
+        architecture = () -> SpeedyWeather.ReactantDevice(),
+        transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = true),
+        device = () -> reactant_device(),
+        include = ["backends/reactant.jl"],
+    ),
     "reactant-cpu" => (;
          label = "Reactant CPU",
          description = "Reactant on the CPU (default SpectralTransform)",
