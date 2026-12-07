@@ -9,7 +9,7 @@ convection or tropical cyclones, leading to a 2Δz checkerboard blow-up.
 This scheme splits the interval of the current time step (`time_step(time_stepping, clock)`, i.e. Δt/2, Δt
 and then 2Δt for leapfrog) into `n` substeps per column. Each substep is a 3-stage strong-stability-preserving
 Runge-Kutta step (Shu and Osher, 1988) of the flux-form operator of the inner `scheme` (default
-[`WENOVerticalAdvection`](@ref)). The tendency is the mean over the interval, `(ξ_end - ξ₀) / interval`,
+`WENOVerticalAdvection`). The tendency is the mean over the interval, `(ξ_end - ξ₀) / interval`,
 added to the tendencies.
 
 - With `courant_target::Real` (default 1), `n` is the smallest number of substeps for which the Courant number
