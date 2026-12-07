@@ -136,6 +136,31 @@ The wet scheme therefore entrains by default; pass `entrainment = NoEntrainment(
 `NoEntrainment` and can opt in the same way, e.g.
 `BettsMillerDryConvection(spectral_grid; entrainment = LinearEntrainment(spectral_grid))`.
 
+## Parcel start
+
+By default the parcel is lifted from the lowermost model layer, as in Frierson (2007). With many
+layers that layer is only a few tens of metres thick and carries the surface-flux extremes. Once
+rain has cooled it, a parcel lifted from it is no longer buoyant, even when the air above, which
+feeds the storm, is unstable. The `parcel` option of [`BettsMillerConvection`](@ref) selects the
+start level ``k_0`` and the parcel's temperature and humidity:
+
+- `SurfaceParcel()` (the default): ``k_0`` is the lowermost layer, with its temperature and humidity.
+- `MostUnstableParcel(spectral_grid, σ_search = 0.8)`: ``k_0`` is the layer with the highest moist
+  static energy ``h = c_pT + \Phi + L_vq`` (a proxy for the equivalent potential temperature) among
+  the layers with ``\sigma \geq`` `σ_search`, i.e. within the lowest ~200 hPa. The lowermost layer is
+  chosen on ties.
+- `MixedLayerParcel(spectral_grid, depth = 0.05)`: the parcel has the ``\Delta\sigma``-weighted mean
+  potential temperature and humidity of the layers with ``\sigma \geq 1 -`` `depth`, and starts
+  at the topmost of them.
+
+The layers below ``k_0`` take no part in the convection. Their reference profiles are the
+environment, ``T_{ref} = T`` and ``q_{ref} = q``, as above the level of zero buoyancy, so they
+contribute exactly zero to the convective criteria and receive no tendencies. The convecting
+column runs from ``k_0`` up to the level of zero buoyancy, and its σ-depth replaces
+``\Delta\sigma_{LZB}`` in the corrections below. Imposing the reference profile on the layers below
+``k_0`` (e.g. on a superadiabatic surface layer) would make ``\int (T_{ref} - T) d\sigma`` negative
+and switch deep convection off.
+
 ## First-guess relaxation
 
 With the [Reference profiles](@ref) ``T_{ref}, q_{ref}`` obtained, we relax the actual
