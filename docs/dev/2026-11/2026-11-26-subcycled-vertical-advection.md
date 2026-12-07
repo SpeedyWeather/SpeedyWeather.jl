@@ -25,6 +25,8 @@ Base revision: fc7a46906a0b6dc6730b89b8f672a37f831d2c3c (first version), 7626f05
   `advection_interval` returns `nothing` for all other schemes, so they are unchanged.
 - `max_substeps` renamed `substeps`, as it is also the fixed number of substeps.
 - Tests now go through the public constructor and `_vertical_advection!`.
+- Review: the benchmark script `SpeedyWeather/benchmark/subcycled_vertical_advection.jl` removed from the PR
+  (benchmarks like this aren't kept in the repository); its results stay in the cost tables below.
 
 ## Problem description
 
@@ -67,7 +69,7 @@ upwind-3 and WENO5, also with the time step halved to 150 s.
   within 1 % and the bump moves by the right distance (WENO and upwind-3 stage operators), fixed
   10 substeps equal adaptive ceil(9.5) = 10 substeps, interval taken from the time stepper.
 - Used in all our L100 runs from T31 to T512 (A100), including 90 days at T512 L100, all stable.
-- Cost: `SpeedyWeather/benchmark/subcycled_vertical_advection.jl`. `PrimitiveWetModel` with default
+- Cost (benchmark script used during the review, not kept in the repository). `PrimitiveWetModel` with default
   physics, 12-hour spin-up with the subcycled scheme, then each scheme timed on the same state
   (ms per `vertical_advection!` call for u, v, T, q). "step" is a full time step with the adaptive scheme.
 
