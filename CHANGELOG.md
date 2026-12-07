@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `BettsMillerConvection(spectral_grid; parcel = MostUnstableParcel(spectral_grid))` lifts the parcel from the layer of highest moist static energy within the lowest ~200 hPa (σ ≥ `σ_search = 0.8`), `MixedLayerParcel` from the top of a mixed layer; the layers below the start level are not adjusted. The default `SurfaceParcel()` is unchanged
 - Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
 - Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
 - Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
