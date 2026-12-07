@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SubcycledVerticalAdvection(spectral_grid; scheme, courant_target, substeps)`: per-column subcycled SSP-RK3 vertical advection (default WENO5 stages), Courant-adaptive or with a fixed number of substeps, stable for vertical Courant numbers > 1 with many layers [#1436](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1436)
 - Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
 - Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
 - Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
