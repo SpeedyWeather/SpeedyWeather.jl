@@ -63,8 +63,9 @@ Reactant's zonal-mean error equals the CPU's in every degree band and the model-
   do on Reactant's CPU backend (TF32 gives 5e-4 here).
 - `SpeedyTransforms/test/spectral_transform.jl`: the option is stored and unused on the CPU. The suite passes
   (4138 of 4142) except four Enzyme `test_forward` cases that fail identically on a clean checkout of the base
-  revision with Julia 1.12.2 and Enzyme 0.13.146 (the AD tests are meant for Julia 1.10; a run on 1.10 by the
-  parallel session is pending).
+  revision with Julia 1.12.2 and Enzyme 0.13.146: a pre-existing environment issue. On Julia 1.10.10 with the
+  siblings developed as `CI_SpeedyTransforms.yml` does (Enzyme 0.13.221), `Pkg.test("SpeedyTransforms")` of
+  e065336f1 passes completely, the AD testset with 8215 of 8215.
 - Timing with `step_experiment/transform_timing.jl --dft-shift` of the verification work directory against the
   baseline, H100 (job 3869744, K = 217, two runs each, median of 20 blocks of 10 calls): T256 grid→spectral
   1.656 / 1.654 ms baseline against 1.708 / 1.704 ms (+3.1 %), spectral→grid 1.905 / 1.902 unchanged; T512
@@ -84,14 +85,34 @@ Reactant's zonal-mean error equals the CPU's in every degree band and the model-
 Off by default; the forward transform costs 2-4 % more with it. The dense path (`dft_bands = 0`) is covered
 for correctness, its cost was not measured (grids with an odd number of longitudes only).
 
-## Verification rerun (requested)
+## Verification rerun
 
-Once the option is accepted, the Jablonowski-Williamson and the transform round-trip verification are rerun with
-Reactant as is and with the shift: the variant `reactant-gpu-shift` (`SpectralTransform(spectral_grid; dft_shift =
-true)`, otherwise `reactant-gpu`) is in `SpeedyWeather/verification/variants.jl`, and the job scripts of the rerun
-(JW T64L8 and T256L24, transform T32-T512 and T1024 at dealiasing 3, both variants, results next to the existing
-ones) are in `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/jobs/rerun_dft_shift/` (`submit_all.sh`); not
-submitted.
+The variant `reactant-gpu-shift` (`SpectralTransform(spectral_grid; dft_shift = true)`, otherwise `reactant-gpu`)
+is in `SpeedyWeather/verification/variants.jl`; `compare_jw.jl` lists `dft_shift` in its runs table. Job scripts
+in `/p/tmp/maxgelbr/code/claude_verification_2026-12-04/jobs/rerun_dft_shift/`.
+
+Jablonowski-Williamson, rerun 2026-12-07 (jobs 3872640-3872645, H100: `cuda`, `reactant-gpu`, `reactant-gpu-shift`
+at T64L8 and T256L24; the CPU reference and its perturbed runs of 2026-12-04 kept, their code is unchanged), figures
+and tables in `SpeedyWeather/verification/jw/figures/` (`jw_T256L24_maps_day9.png`, `jw_T256L24_differences.png`,
+`jw_summary.md`). T256L24, l2 difference to the CPU as a multiple of the perturbed-CPU noise floor:
+
+| day 9 | CUDA | Reactant GPU | Reactant GPU, shift |
+|---|---|---|---|
+| surface pressure | 1.30 | 2.35 | 1.75 |
+| lowest-layer vorticity | 1.80 | 4.10 | 2.93 |
+| lowest-layer temperature | 2.08 | 4.84 | 3.83 |
+| vorticity, day 5 | 1.38 | 11.3 | 1.61 |
+| e-folding time of the vorticity difference, days 3-9 | 2.5 d | 11.9 d | 2.1 d |
+| global-mean surface pressure, max difference days 0-9 | 8.8e-5 hPa | 4.1e-4 | 1.3e-4 |
+
+With the shift the zonal bands of the Reactant − CPU surface-pressure map are gone, the day-1 jump and the plateau
+of the vorticity difference (the zonal-mean drift) are gone, the day-0 temperature difference drops from 5.4e-4 to
+8.6e-5 K (CUDA 7.1e-5), and the differences grow like a perturbation, as CUDA's do. What remains is 1.5-2x CUDA's
+level at day 9, the eddy-scale rounding of Reactant's transform (1.2-1.7x the CPU's in the round-trip
+verification).
+
+The transform round-trip rerun (both variants, T32-T512 and T1024, dealiasing 3) is prepared in the same job
+directory (`submit_all.sh`, transform part) and not yet submitted.
 
 ## Future work
 

@@ -157,7 +157,7 @@ markdown_table(header, rows) = join([markdown_row(header), markdown_row(fill("--
 function transform_summary(meta)
     transform = meta["transform"]
     options = String[]
-    for key in ("legendre_bands", "dft_bands", "full_precision", "gpu_graphs")
+    for key in ("legendre_bands", "dft_bands", "dft_shift", "full_precision", "gpu_graphs")
         haskey(transform, key) && push!(options, "$key = $(something(transform[key], 0))")
     end
     return transform["type"] * (isempty(options) ? "" : " (" * join(options, ", ") * ")")
