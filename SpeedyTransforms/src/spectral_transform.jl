@@ -147,11 +147,10 @@ struct SpectralTransform{
     # rounding error of an FFT, enough to drift the zonal mean of a model (docs/dev/2026-12/2026-12-04-reactant-
     # zonal-difference.md). With `true` the forward transform subtracts a per-ring shift (half the sum of the
     # first east-west pair from both points of every pair, or the first point without the symmetry) from the grid
-    # points, so that the products only accumulate small residuals, and adds it back to m = 0 in Float64 with
-    # `dft_shift_weights`: the solid angle of every ring rounded to `NF`, as the matrices have it (empty with
-    # `false`). A few percent of the forward transform; unused on other architectures.
+    # points, so that the products only accumulate small residuals, and adds it back to m = 0 in Float64 (the
+    # extension takes the ring's weight from the grid when it traces the transform: no array here, which Enzyme
+    # would have to classify). A few percent of the forward transform; unused on other architectures.
     dft_shift::Bool
-    dft_shift_weights::Vector{Float64}
 end
 
 # eltype of a transform is the number format used within
@@ -317,9 +316,6 @@ function SpectralTransform(
     # Δϕ = 2π/nlon is the azimuth every grid point covers
     solid_angles = get_solid_angles(grid)
 
-    # the solid angles rounded to NF, as the matrices of the truncated DFT have them, for the shift of `dft_shift`
-    dft_shift_weights = dft_shift ? Float64.(NF.(solid_angles)) : Float64[]
-
     # FOURIER TRANSFORM AS TRUNCATED DFT ON REACTANT, see the struct fields, empty elsewhere
     # (and with the DFT in bands of latitude rings, which has its own matrices)
     fourier_matrix_forward, fourier_matrix_inverse = dft_bands > 0 ?
@@ -462,7 +458,7 @@ function SpectralTransform(
         dft_band_matrices,
         legendre_band_matrices_,
         full_precision,
-        dft_shift, dft_shift_weights,
+        dft_shift,
     )
 end
 

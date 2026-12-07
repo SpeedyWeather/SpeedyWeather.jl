@@ -7,7 +7,7 @@ using SpeedyTransforms: TYPEDSIGNATURES
 using SpeedyTransforms
 using SpeedyTransforms.RingGrids
 using SpeedyTransforms.LowerTriangularArrays
-import SpeedyWeatherInternals.Architectures: ReactantDevice, CPU, on_architecture
+import SpeedyWeatherInternals.Architectures: ReactantDevice, CPU, on_architecture, nonparametric_type
 import SpeedyWeatherInternals.Utils: @maybe_jit
 
 import SpeedyTransforms: SpectralTransform, ScratchMemory, plan_FFTs, dense_legendre_polynomials,
@@ -345,6 +345,16 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
     return complex.(parts[:, 1, :], parts[:, 2, :])
 end
 
+"""$(TYPEDSIGNATURES)
+Solid angle (quadrature weight) of every latitude ring rounded to the number format of the transform, as the
+matrices of the truncated DFT have it: the m = 0 cosine row of a ring is its weight for every point. Host
+constants for the add-back of the zonal-mean shift (`S.dft_shift`), computed from the grid when the transform
+is traced (`S.solid_angles` is a device array then)."""
+function dft_shift_weights(S::ReactantSpectralTransform)
+    (; nlat_half) = S.grid
+    return eltype(S).(RingGrids.get_solid_angles(nonparametric_type(S.grid), nlat_half))
+end
+
 # =====================================================================================
 # FOURIER AS TRUNCATED DFT (dft_bands = 0)
 #
@@ -461,7 +471,8 @@ function dft_fourier_forward(data, S::ReactantSpectralTransform)
     # W[r, i, j] * rings[i, j, h, k] summed over the longitudes i -> [j, r, h, k]
     spectra = dot_product(matrix, rings, S; batching_dimensions = ([3], [2]), contracting_dimensions = ([2], [1]))
     if S.dft_shift      # the shift back into the real part of m = 0 (the first row): times the ring's points times its weight
-        row_sums = reshape([S.nlons[j] * S.dft_shift_weights[j] for j in 1:nlat_half], nlat_half, 1, 1, 1)
+        weights = dft_shift_weights(S)
+        row_sums = reshape([S.nlons[j] * Float64(weights[j]) for j in 1:nlat_half], nlat_half, 1, 1, 1)
         correction = eltype(data).(reshape(Float64.(shift), nlat_half, 1, 2, K) .* row_sums)       # (ring, 1, north/south, K)
         spectra = cat(spectra[:, 1:1, :, :] .+ correction, spectra[:, 2:end, :, :]; dims = 2)
     end
@@ -659,7 +670,8 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
         if S.dft_shift
             # the shift back into m = 0: times the row sum of the m = 0 cosine row (the ring's pairs times its
             # weight, a host constant), in Float64 and rounded once
-            row_sums = reshape([(S.nlons[j] ÷ 2) * S.dft_shift_weights[j] for j in band.rings], nrings, 1, 1, 1)
+            weights = dft_shift_weights(S)
+            row_sums = reshape([(S.nlons[j] ÷ 2) * Float64(weights[j]) for j in band.rings], nrings, 1, 1, 1)
             correction = eltype(data).(reshape(Float64.(shift), nrings, 1, 2, K) .* row_sums)       # (ring, 1, north/south, K)
             cosines = cat(sums[:, 1, 1:1, :, :] .+ correction, sums[:, 1, 2:end, :, :]; dims = 2)   # (ring, order, north/south, K)
             sines = sums[:, 2, :, :, :]

@@ -441,10 +441,9 @@ end
     @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = 1)
 
     # the zonal-mean shift of the truncated DFT (`dft_shift`, tested on Reactant) is stored, unused on the CPU
-    @test S.dft_shift == false && isempty(S.dft_shift_weights)
+    @test S.dft_shift == false
     S_shift = SpectralTransform(spectrum; dft_shift = true)
-    @test S_shift.dft_shift && length(S_shift.dft_shift_weights) == RingGrids.get_nlat(S.grid)
-    @test all(S_shift.dft_shift_weights .> 0)
+    @test S_shift.dft_shift
     field = rand(Float32, S.grid)
     @test transform(field, S_shift) == transform(field, S)
 

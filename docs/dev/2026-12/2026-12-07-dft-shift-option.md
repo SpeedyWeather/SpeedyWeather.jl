@@ -12,7 +12,8 @@ Base revision: 1574a08af78d95ec1fd4d96f86df1c1cf4868e60
 
 ## Revision log
 
-> 2026-12-07: first draft, written with the implementation.
+> 2026-12-07: first draft, written with the implementation. Later the same day: the ring weights moved from a
+> struct field to the extension after the Enzyme tests failed on the new `Vector{Float64}` field.
 
 ## Problem description
 
@@ -37,13 +38,15 @@ Reactant's zonal-mean error equals the CPU's in every degree band and the model-
 
 ## Summary of changes
 
-- `SpectralTransform`: keyword `dft_shift::Bool = false` and the fields `dft_shift` and `dft_shift_weights`
-  (the solid angle of every ring rounded to `NF`, as the DFT matrices have it, in Float64; empty when off).
-  Unused on other architectures, like `full_precision`.
+- `SpectralTransform`: keyword and field `dft_shift::Bool = false`. Unused on other architectures, like
+  `full_precision`. (A first version also stored the ring weights as a `Vector{Float64}` field; that made
+  Enzyme's activity analysis of the transform rules fail, `roots_activep (DFT_CONSTANT) != activep
+  (DFT_DUP_ARG)`, so the extension computes them from the grid when it traces the transform instead.)
 - `SpeedyTransformsReactantExt`: `bands_fourier_forward` (bands of rings with the east-west symmetry) subtracts
   half the first pair sum from both points of every pair and adds `shift × (pairs × weight)` back to the m = 0
   cosine coefficient in Float64, rounded once; `dft_fourier_forward` (`dft_bands = 0`) subtracts the ring's
-  first point and adds `shift × (points × weight)` back to the real part of m = 0. The baseline path is untouched.
+  first point and adds `shift × (points × weight)` back to the real part of m = 0; `dft_shift_weights(S)` gives
+  the ring's solid angle rounded to `NF`, as the matrices have it, from the grid. The baseline path is untouched.
 - `show` of the transform mentions the shift.
 
 ## Testing and verification

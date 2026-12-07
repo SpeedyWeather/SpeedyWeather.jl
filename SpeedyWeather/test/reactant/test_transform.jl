@@ -352,8 +352,6 @@ end
         S_cpu = SpectralTransform(spectral_grid_cpu)
         @test S.dft_shift
         @test !SpectralTransform(spectral_grid).dft_shift          # off by default
-        @test length(S.dft_shift_weights) == SpeedyWeather.RingGrids.get_nlat(spectral_grid.grid)
-        @test all(S.dft_shift_weights .> 0)
         @test occursin("zonal-mean shift", sprint(show, S))
         @test (layout == :dense) == isnothing(S.dft_bands)
 
