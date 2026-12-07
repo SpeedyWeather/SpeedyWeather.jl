@@ -56,18 +56,29 @@ function get_asset(
         output_grid::Union{Nothing, AbstractGrid} = nothing,
     )
 
-    if !from_assets     # try to load locally
-        if isfile(path) # check if path is local (custom input)
-            try
-                return load_asset(path, name, ArrayType, FileFormat, fill_value)
-            catch e
-                throw("Local asset loading failed with: $e")
-            end
-        else
-            throw("Local $name file doesn't exist on this path")
+    if !isnothing(output_grid)
+        @assert ArrayType <: AbstractFullField "output_grid can only be used with AbstractFullField types as ArrayType, got $ArrayType"
+    end
+
+    data = if from_assets
+        asset_path = cached_asset_path(path; assets_url, version)
+        load_asset(asset_path, name, ArrayType, FileFormat, fill_value)
+    else
+        isfile(path) || throw("Local $name file doesn't exist on this path")
+        try
+            load_asset(path, name, ArrayType, FileFormat, fill_value)
+        catch e
+            throw("Local asset loading failed with: $e")
         end
     end
 
+    isnothing(output_grid) && return data
+    out_field = zeros(eltype(data), output_grid, size(data)[2:end]...)
+    interpolate!(out_field, data)
+    return out_field
+end
+
+function cached_asset_path(path::String; assets_url, version)
     filename = basename(path)
     binding_name = asset_binding_name(path; assets_url, version)
     url = binding_name
@@ -96,19 +107,7 @@ function get_asset(
         return cached_hash
     end
 
-    asset_path = joinpath(Artifacts.artifact_path(hash), filename)
-
-    data = load_asset(asset_path, name, ArrayType, FileFormat, fill_value)
-
-    if !isnothing(output_grid)
-        @assert ArrayType <: AbstractFullField "output_grid can only be used with AbstractFullField types as ArrayType, got $ArrayType"
-        # interpolate to output_grid
-        out_field = zeros(eltype(data), output_grid, size(data)[2:end]...)
-        interpolate!(out_field, data)
-        return out_field
-    end
-
-    return data
+    return joinpath(Artifacts.artifact_path(hash), filename)
 end
 
 # load from array into a RingGrid Field
