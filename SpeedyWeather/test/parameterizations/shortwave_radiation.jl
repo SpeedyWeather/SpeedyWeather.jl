@@ -138,6 +138,28 @@ end
     # their pressure levels are those of sigma coordinates with the same σ levels
     @test cloud_cover(48, 1 / 8, thin_layer; Coordinates = CubicSigmaPressureCoordinates) ≈
         cloud_cover(48, 1 / 8, thin_layer; Coordinates = SigmaCoordinates)
+
+    # a smooth humid layer thinner than the window: the mass-weighted window overlap gives about the same
+    # cloud cover at any number of layers (including layers by their centre varied by ~30% from L31 to L100)
+    humid_layer(σₖ, k, σ) = 0.6 + 0.35 * exp(-((σₖ - 0.5) / 0.04)^2)
+    covers = [cloud_cover(nlayers, 1 / 8, humid_layer) for nlayers in (31, 48, 64, 100)]
+    @test maximum(covers) / minimum(covers) < 1.1
+end
+
+@testset "Humidity smoothing window weights" begin
+    pₛ = 9.0e4
+    for Coordinates in (SigmaCoordinates, CubicSigmaPressureCoordinates), nlayers in (8, 31, 100)
+        vc = Coordinates(SpectralGrid(; nlayers, NF = Float64))
+        # the weights of a window inside the column add up to the mass of the window
+        for (σ_lo, σ_hi) in ((0.3, 0.425), (0.5, 0.51), (0.0, 1.0))
+            weights = [SpeedyWeather.window_weight(j, σ_lo, σ_hi, pₛ, vc) for j in 1:nlayers]
+            @test all(weights .>= 0)
+            Coordinates == SigmaCoordinates && @test sum(weights) ≈ (σ_hi - σ_lo) * pₛ
+        end
+        # the full column: every layer with its full mass
+        @test [SpeedyWeather.window_weight(j, 0.0, 1.0, pₛ, vc) for j in 1:nlayers] ≈
+            [SpeedyWeather.pressure_thickness(j, pₛ, vc) for j in 1:nlayers]
+    end
 end
 
 @testset "Two-band shortwave transmissivity" begin

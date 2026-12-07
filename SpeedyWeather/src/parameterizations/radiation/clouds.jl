@@ -269,9 +269,9 @@ Relative humidity `rh_k` of layer `k` in column `ij`, unchanged without smoothin
 
 export HumiditySmoothing
 
-"""Vertical smoothing of relative humidity for `DiagnosticClouds`. Relative humidity is averaged
-(pressure-thickness weighted) over the free-tropospheric layers within a σ window of `thickness` centred
-on each layer before its maximum is taken. Only layers whose window lies fully above the boundary layer
+"""Vertical smoothing of relative humidity for `DiagnosticClouds`. Relative humidity is averaged over a σ window
+of `thickness` centred on each layer before its maximum is taken, weighting each free-tropospheric layer by its mass
+inside the window, so that the averaging depth does not depend on the number or spacing of the layers. Only layers whose window lies fully above the boundary layer
 (`σ_boundary_layer` of the clouds) are candidates for that maximum, and the exemption from the specific
 humidity threshold moves to the lowest of them. With more layers the maximum of the unsmoothed relative
 humidity increases (more samples, thin humid layers resolved, the cloud base layer right at the humid top
@@ -308,28 +308,40 @@ whose averaging window lies above the boundary layer, precomputed in `initialize
 lowest_candidate_layer(smoothing::HumiditySmoothing, ::DiagnosticClouds) = smoothing.layer_bottom[]
 
 """$(TYPEDSIGNATURES)
-Relative humidity of layer `k` in column `ij` averaged over the free-tropospheric layers within a σ window of
-`smoothing.thickness` centred on layer `k`, weighted by their mass (pressure thickness). The window is in σ, which
-is surface pressure-independent also for hybrid coordinates, and always includes layer `k` itself (so that the
-weights sum to > 0), whose relative humidity is recomputed with the others."""
+Relative humidity of layer `k` in column `ij` averaged over a σ window of `smoothing.thickness` centred on
+layer `k`, restricted to the free-tropospheric layers. Each layer is weighted by the mass (pressure thickness)
+of the part of it that lies inside the window, see `window_weight`, so the averaging depth is the same for any
+number and spacing of layers, and does not jump when a layer centre crosses the window edge. The window is in σ,
+which is surface pressure-independent also for hybrid coordinates, and always overlaps layer `k` itself (so that
+the weights sum to > 0), whose relative humidity is recomputed with the others."""
 @propagate_inbounds function smoothed_relative_humidity(rh_k, k, ij, temp, humid, pₛ, smoothing::HumiditySmoothing, clouds::DiagnosticClouds, model)
     NF = eltype(temp)
     (; vertical_coordinates) = model.geometry
     layer_top, cloud_base = clouds.layer_top[], clouds.cloud_base[]
     half_window = smoothing.thickness / 2
     σₖ = sigma(k, vertical_coordinates)
+    σ_lo, σ_hi = σₖ - half_window, σₖ + half_window
 
     rh_sum = zero(NF)
     weight_sum = zero(NF)
     for j in layer_top:cloud_base
         pⱼ = pressure(j, pₛ, vertical_coordinates)
         qsatⱼ = saturation_humidity(temp[ij, j], pⱼ, model.atmosphere)
-        in_window = (abs(sigma(j, vertical_coordinates) - σₖ) <= half_window) | (j == k)
-        weight = ifelse(in_window, pressure_thickness(j, pₛ, vertical_coordinates), zero(NF))
+        weight = window_weight(j, σ_lo, σ_hi, pₛ, vertical_coordinates)
         rh_sum += weight * humid[ij, j] / ifelse(qsatⱼ > 0, qsatⱼ, one(NF))   # avoid division by zero
         weight_sum += weight
     end
     return rh_sum / weight_sum
+end
+
+"""$(TYPEDSIGNATURES)
+Mass [Pa] of layer `j` that lies inside the σ window `σ_lo` to `σ_hi`: its pressure thickness times the
+fraction of its σ thickness that overlaps the window, zero for layers outside the window."""
+@propagate_inbounds function window_weight(j, σ_lo, σ_hi, pₛ, vertical_coordinates)
+    σ_top = sigma_half(j, vertical_coordinates)
+    σ_bot = sigma_half(j + 1, vertical_coordinates)
+    overlap = max(0, min(σ_bot, σ_hi) - max(σ_top, σ_lo))
+    return pressure_thickness(j, pₛ, vertical_coordinates) * overlap / (σ_bot - σ_top)
 end
 
 """$(TYPEDSIGNATURES)
