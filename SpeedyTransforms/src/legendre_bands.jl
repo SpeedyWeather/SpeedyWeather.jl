@@ -94,7 +94,7 @@ struct LegendreBands{PolynomialsType, WorkspaceType}
 end
 
 """$(TYPEDSIGNATURES)
-Matrices of the Legendre transform in bands of orders (see the comment at the top of the file) for any
+Matrices of the Legendre polynomials for the transform in bands of orders for any
 architecture: the `bands` of `order_bands` and per band the `polynomials` (ring, degree, order, parity),
 flattened, zero outside the lower triangle and where the Legendre shortcut `mmax_truncation` skips an order
 on a ring. `legendre_polynomials` are the polynomials (harmonic, ring) on the host. `workspace` is what
@@ -208,8 +208,10 @@ function legendre_bands_workspace(
         band_layout[b, :] .= (operand_offsets[b], band.ndegrees, result_offsets[b], length(band.rings), length(band.orders))
     end
 
-    # OPERANDS: the index maps that Reactant gathers with, one row per (degree, order, parity) of every band
-    nharmonics = LowerTriangularArrays.nonzeros(spectrum)
+    
+    # OPERANDS: for the kernels, one row per (degree, order, parity) of every band with the harmonic lm (0 for
+    # padding) and its place in the operands of its band; 
+    nharmonics = LowerTriangularArrays.nonzeros(spectrum)   
     operand_rows = zeros(Int32, sum(band -> 2 * band.ndegrees * length(band.orders), bands), 4)
     row = 0
     for (b, band) in enumerate(bands)

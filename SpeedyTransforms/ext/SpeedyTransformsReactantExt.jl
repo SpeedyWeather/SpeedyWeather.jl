@@ -341,7 +341,8 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
     # first row (0-based) of each band's block in the results of all bands stacked along the rows
     offsets = cumsum([0; [length(band.orders) * 2 * band.ndegrees for band in bands[1:(end - 1)]]])
 
-    # rows_of_lm[lm] = the row (index into the first dimension) of `dense` that holds harmonic lm; padding rows are never indexed    rows_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
+    # rows_of_lm[lm] = the row (index into the first dimension) of `dense` that holds harmonic lm; padding rows are never indexed
+    rows_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
     dense = length(sums) == 1 ? only(sums) : cat(sums...; dims = 1)     # (rows of all bands, real/imaginary, K)
     parts = dense[rows_of_lm, :, :]                                     # (nharmonics, real/imaginary, K)
     return complex.(parts[:, 1, :], parts[:, 2, :])                     # (nharmonics, K), packed lower-triangular

@@ -327,9 +327,8 @@ for (key, suite) in benchmarks
     adapt_to_architecture!(suite, ARCH)
     # The multiplier only lengthens the main benchmark, the PrimitiveWet resolution sweep
     key == :benchmark201 && (suite.timestep_multiplier = TIMESTEP_MULTIPLIER)
-    # `--repeats N`: exactly N timed runs, no time budget (the reverse suite keeps its own samples,
-    # the simulated-period suite of 1 to 5 years the default repeats: 10 would take hours on CPU)
-    if !isnothing(REPEATS) && suite isa BenchmarkSuite && key != :benchmark202
+    # `--repeats N`: exactly N timed runs, no time budget (the reverse suite keeps its own samples)
+    if !isnothing(REPEATS) && suite isa BenchmarkSuite
         suite.repeats = REPEATS
         suite.max_repeat_time = Inf
     end
