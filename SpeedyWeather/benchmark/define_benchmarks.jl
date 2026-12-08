@@ -56,6 +56,21 @@ let
     )
 end
 
+## SIMULATED PERIOD
+# The default PrimitiveWet model (T32L8) timed over 1 to 5 years of simulated time, whether the SYPD of the
+# short timed runs above holds for longer integrations. A year is 365 days, at T32 (Δt = 40 min) 13140 time
+# steps, plus the Euler spin-up step of Leapfrog. Not lengthened by `--length`, and always timed with the
+# default repeats, also with `--repeats` (10 repeats would take hours on CPU, see manual_benchmarking.jl).
+benchmarks[:benchmark202] = BenchmarkSuite(
+    title = "Primitive wet model, simulated period",
+    description = "Timed up to 5 times per configuration, as long as all its timed runs together take at most 30 s, also with `--repeats`.",
+    nruns = 5,
+    model = fill(PrimitiveWetModel, 5),
+    truncation = fill(32, 5),
+    nlayers = fill(8, 5),
+    period = [Year(n) for n in 1:5],
+)
+
 ## NUMBER FORMATS
 benchmarks[:benchmark300] = BenchmarkSuite(
     title = "Primitive Equation, Float32 vs Float64",
