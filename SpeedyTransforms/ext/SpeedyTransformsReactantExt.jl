@@ -78,21 +78,21 @@ plan_FFTs(
 """$(TYPEDSIGNATURES)
 Index maps between the packed lower-triangular coefficients (lm) and the dense (parity, order,
 degree) layout, both as linear indices: `lm_of_dense` (length 2mmax*lhalf, `nharmonics + 1` for the
-zero padding) and `dense_of_lm` (length nharmonics). Julia arrays, constants in the traced program."""
+zero padding) and `rows_of_lm` (length nharmonics). Julia arrays, constants in the traced program."""
 function dense_indices(spectrum::AbstractSpectrum)
     (; lmax, mmax) = spectrum
     nharmonics = LowerTriangularArrays.nonzeros(spectrum)
     lm_of_dense = fill(nharmonics + 1, 2, mmax, dense_lhalf(lmax))
-    dense_of_lm = zeros(Int, nharmonics)
+    rows_of_lm = zeros(Int, nharmonics)
     dense = LinearIndices(lm_of_dense)
     lm = 0
     for m in 1:mmax, l in m:lmax
         lm += 1
         p, i = dense_position(l, m)
         lm_of_dense[p, m, i] = lm
-        dense_of_lm[lm] = dense[p, m, i]
+        rows_of_lm[lm] = dense[p, m, i]
     end
-    return vec(lm_of_dense), dense_of_lm
+    return vec(lm_of_dense), rows_of_lm
 end
 
 """$(TYPEDSIGNATURES)
@@ -107,9 +107,9 @@ function dense_legendre_polynomials(
     (; lmax, mmax) = spectrum                                   # 1-based
     polynomials = on_architecture(CPU(), legendre_polynomials.data)    # (lm, j)
     nlat_half = size(polynomials, 2)
-    _, dense_of_lm = dense_indices(spectrum)
+    _, rows_of_lm = dense_indices(spectrum)
     P = zeros(eltype(polynomials), 2, mmax, dense_lhalf(lmax), nlat_half)
-    reshape(P, :, nlat_half)[dense_of_lm, :] = polynomials
+    reshape(P, :, nlat_half)[rows_of_lm, :] = polynomials
     for j in 1:nlat_half                    # Legendre shortcut: orders m > mmax_truncation[j] (0-based) of ring j
         P[:, (mmax_truncation[j] + 2):mmax, :, j] .= 0
     end
@@ -203,6 +203,8 @@ end
 # LEGENDRE
 # =====================================================================================
 
+# simple versions without bands
+
 """$(TYPEDSIGNATURES)
 Forward Legendre transform from the weighted and rotated Fourier coefficients `spectra` (nlat_half,
 mmax, real/imaginary, north/south, K) of `dft_fourier_forward` to the packed
@@ -222,8 +224,8 @@ function legendre_forward(spectra, S::ReactantSpectralTransform)
 
     # P[p, m, i, j] * symmetric[p, j, m, c, k] summed over the rings j -> [p, m, i, c, k]
     sums = dot_product(polynomials, symmetric, S; batching_dimensions = ([1, 2], [1, 3]), contracting_dimensions = ([4], [2]))
-    _, dense_of_lm = dense_indices(spectrum)
-    parts = reshape(sums, 2 * mmax * lhalf, 2, K)[dense_of_lm, :, :]
+    _, rows_of_lm = dense_indices(spectrum)
+    parts = reshape(sums, 2 * mmax * lhalf, 2, K)[rows_of_lm, :, :]
     return complex.(parts[:, 1, :], parts[:, 2, :])
 end
 
@@ -328,16 +330,21 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
         matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * symmetric[j, m, p, c, k] summed over the rings j -> [m, p, i, c, k]
         product = dot_product(matrix, symmetric, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([1], [1]))
-        reshape(product, N_orders * 2 * band.ndegrees, 2, size(product, 5))
+        # (order, parity, degree) flattened into rows, order fastest: the order in which `rows_of_lm` of
+        # `band_indices` counts the rows of a band
+        reshape(product, N_orders * 2 * band.ndegrees, 2, size(product, 5))    # (rows, real/imaginary, K)
     end
     # one gather of the packed coefficients from the results of all bands, one after the other: with a gather
     # per band XLA writes the coefficients of every variable of a model with a kernel of its own (the same for
     # the operands of the products doesn't help, XLA splits one gather for all bands into one per band again)
+
+    # first row (0-based) of each band's block in the results of all bands stacked along the rows
     offsets = cumsum([0; [length(band.orders) * 2 * band.ndegrees for band in bands[1:(end - 1)]]])
-    dense_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
-    dense = length(sums) == 1 ? only(sums) : cat(sums...; dims = 1)
-    parts = dense[dense_of_lm, :, :]
-    return complex.(parts[:, 1, :], parts[:, 2, :])
+
+    # rows_of_lm[lm] = the row (index into the first dimension) of `dense` that holds harmonic lm; padding rows are never indexed    rows_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
+    dense = length(sums) == 1 ? only(sums) : cat(sums...; dims = 1)     # (rows of all bands, real/imaginary, K)
+    parts = dense[rows_of_lm, :, :]                                     # (nharmonics, real/imaginary, K)
+    return complex.(parts[:, 1, :], parts[:, 2, :])                     # (nharmonics, K), packed lower-triangular
 end
 
 # =====================================================================================

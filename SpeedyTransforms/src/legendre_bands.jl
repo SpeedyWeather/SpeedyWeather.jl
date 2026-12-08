@@ -61,7 +61,7 @@ end
 """$(TYPEDSIGNATURES)
 Index maps of a band of orders between the packed lower-triangular coefficients (lm) and the layouts of its
 matrix products, as linear indices on the host: `lm_of_dense` for the (degree, order, parity) operand of
-the inverse transform (`nharmonics + 1` for the padding, a zero row on Reactant) and `dense_of_lm`, the
+the inverse transform (`nharmonics + 1` for the padding, a zero row on Reactant) and `rows_of_lm`, the
 position of every harmonic of the band in the (order, parity, degree) result of the forward transform on
 Reactant (`dot_general` puts the batch dimensions of its result first)."""
 function band_indices(spectrum::AbstractSpectrum, band)
@@ -69,13 +69,13 @@ function band_indices(spectrum::AbstractSpectrum, band)
     first_harmonics = first_harmonic_of_order(spectrum)
     lm_of_dense = fill(nharmonics + 1, band.ndegrees, length(band.orders), 2)
     dense = LinearIndices((length(band.orders), 2, band.ndegrees))
-    dense_of_lm = Int[]
+    rows_of_lm = Int[]
     for (mb, m) in enumerate(band.orders), l in m:spectrum.lmax
         p, i = dense_position(l, m)
         lm_of_dense[i, mb, p] = first_harmonics[m] + l - m
-        push!(dense_of_lm, dense[mb, p, i])
+        push!(rows_of_lm, dense[mb, p, i])
     end
-    return vec(lm_of_dense), dense_of_lm
+    return vec(lm_of_dense), rows_of_lm
 end
 
 """Legendre transform in bands of orders, the value of the field `legendre_bands` of a
