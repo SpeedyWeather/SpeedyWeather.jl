@@ -13,8 +13,6 @@
 #   transform        spectral_grid -> spectral transform, ALWAYS explicit: the model default
 #                    depends on the architecture (e.g. the dense matrix transform on GPU() up to T100)
 #   device           () -> String describing the device, for the results file
-#   include          files (relative to VERIFICATION_DIRECTORY) included after the packages are
-#                    loaded, for backend-specific methods that need macros of a backend package
 #
 # Functions in `setup`, `architecture` and `device` that use a backend package refer to it as
 # `Main.<Package>`: it is only loaded (into `Main`) once the variant is chosen.
@@ -31,7 +29,6 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.CPU(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
         device = () -> cpu_device(),
-        include = String[],
     ),
     "cuda" => (;
         label = "CUDA",
@@ -41,7 +38,6 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.GPU(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
         device = () -> cuda_device(),
-        include = String[],
     ),
     "reactant-gpu" => (;
         label = "Reactant GPU",
@@ -51,7 +47,6 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.ReactantDevice(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
         device = () -> reactant_device(),
-        include = String[],
     ),
     "reactant-gpu-shift" => (;
         label = "Reactant GPU, zonal-mean shift",
@@ -61,7 +56,6 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.ReactantDevice(),
         transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = true),
         device = () -> reactant_device(),
-        include = String[],
     ),
     "reactant-cpu" => (;
          label = "Reactant CPU",
@@ -71,7 +65,6 @@ const VARIANTS = Dict(
          architecture = () -> SpeedyWeather.ReactantDevice(),
          transform = spectral_grid -> SpectralTransform(spectral_grid),
          device = () -> reactant_device(),
-         include = String[],
      ),
      "cuda-matrix" => (;
          label = "CUDA, matrix transform",
@@ -81,7 +74,6 @@ const VARIANTS = Dict(
          architecture = () -> SpeedyWeather.GPU(),
          transform = spectral_grid -> MatrixSpectralTransform(spectral_grid),
          device = () -> cuda_device(),
-         include = String[],
      ),
 )
 

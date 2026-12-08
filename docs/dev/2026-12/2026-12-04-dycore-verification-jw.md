@@ -61,6 +61,11 @@ future work.
 > stepper removed). Verified: on the merged code the new pipeline reproduces the old CPU results at
 > T64L8 bitwise (reference and perturbed seed 1, all 16 snapshots). All runs were repeated with the
 > new pipeline on the merged commit.
+>
+> 2026-12-08: The scripts were simplified to produce only the differences and maps figures
+> (`docs/dev/2026-12/2026-12-08-simplify-jw-verification.md`). `jw_summary.md`, the CSV files,
+> `jw_differences_surface_pressure`, `cases.jl`, `compare_runs.jl` and `jw/analysis/` are gone; the
+> file names below describe the scripts as they were on 2026-12-04.
 
 ## Problem description
 

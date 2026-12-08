@@ -1,9 +1,10 @@
-# Shared by `jw/run.jl` (writing results) and the comparison scripts (reading them): file names and
-# format, area weights, norms. Also the perturbation and metadata of `jw/run.jl`.
-# Nothing in here is variant-specific, see `variants.jl` for that.
+# Shared by the verification scripts. The results files of `jw/run.jl` (writing them) and
+# `jw/compare_jw.jl` (reading them): file format, area weights, norms. The perturbation of the initial
+# state. Metadata helpers, also used by `batching/`. Nothing in here is variant-specific, see
+# `variants.jl` for that.
 #
-# FILE FORMAT. One run writes two files into `<results-dir>/<case>_T<truncation>L<nlayers>/`:
-#   <run>.json  metadata (see `run.jl`) and the snapshot times
+# FILE FORMAT. One run writes two files into `<results-dir>/jw_T<truncation>L<nlayers>/`:
+#   <run>.json  metadata (see `jw/run.jl`) and the snapshot days
 #   <run>.bin   the snapshot fields as raw little-endian Float32, column-major array of size
 #               (npoints, nfields, nsnapshots) in the order of the native (unrotated) grid, exactly
 #               the model's values (no unit conversion, which would round). The fields and their
@@ -11,11 +12,6 @@
 # <run> is the variant name, with `_seed<N>` appended for a run with a perturbed initial state.
 
 import JSON3, Dates, Statistics, LinearAlgebra, Random
-
-run_name(variant::AbstractString, seed::Integer) = seed == 0 ? String(variant) : "$(variant)_seed$(seed)"
-resolution_name(truncation::Integer, nlayers::Integer) = "T$(truncation)L$(nlayers)"
-results_subdir(results_dir, case, truncation, nlayers) =
-    joinpath(results_dir, "$(case)_$(resolution_name(truncation, nlayers))")
 
 # AREA WEIGHTS: the solid angle of every grid point (one value per ring from RingGrids, repeated
 # for all points of the ring), on a CPU grid rebuilt from its type name and nlat_half

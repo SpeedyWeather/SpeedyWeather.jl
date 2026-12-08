@@ -24,12 +24,8 @@ The Jablonowski-Williamson baroclinic wave, in `jw/`:
 
 | File | Purpose |
 |---|---|
-| `jw/cases.jl` | The test cases: model setup, length, snapshot interval, stored fields. |
-| `jw/run.jl` | One run: one case, one variant, one resolution, optionally perturbed. |
-| `jw/compare_jw.jl` | Tables and figures from all runs found. |
-| `jw/compare_runs.jl` | Bitwise comparison of two runs, e.g. for run-to-run reproducibility. |
-| `jw/analysis/difference_structure.jl` | Where a difference to the reference sits: by latitude band, degree and zonal order. |
-| `jw/analysis/implicit_inversion_error.jl` | Accuracy of the implicit operator's inverse, LU (CPU, CUDA) against Gauss-Jordan (Reactant). |
+| `jw/run.jl` | One run: one variant, one resolution, optionally perturbed. |
+| `jw/compare_jw.jl` | The two figures per resolution from all runs found. |
 
 The speedup from batching the transforms on the GPU, in `batching/`:
 
@@ -57,15 +53,22 @@ julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl rea
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/compare_jw.jl
 ```
 
-`run.jl --help` and `compare_jw.jl --help` list the options. Results go to `jw/results/` and figures
-to `jw/figures/` by default, or to `--results-dir` and `--figures-dir`. Use the same number of
-threads for all CPU runs of one resolution. The two scripts in `jw/analysis/` print the diagnostics
-quoted in the write-up (`docs/dev/2026-12/2026-12-04-dycore-verification-jw.md`); their usage is at
-the top of each.
+`run.jl --help` lists the options. Results go to `jw/results/` and figures to `jw/figures/` by
+default, or to `--results-dir` and `--figures-dir`. Use the same number of threads for all CPU runs of
+one resolution.
+
+`compare_jw.jl` compares every unperturbed run in a `jw_T<T>L<L>/` directory with the unperturbed
+`cpu` run, the perturbed `cpu` runs are the noise floor. Per resolution it writes:
+
+- `jw_T<T>L<L>_differences.{png,pdf}`: the area-weighted rms difference to the reference against time
+  for surface pressure, lowest-layer vorticity and lowest-layer temperature, and the absolute difference
+  of the global-mean surface pressure. Days after day 9 are shaded.
+- `jw_T<T>L<L>_maps_day9.{png,pdf}`: surface pressure, lowest-layer vorticity and the surface-pressure
+  difference to the reference at day 9, one row per run. The reference's row shows a perturbed run's
+  difference.
 
 Measured time for the 15 days, without package loading and model setup but including Julia's
-compilation of the first time step and the copies of the snapshots (`timing_s` in the results files;
-2026-12-04, one H100, AMD EPYC 9554 with 16 threads):
+compilation of the first time step (2026-12-04, one H100, AMD EPYC 9554 with 16 threads):
 
 | | T64L8 | T256L24 |
 |---|---|---|
@@ -75,29 +78,26 @@ compilation of the first time step and the copies of the snapshots (`timing_s` i
 
 ### Time stepping
 
-Every variant runs the model's regular `run!` from an initial state it computes itself. The case's
-model has an `ArrayOutput` that stores the grid variables in memory after `initialize!` (day 0) and
-after every snapshot interval (1 day); after the run `run.jl` copies the stored snapshots to the
-host and writes them out. The output interval also sets Δt, so all variants take the same steps:
-the spin-up step of the leapfrog scheme, then the steps of one day at a time (on Reactant, `run!`
-compiles these steps as one program and stores the snapshots between its calls). There is no NetCDF
-output and no feedback; `compare_jw.jl` checks that Δt, the steps and the snapshot times match the
-reference.
+Every variant runs the model's regular `run!` from an initial state it computes itself. The model has
+an `ArrayOutput` that stores the grid variables in memory after `initialize!` (day 0) and then every
+day; after the run `run.jl` copies the stored snapshots to the host and writes them out. The output
+interval also sets Δt, so all variants take the same steps (on Reactant, `run!` compiles the steps of
+one day as one program and stores the snapshots between its calls). `compare_jw.jl` checks that Δt and
+the snapshot days match the reference.
 
 ### Results files
 
-One run writes `<run>.json` and `<run>.bin` into `<results-dir>/<case>_T<truncation>L<nlayers>/`.
+One run writes `<run>.json` and `<run>.bin` into `<results-dir>/jw_T<truncation>L<nlayers>/`.
 `<run>` is the variant name, with `_seed<N>` for a perturbed initial state.
 
 - `<run>.bin`: the snapshot fields as raw little-endian Float32, a column-major array of size
   (points, fields, snapshots) on the model's native grid. The values are exactly the model's: the
   logarithm of surface pressure in log(Pa), vorticity times the radius (the scaling during a run),
   temperature in K. Divide by the field's `scale` to get its units.
-- `<run>.json`: the fields and their scales, the snapshot times and step counts, the global-mean
-  surface pressure per snapshot, the git commit, the Julia and package versions, the device, the
-  spectral transform and its options (bands, precision, graphs), the number format, Δt and the
-  number of steps. Both are written after the run; `status` is `complete` unless a snapshot holds
-  non-finite values.
+- `<run>.json`: the fields and their scales, the snapshot days, the resolution, Δt, the device, the
+  git commit and the Julia and package versions. Both are written after the run; `status` is
+  `complete` unless a snapshot holds non-finite values. Older results files hold more metadata; they
+  are read the same way.
 
 ## Transform batching on the GPU
 
@@ -153,5 +153,5 @@ differs at rounding level, less than the CPU model does. The full sweep takes 34
 Add one entry to `VARIANTS` in `variants.jl`, e.g. Reactant on the CPU or the dense matrix
 transform (`reactant-cpu` and `cuda-matrix` are there as examples). Then run `run.jl <name>` for each
 resolution. `compare_jw.jl` compares every unperturbed run it finds, so the new variant appears in its
-tables and figures without changes. Its `label` (e.g. "Reactant GPU") names it in the figures;
+figures without changes. Its `label` (e.g. "Reactant GPU") names it in the figures;
 `compare_jw.jl` colours the variants in alphabetical order of their names.
