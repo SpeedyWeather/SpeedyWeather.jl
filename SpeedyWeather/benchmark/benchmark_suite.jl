@@ -297,8 +297,6 @@ abstract type AbstractBenchmarkSuite end
     # Simulated period of every timed run, e.g. `Month(1)` (30 days in SpeedyWeather), or `nothing` for
     # `n_timesteps` time steps (a few seconds wallclock, scaled by `timestep_multiplier`)
     period::Vector{Union{Nothing, Dates.Period}} = fill(nothing, nruns)
-    # number of steps of every timed run, incl. the spin-up steps of the time stepper
-    nsteps::Vector{Int} = fill(0, nruns)
     # median SYPD of the timed runs, and of the slowest and the fastest run
     SYPD::Vector{Float64} = fill(0.0, nruns)
     SYPD_min::Vector{Float64} = fill(0.0, nruns)
@@ -442,7 +440,6 @@ function run_benchmark!(suite::BenchmarkSuite, i::Integer)
         Second(suite.period[i])     # SpeedyWeather converts months and years (30, 365 days)
     end
     nsteps_run = n_steps_run(model, period)     # steps of every timed run, incl. spin-up, for the SYPD
-    suite.nsteps[i] = nsteps_run
 
     # Warm up before timing: run a few steps so JIT compilation of the time
     # loop happens here rather than inside the timed run below. The timed run
@@ -527,7 +524,7 @@ function write_results(md, suite::BenchmarkSuite)
     column_header *= print_dynamics ? "| Dynamics " : ""
     column_header *= print_physics ? "| Physics " : ""
     column_header *= print_transform ? "| Transform " : ""
-    column_header *= print_period ? "| Period | Steps " : ""
+    column_header *= print_period ? "| Period " : ""
     column_header *= "| Δt | SYPD | Runs | Spread | Memory"
     column_header *= print_compile ? "| Compile |" : "|"
 
@@ -548,7 +545,7 @@ function write_results(md, suite::BenchmarkSuite)
         row *= print_dynamics ? "| $(suite.dynamics[i]) " : ""
         row *= print_physics ? "| $(suite.physics[i]) " : ""
         row *= print_transform ? "| $(suite.spectral_transform[i]) " : ""
-        row *= print_period ? "| $(something(suite.period[i], "—")) | $(suite.nsteps[i]) " : ""
+        row *= print_period ? "| $(something(suite.period[i], "—")) " : ""
 
         Δt = round(Int, suite.Δt[i])
         ok = suite.status[i] == "ok"
