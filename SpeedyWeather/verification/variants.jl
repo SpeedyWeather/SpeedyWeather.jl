@@ -51,7 +51,7 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.ReactantDevice(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
         device = () -> reactant_device(),
-        include = ["backends/reactant.jl"],
+        include = String[],
     ),
     "reactant-gpu-shift" => (;
         label = "Reactant GPU, zonal-mean shift",
@@ -61,7 +61,7 @@ const VARIANTS = Dict(
         architecture = () -> SpeedyWeather.ReactantDevice(),
         transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = true),
         device = () -> reactant_device(),
-        include = ["backends/reactant.jl"],
+        include = String[],
     ),
     "reactant-cpu" => (;
          label = "Reactant CPU",
@@ -71,7 +71,7 @@ const VARIANTS = Dict(
          architecture = () -> SpeedyWeather.ReactantDevice(),
          transform = spectral_grid -> SpectralTransform(spectral_grid),
          device = () -> reactant_device(),
-         include = ["backends/reactant.jl"],
+         include = String[],
      ),
      "cuda-matrix" => (;
          label = "CUDA, matrix transform",
