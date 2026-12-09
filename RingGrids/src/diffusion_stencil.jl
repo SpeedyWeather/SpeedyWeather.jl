@@ -1,0 +1,121 @@
+"""$(TYPEDSIGNATURES)
+Precompute a conservative finite-volume stencil of horizontal diffusion on a ring `grid`, for a planet of `radius` [m]
+and a `diffusivity` [m²/s] (defaults: unit sphere, unit diffusivity). Returns `columns`, `weights` (both `npoints × n`,
+the tendency of a field `T` is `dT[i] = sum_m weights[i, m] * T[columns[i, m]]`, padded with the point itself and weight
+zero) and the cell `area` [m²] (computed on a sphere of that `radius`).
+
+The optional `weight` is the fraction in [0, 1] of every grid cell that takes part (a `Field`, or any array with one
+element per grid point; default: all cells fully). A face between two cells is weighted by the smaller of their fractions,
+so that no flux goes through a face of a cell with fraction zero, and `dT` is a diffusion of the quantity `weight * T`
+per area. Rows of `weights` sum to zero (a uniform field stays uniform) and
+`sum(area .* weight .* dT) = 0` (conservative) for any `T`. For cells with weight zero all weights are zero, and such cells
+do not enter the stencil of any other cell. Between neighbouring rings the field of both rings is linearly interpolated in
+longitude to the midpoints of the segments of the shared face. Any grid with iso-latitude rings and equidistant longitudes
+per ring is supported, grids with rings at the poles throw an `ArgumentError`. The stencil is built on the CPU,
+use `on_architecture` to move the results to another device."""
+function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Real = 1, radius::Real = 1)
+    Grid = nonparametric_type(typeof(grid))
+    nlat_half = grid.nlat_half
+    nlat = get_nlat(Grid, nlat_half)
+    rings = eachring(Grid, nlat_half)
+    npoints = last(rings[end])
+    londs, latds = get_londlatds(Grid, nlat_half)
+    lats = [deg2rad(latds[first(ring)]) for ring in rings]          # latitude per ring
+    all(abs.(lats) .< π / 2 - 1.0e-9) || throw(ArgumentError("diffusion_stencil does not support grids with rings at the poles"))
+    nlons = [length(ring) for ring in rings]
+    lon0 = [deg2rad(londs[first(ring)]) for ring in rings]          # longitude of 1st point per ring
+    lat_edges = [π / 2; (lats[1:(end - 1)] .+ lats[2:end]) ./ 2; -π / 2]
+
+    fraction = weight_fraction(weight, npoints)                    # fraction of each cell taking part
+    rates = [Dict{Int, Float64}() for _ in 1:npoints]                # rates[a][b]: coefficient of T_b in dQ_a/dt, in unit-sphere
+    area = zeros(npoints)
+
+    # exchange of the quantity between cells a, b: rate_a += c (T_b - T_a), rate_b += c (T_a - T_b)
+    add!(row, column, value) = rates[row][column] = get(rates[row], column, 0.0) + value
+    function exchange!(a, b, c)
+        (c == 0 || a == b) && return nothing
+        for (i, j) in ((a, b), (b, a))
+            rates[i][i] = get(rates[i], i, 0.0) - c
+            rates[i][j] = get(rates[i], j, 0.0) + c
+        end
+        return nothing
+    end
+
+    for j in 1:nlat
+        Δλ = 2π / nlons[j]
+        area[rings[j]] .= Δλ * (sin(lat_edges[j]) - sin(lat_edges[j + 1])) * radius^2
+
+        # zonal faces between neighbouring cells in the ring, face length Δφ, distance cos(φ) Δλ
+        c0 = (lat_edges[j] - lat_edges[j + 1]) / (cos(lats[j]) * Δλ)
+        for k in 1:nlons[j]
+            a, b = first(rings[j]) + k - 1, first(rings[j]) + mod(k, nlons[j])
+            exchange!(a, b, c0 * min(fraction[a], fraction[b]))
+        end
+
+        # meridional faces to the next ring south, interpolate both rings to the midpoints of the face segments
+        j == nlat && continue
+        faces = (rings[j], rings[j + 1])
+        Δλs = (2π / nlons[j], 2π / nlons[j + 1])
+        offsets = (lon0[j], lon0[j + 1])
+        edges = Float64[]                                           # longitudes of cell edges, both rings
+        for r in 1:2, k in 0:(nlons[j + r - 1] - 1)
+            push!(edges, mod(offsets[r] + (k - 0.5) * Δλs[r], 2π))
+        end
+        sort!(edges)
+        push!(edges, edges[1] + 2π)
+        distance = lats[j] - lats[j + 1]
+        for s in 1:(length(edges) - 1)
+            length_s = edges[s + 1] - edges[s]
+            length_s < 1.0e-12 && continue
+            λ = (edges[s] + edges[s + 1]) / 2
+            stencils = ntuple(2) do r                               # interpolation of ring r to λ, weighted by the fraction
+                position = (λ - offsets[r]) / Δλs[r]
+                west = floor(Int, position)
+                frac = position - west
+                cells = (first(faces[r]) + mod(west, nlons[j + r - 1]), first(faces[r]) + mod(west + 1, nlons[j + r - 1]))
+                interpolation_weights = ((1 - frac) * fraction[cells[1]], frac * fraction[cells[2]])
+                total = interpolation_weights[1] + interpolation_weights[2]
+                inside = first(faces[r]) + mod(floor(Int, position + 0.5), nlons[j + r - 1])   # cell containing λ
+                (cells, interpolation_weights ./ ifelse(total > 0, total, 1.0), inside)
+            end
+            face_weight = min(fraction[stencils[1][3]], fraction[stencils[2][3]])
+            c = face_weight * cos(lat_edges[j + 1]) * length_s / distance
+            c == 0 && continue
+            # flux F = c (T_south - T_north) of interpolated values, into the cell of the north ring and out of
+            # the cell of the south ring that contain the segment
+            north, south = stencils[1][3], stencils[2][3]
+            for (cell, factor) in zip(stencils[1][1], stencils[1][2])
+                factor == 0 && continue                                # cells with fraction zero don't enter (their values may be NaN)
+                add!(north, cell, -c * factor)
+                add!(south, cell, c * factor)
+            end
+            for (cell, factor) in zip(stencils[2][1], stencils[2][2])
+                factor == 0 && continue
+                add!(north, cell, c * factor)
+                add!(south, cell, -c * factor)
+            end
+        end
+    end
+
+    # tendency of T = rate / (fraction * area), with area on the unit sphere replaced by R² area, diffusivity / R²
+    width = maximum(length.(rates))
+    columns = repeat(collect(1:npoints), 1, width)
+    weights = zeros(npoints, width)
+    for i in 1:npoints
+        fraction[i] > 0 || continue
+        for (m, (col, val)) in enumerate(sort!(collect(rates[i])))
+            columns[i, m] = col
+            weights[i, m] = diffusivity * val / (fraction[i] * area[i])
+        end
+    end
+    return columns, weights, area
+end
+
+
+# fraction of each cell taking part, as Float64 vector on the CPU
+weight_fraction(::Nothing, npoints) = ones(npoints)
+function weight_fraction(weight, npoints)
+    fraction = Float64.(Array(weight isa AbstractField ? weight.data : weight))
+    length(fraction) == npoints || throw(DimensionMismatch("weight has $(length(fraction)) elements, grid has $npoints points"))
+    return clamp.(vec(fraction), 0, 1)
+end

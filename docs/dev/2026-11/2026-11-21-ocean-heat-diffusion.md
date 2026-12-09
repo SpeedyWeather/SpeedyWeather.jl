@@ -18,6 +18,10 @@ Base revision: 7626f058bf27fb0a43472830fb8fcb955780de68
 - After review: work arrays are scratch variables, `set!(model; land_sea_mask, Δt)` rebuilds the stencil, substeps
   use the ocean's time step, a bounds check catches a missing `initialize!`, land cells don't enter the interpolation,
   documented that sea ice breaks heat conservation of the coupled system, tests also on the HEALPix grid.
+- After the maintainer's review: the stencil builder is `RingGrids.diffusion_stencil` (generic: optional `weight`
+  keyword for the fraction of each cell taking part, `diffusivity`, `radius`), `OceanHeatDiffusion` passes the ocean
+  fraction; the stencil is built on the CPU and moved to the model's architecture in the model's number format, GPU test
+  added; with a single substep one kernel writes the tendency directly (no increment arrays touched).
 
 ## Problem description
 
@@ -33,10 +37,13 @@ This is the diffusion part only, which is useful on its own (Donnadieu et al. 20
 
 - `SlabOcean` has a `heat_transport` component: `NoOceanHeatTransport` (default, a no-op that compiles away) or
   `OceanHeatDiffusion`.
-- `OceanHeatDiffusion` precomputes at `initialize!` a padded sparse stencil (columns, weights) on the ring grid:
+- `OceanHeatDiffusion` precomputes at `initialize!` (with `RingGrids.diffusion_stencil`, on the CPU, then moved to the
+  model's architecture) a padded sparse stencil (columns, weights) on the ring grid:
   zonal faces between neighbours, meridional faces between rings with both rings linearly interpolated in longitude
   to the midpoints of the face segments, every face weighted by the smaller ocean fraction of its two cells.
-  The stencil is applied in a kernel that adds to the SST tendency.
+  The stencil is applied in a kernel that adds to the SST tendency: a single kernel for one substep, for several substeps
+  one kernel per substep on increments plus a final one that adds the tendency (each substep needs the neighbours'
+  values of the previous one, so substeps cannot be fused into one kernel).
 - The transport is set by the depth-integrated diffusivity `diffusivity_depth` = D H = 1.25e6 m³/s (Codron's
   25000 m²/s at 50 m), flux = ρ c D H ∇T, so it does not depend on the mixed-layer depth; `diffusivity` [m²/s] overrides.
   A later 2-layer scheme can split D H between layers.
@@ -44,12 +51,16 @@ This is the diffusion part only, which is useful on its own (Donnadieu et al. 20
 
 ## Testing and verification
 
-Heat conservation, uniform field, no flux into land, accuracy of the Laplacian of a spherical harmonic, default
-output unchanged, stability number; see `test/parameterizations/ocean_heat_transport.jl`.
+The stencil (zero row sums, conservation with and without a mask, uniform field, masked cells, polar rings error) is
+tested in `RingGrids/test/diffusion_stencil.jl`. The ocean tests cover
+heat conservation, uniform field, no flux into land, accuracy of the Laplacian of a spherical harmonic, default
+output unchanged, stability number, the single-kernel path against the substep kernel; see
+`test/parameterizations/ocean_heat_transport.jl`. `test/GPU/ocean_heat_transport.jl` compares the tendency on GPU with the CPU
+for one and several substeps and runs a few time steps.
 
 ## Documentation changes
 
-A section "Ocean heat transport" in `docs/src/ocean.md`.
+A section "Ocean heat transport" in `docs/src/ocean.md`; `diffusion_stencil` has a docstring.
 
 ## Known limitations
 

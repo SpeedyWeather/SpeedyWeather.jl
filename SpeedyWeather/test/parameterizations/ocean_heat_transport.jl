@@ -156,6 +156,44 @@ end
         @info "10 m ocean at T43, FullGaussianGrid" diffusion.substeps std0 std_after = std(T[.!land])
     end
 
+    @testset "Single kernel for one substep equals one step of the increment kernel" begin
+        simulation = heat_diffusion_simulation(truncation = 21)
+        (; model) = simulation
+        diffusion = model.ocean.heat_transport
+        (; land_fraction) = model.land_sea_mask
+        @test diffusion.substeps == 1
+        T = 280 .+ 10 .* rand(length(land_fraction.data))
+        dT_single = heat_transport_tendency(simulation, T)      # one kernel, adds the tendency directly
+        @test any(dT_single.data .!= 0)
+
+        # the kernel of the substeps with one step of Δt from zero increment, divided by Δt, is the same tendency
+        Δt = model.time_stepping.Δt
+        next = zero(T)
+        SpeedyWeather.launch!(
+            SpeedyWeather.CPU(), SpeedyWeather.LinearWorkOrder, size(T), SpeedyWeather.ocean_heat_diffusion_kernel!,
+            next, zero(T), T, land_fraction.data, diffusion.columns, diffusion.weights, Δt
+        )
+        @test next ./ Δt ≈ dT_single.data
+    end
+
+    @testset "Substepped path agrees with one substep up to the diffusion accuracy" begin
+        simulation = heat_diffusion_simulation(truncation = 21)
+        (; model) = simulation
+        diffusion = model.ocean.heat_transport
+        T = 280 .+ 10 .* rand(length(model.land_sea_mask.land_fraction.data))
+        dT_single = heat_transport_tendency(simulation, T)
+        diffusion.substeps = 4                                  # multi-kernel path with the same stencil
+        dT_multi = heat_transport_tendency(simulation, T)
+        diffusion.substeps = 1
+        # substeps average the tendency over the interval, which differs at second order in Δt * rate
+        number = SpeedyWeather.stability_number(diffusion, ocean_time_step(model))
+        @test maximum(abs, dT_multi.data .- dT_single.data) < 4 * number * maximum(abs, dT_single.data)
+        land = model.land_sea_mask.land_fraction.data .>= 1
+        weights = diffusion.area .* (1 .- model.land_sea_mask.land_fraction.data)
+        @test abs(sum(weights .* dT_multi.data)) < 1.0e-12 * sum(weights .* abs.(dT_multi.data))
+        @test all(dT_multi.data[land] .== 0)
+    end
+
     @testset "Runs with sea ice" begin
         simulation = heat_diffusion_simulation()
         run!(simulation, steps = 10)

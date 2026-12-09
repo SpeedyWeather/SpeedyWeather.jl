@@ -656,6 +656,24 @@ field3D[.~mask, :] == other_field3D[.~mask, :]
 
 Grid points not referenced by `indices` (the masked ones) are **left unchanged**.
 
+## Diffusion stencil
+
+`diffusion_stencil` precomputes a conservative finite-volume stencil of horizontal diffusion on any ring grid
+without rings at the poles (e.g. Gaussian, HEALPix, octahedral grids, not Clenshaw grids with poles).
+It returns `columns`, `weights` and the cell `area`, such that the diffusion tendency of a field `T`
+(flattened to a vector) is `dT[i] = sum_m weights[i, m] * T[columns[i, m]]`. The optional keyword `weight`
+is the fraction of every cell that takes part (e.g. an ocean fraction), `diffusivity` [m²/s] and `radius` [m] scale the stencil.
+Faces are weighted by the smaller fraction of their two cells so that nothing flows through cells with weight zero.
+The stencil is built on the CPU, use `on_architecture` to move the arrays to a GPU.
+
+```@example ringgrids
+grid = OctahedralGaussianGrid(8)
+columns, weights, area = diffusion_stencil(grid, diffusivity = 1000, radius = 6.371e6)
+T = rand(Float64, RingGrids.get_npoints(grid))
+dT = vec(sum(weights .* T[columns], dims = 2))
+sum(area .* dT)      # conserved up to rounding
+```
+
 ## Function index
 
 ```@autodocs

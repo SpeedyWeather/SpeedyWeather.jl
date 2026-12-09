@@ -145,6 +145,9 @@ export zonal_mean
 
 export unmasked_indices, copy_unmasked!
 
+# DIFFUSION
+export diffusion_stencil
+
 # CONSTANTS
 const DEFAULT_NF = Float32
 const DEFAULT_ARRAYTYPE = Array
@@ -190,6 +193,7 @@ include("interpolation_3d.jl")
 include("vertices.jl")
 include("statistics.jl")
 include("copy_unmasked.jl")
+include("diffusion_stencil.jl")
 
 # ASSET DOWNLOADING
 export get_asset, load_asset, ASSETS_URL, DEFAULT_ASSETS_VERSION

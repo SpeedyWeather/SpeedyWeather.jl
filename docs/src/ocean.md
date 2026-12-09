@@ -135,7 +135,8 @@ ocean = SlabOcean(spectral_grid, heat_transport = OceanHeatDiffusion(spectral_gr
 ```
 
 `OceanHeatDiffusion` is a conservative finite-volume discretization on ring grids that is
-precomputed at `initialize!` and rebuilt by `set!(model; land_sea_mask)` or `set!(model; Δt)`. Heat, not temperature, is conserved,
+precomputed at `initialize!` (with `RingGrids.diffusion_stencil`, which takes the ocean fraction as weight, on the CPU, and then moves the
+stencil to the architecture of the model, so it runs on GPUs too) and rebuilt by `set!(model; land_sea_mask)` or `set!(model; Δt)`. Heat, not temperature, is conserved,
 and there is no flux through coastlines: every face between two cells is weighted by the smaller of their
 ocean fractions. The transport continues under sea ice, but there the coupled system does not conserve heat:
 [`ThermodynamicSeaIce`](@ref) has no energy budget, so heat converging under the ice melts it and
@@ -146,6 +147,8 @@ diffusivity `diffusivity_depth` ``K = D H`` [m³/s] (default 1.25e6, which is Co
 so that the transport does not depend on the mixed-layer depth ``H`` and the diffusivity is ``D = K/H``. Alternatively
 set `diffusivity` [m²/s] directly. The scheme is explicit in time, `initialize!` chooses the number of substeps per ocean time step
 such that the stability number is below 0.5 (`substeps`), which matters for shallow oceans where ``D`` is large.
+With one substep a single kernel writes the tendency, with several substeps one kernel is launched per substep
+as each needs the neighbours' values of the previous one.
 
 Depending on the presence of sea ice, the sensible and latent heat fluxes are subject to
 insulation, see [Thermodynamic sea ice model](@ref). The insulation is applied as a flux reduction

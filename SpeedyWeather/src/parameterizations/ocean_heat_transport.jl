@@ -14,8 +14,9 @@ heat_transport_changed!(::NoOceanHeatTransport, ::AbstractOcean, ::AbstractModel
 
 """Horizontal diffusion of the mixed-layer temperature of a [`SlabOcean`](@ref), a simple
 parameterization of ocean heat transport by eddies and currents. Conservative finite-volume
-discretization on ring grids, precomputed at `initialize!`. Heat (not temperature) is the conserved
-quantity, there is no flux through coastlines (every face is weighted by the smaller ocean fraction
+discretization on ring grids, precomputed at `initialize!` with `RingGrids.diffusion_stencil` and the ocean fraction
+`1 - land_fraction` as weight. Heat (not temperature) is conserved,
+there is no flux through coastlines (every face is weighted by the smaller ocean fraction
 of its two cells). The transport continues under sea ice, there the heat it conserves is not conserved by the
 coupled system though as [`ThermodynamicSeaIce`](@ref) has no energy budget: heat converging under
 the ice melts it, heat diverging grows it, with the sea surface temperature held at freezing. Between neighbouring rings the temperature
@@ -31,8 +32,13 @@ doi:10.1007/s00382-011-1031-3) 25000 m²/s for a 50 m layer. Alternatively set `
 of the depth. Both are independent of the planet's radius. The stencil is built from the land-sea mask at `initialize!`
 and rebuilt by `set!(model; land_sea_mask)` and `set!(model; Δt)`.
 Any grid with iso-latitude rings and equidistant longitudes per ring is supported, rings at the poles are not.
+The stencil is built on the CPU and then moved to the architecture of the model in its number format, so
+the component works on GPUs too (`SlabOcean(spectral_grid, heat_transport = OceanHeatDiffusion(spectral_grid))` with a
+GPU `spectral_grid`).
 The scheme is explicit in time, so at `initialize!` the number of substeps per ocean time step is chosen such that
-the stability number is below 0.5. Fields and options are $(TYPEDFIELDS)"""
+the stability number is below 0.5. With one substep a single kernel adds the tendency to the sea surface temperature
+tendency, with several substeps each one is a kernel launch as it needs the neighbours' values of the previous one.
+Fields and options are $(TYPEDFIELDS)"""
 @kwdef mutable struct OceanHeatDiffusion{NF, MatrixInt, MatrixNF, VectorNF} <: AbstractOceanHeatTransport
     "[OPTION] Depth-integrated diffusivity, diffusivity times mixed-layer depth [m³/s]"
     diffusivity_depth::NF = 1.25e6
@@ -62,7 +68,8 @@ the stability number is below 0.5. Fields and options are $(TYPEDFIELDS)"""
     max_rate::NF = 0
 end
 
-"""$(TYPEDSIGNATURES) Generator using the number format, array type and architecture of `spectral_grid`."""
+"""$(TYPEDSIGNATURES) Generator using the number format, array type and architecture of `spectral_grid`: the stencil
+arrays are allocated on that architecture (empty until `initialize!`) and `initialize!` fills them there in that number format."""
 function OceanHeatDiffusion(SG::SpectralGrid; kwargs...)
     (; NF, architecture) = SG
     columns = on_architecture(architecture, zeros(Int, 0, 0))
@@ -84,10 +91,12 @@ function initialize!(heat_transport::OceanHeatDiffusion{NF}, ocean::AbstractOcea
     diffusivity_used = isnan(diffusivity) ? diffusivity_depth / ocean.mixed_layer_depth : diffusivity
     heat_transport.diffusivity_used = diffusivity_used
 
+    # the stencil is built on the CPU (Float64) and then moved to the architecture of the model in its number format
     arch = architecture(model.land_sea_mask.land_fraction)
-    land_fraction = on_architecture(CPU(), model.land_sea_mask.land_fraction)
-    columns, weights, area = ring_diffusion_stencil(
-        model.spectral_grid.grid, land_fraction, Float64(diffusivity_used), Float64(model.geometry.radius[])
+    ocean_fraction = 1 .- Array(model.land_sea_mask.land_fraction.data)
+    columns, weights, area = RingGrids.diffusion_stencil(
+        model.spectral_grid.grid;
+        weight = ocean_fraction, diffusivity = Float64(diffusivity_used), radius = Float64(model.geometry.radius[])
     )
 
     heat_transport.max_rate = NF(maximum(sum(abs, weights, dims = 2)))
@@ -115,121 +124,27 @@ stable if below 1, before substepping. The Gershgorin bound `max_rate` is close 
 so this estimate is nearly tight."""
 stability_number(heat_transport::OceanHeatDiffusion, Δt) = Δt * heat_transport.max_rate / 2
 
-"""$(TYPEDSIGNATURES)
-Precompute the conservative diffusion stencil on a ring `grid` with `land_fraction` and diffusivity `D` [m²/s] on a planet
-of `radius` [m]. Returns `columns`, `weights` (both `npoints × n`, tendency `dT[i] = sum_m weights[i, m] * T[columns[i, m]]`)
-and the cell `area` [m²]. Rows of `weights` sum to zero (uniform field stays uniform) and
-`sum(area .* (1 .- land_fraction) .* dT) = 0` (conservative), for any `T`. For points without
-any ocean the weights are zero."""
-function ring_diffusion_stencil(grid::AbstractGrid, land_fraction, D::Real, radius::Real)
-    Grid = RingGrids.nonparametric_type(typeof(grid))
-    nlat_half = grid.nlat_half
-    nlat = RingGrids.get_nlat(Grid, nlat_half)
-    rings = RingGrids.eachring(Grid, nlat_half)
-    npoints = last(rings[end])
-    londs, latds = RingGrids.get_londlatds(Grid, nlat_half)
-    lats = [deg2rad(latds[first(ring)]) for ring in rings]          # latitude per ring
-    all(abs.(lats) .< π / 2 - 1.0e-9) || throw(ArgumentError("OceanHeatDiffusion does not support grids with rings at the poles"))
-    nlons = [length(ring) for ring in rings]
-    lon0 = [deg2rad(londs[first(ring)]) for ring in rings]          # longitude of 1st point per ring
-    lat_edges = [π / 2; (lats[1:(end - 1)] .+ lats[2:end]) ./ 2; -π / 2]
-
-    ocean = clamp.(1 .- Float64.(land_fraction.data), 0, 1)   # ocean fraction
-    rates = [Dict{Int, Float64}() for _ in 1:npoints]                # rates[a][b]: coefficient of T_b in dH_a/dt, in unit-sphere
-    area = zeros(npoints)
-
-    # heat exchange between cells a, b: rate_a += c (T_b - T_a), rate_b += c (T_a - T_b)
-    add!(row, column, value) = rates[row][column] = get(rates[row], column, 0.0) + value
-    function exchange!(a, b, c)
-        (c == 0 || a == b) && return nothing
-        for (i, j) in ((a, b), (b, a))
-            rates[i][i] = get(rates[i], i, 0.0) - c
-            rates[i][j] = get(rates[i], j, 0.0) + c
-        end
-        return nothing
-    end
-
-    for j in 1:nlat
-        Δλ = 2π / nlons[j]
-        area[rings[j]] .= Δλ * (sin(lat_edges[j]) - sin(lat_edges[j + 1])) * radius^2
-
-        # zonal faces between neighbouring cells in the ring, face length Δφ, distance cos(φ) Δλ
-        c0 = (lat_edges[j] - lat_edges[j + 1]) / (cos(lats[j]) * Δλ)
-        for k in 1:nlons[j]
-            a, b = first(rings[j]) + k - 1, first(rings[j]) + mod(k, nlons[j])
-            exchange!(a, b, c0 * min(ocean[a], ocean[b]))
-        end
-
-        # meridional faces to the next ring south, interpolate both rings to the midpoints of the face segments
-        j == nlat && continue
-        faces = (rings[j], rings[j + 1])
-        Δλs = (2π / nlons[j], 2π / nlons[j + 1])
-        offsets = (lon0[j], lon0[j + 1])
-        edges = Float64[]                                           # longitudes of cell edges, both rings
-        for r in 1:2, k in 0:(nlons[j + r - 1] - 1)
-            push!(edges, mod(offsets[r] + (k - 0.5) * Δλs[r], 2π))
-        end
-        sort!(edges)
-        push!(edges, edges[1] + 2π)
-        distance = lats[j] - lats[j + 1]
-        for s in 1:(length(edges) - 1)
-            length_s = edges[s + 1] - edges[s]
-            length_s < 1.0e-12 && continue
-            λ = (edges[s] + edges[s + 1]) / 2
-            stencils = ntuple(2) do r                               # interpolation of ring r to λ, ocean-fraction weighted
-                position = (λ - offsets[r]) / Δλs[r]
-                west = floor(Int, position)
-                frac = position - west
-                cells = (first(faces[r]) + mod(west, nlons[j + r - 1]), first(faces[r]) + mod(west + 1, nlons[j + r - 1]))
-                interpolation_weights = ((1 - frac) * ocean[cells[1]], frac * ocean[cells[2]])
-                total = interpolation_weights[1] + interpolation_weights[2]
-                inside = first(faces[r]) + mod(floor(Int, position + 0.5), nlons[j + r - 1])   # cell containing λ
-                (cells, interpolation_weights ./ ifelse(total > 0, total, 1.0), inside)
-            end
-            face_ocean = min(ocean[stencils[1][3]], ocean[stencils[2][3]])
-            c = face_ocean * cos(lat_edges[j + 1]) * length_s / distance
-            c == 0 && continue
-            # flux F = c (T_south - T_north) of interpolated temperatures, into the cell of the north ring and out of
-            # the cell of the south ring that contain the segment
-            north, south = stencils[1][3], stencils[2][3]
-            for (cell, weight) in zip(stencils[1][1], stencils[1][2])
-                weight == 0 && continue                                # land cells don't enter (their SST may be NaN)
-                add!(north, cell, -c * weight)
-                add!(south, cell, c * weight)
-            end
-            for (cell, weight) in zip(stencils[2][1], stencils[2][2])
-                weight == 0 && continue
-                add!(north, cell, c * weight)
-                add!(south, cell, -c * weight)
-            end
-        end
-    end
-
-    # tendency of T = rate / (ocean fraction * area), with area on the unit sphere replaced by R² area, D / R²
-    width = maximum(length.(rates))
-    columns = repeat(collect(1:npoints), 1, width)
-    weights = zeros(npoints, width)
-    for i in 1:npoints
-        ocean[i] > 0 || continue
-        for (m, (col, val)) in enumerate(sort!(collect(rates[i])))
-            columns[i, m] = col
-            weights[i, m] = D * val / (ocean[i] * area[i])
-        end
-    end
-    return columns, weights, area
-end
-
 function heat_transport!(dsst, vars, heat_transport::OceanHeatDiffusion, ocean, model)
     sst = get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature, time_stepper(model.time_stepping, :ocean), ocean)
     (; land_fraction) = model.land_sea_mask
     (; columns, weights, substeps) = heat_transport
     @boundscheck size(columns, 1) == length(dsst) || throw(BoundsError(columns, length(dsst)))   # initialize! called?
-    Δt = time_step(model.time_stepping, :ocean, vars.prognostic.clock)
-    Δt_substep = Δt / substeps
+    NF = eltype(weights)
+    Δt = NF(time_step(model.time_stepping, :ocean, vars.prognostic.clock))   # NF, not Float64, as kernel argument for GPUs
     arch = architecture(dsst)
 
+    if substeps == 1    # one kernel, adds the tendency directly
+        launch!(
+            arch, LinearWorkOrder, size(dsst), ocean_heat_diffusion_tendency_kernel!,
+            dsst, sst, land_fraction, columns, weights
+        )
+        return nothing
+    end
+
     # explicit substeps of the temperature increment, kept as increment to avoid cancellation of
-    # the (small) increment against the temperature itself in low precision
+    # the (small) increment against the temperature itself in low precision. Every substep needs the
+    # neighbours' increments of the previous one, so each is its own kernel launch
+    Δt_substep = Δt / substeps
     increment = vars.scratch.ocean.heat_transport_increment
     increment_next = vars.scratch.ocean.heat_transport_increment_next
     increment .= 0
@@ -242,6 +157,19 @@ function heat_transport!(dsst, vars, heat_transport::OceanHeatDiffusion, ocean, 
     end
     launch!(arch, LinearWorkOrder, size(dsst), ocean_heat_tendency_kernel!, dsst, increment, land_fraction, inv(Δt))
     return nothing
+end
+
+# one explicit Euler step of the diffusion of sst, written to the tendency directly (single substep)
+@kernel inbounds = true function ocean_heat_diffusion_tendency_kernel!(dsst, sst, land_fraction, columns, weights)
+    ij = @index(Global, Linear)         # every grid point ij
+    if land_fraction[ij] < 1            # at least partially ocean
+        tendency = zero(eltype(dsst))
+        for m in axes(weights, 2)
+            column = columns[ij, m]
+            tendency += weights[ij, m] * sst[column]
+        end
+        dsst[ij] += tendency
+    end
 end
 
 @kernel inbounds = true function ocean_heat_diffusion_kernel!(increment_next, increment, sst, land_fraction, columns, weights, Δt)
