@@ -132,7 +132,7 @@ step is always the grid-point equivalent of the 1st spectral step. The previous 
 the parameterizations, vertical advection and the geopotential (which enters the semi-implicit
 dynamics). During the leapfrog start (Euler step and first leapfrog step, `lf == 1`) the previous
 spectral step is not advanced and so the previous grid step is left unchanged. Branch-free (`ifelse`)
-as the clock is traced with Reactant."""
+when the clock is traced with Reactant."""
 function move_prognostic_grid_variables_back!(
         vars::Variables,
         time_stepping::Leapfrog,
@@ -181,8 +181,19 @@ function move_prognostic_grid_variables_back!(
 end
 
 # copy step 2 -> step 1 for one variable (retain current step as the previous one);
-# with `move = false` leave the 1st step unchanged (branch-free for Reactant)
-@inline function copy_step_back!(var, move = true)
+# with `move = false` leave the 1st step unchanged. `copyto!` and not broadcasting: broadcasting
+# first copies the source when it might alias the destination, and on GPU two steps always might,
+# as contiguous views of a GPU array are arrays sharing its allocation (see `Base.mightalias`).
+# That copy is the size of a step and allocated on every time step.
+@inline function copy_step_back!(var, move::Bool = true)
+    if move
+        copyto!(get_step(var, 1), get_step(var, 2))
+    end
+    return nothing
+end
+
+# with Reactant `move` is traced (it depends on the clock), so select branch-free
+@inline function copy_step_back!(var, move)
     var_old = get_step(var, 1)
     var_new = get_step(var, 2)
     var_old .= ifelse.(move, var_new, var_old)

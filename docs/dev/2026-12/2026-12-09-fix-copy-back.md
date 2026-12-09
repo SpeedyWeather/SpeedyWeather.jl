@@ -59,3 +59,10 @@ With this, `transform!(vars, model)` allocates nothing. The original carries the
 | results | — | all 26 output variables **bit-identical** to the unfixed run, all 9 output times |
 
 Scaling that peak by grid size, T768 L64 should now fit on a 40 GB A100 with a few GB to spare: about 35 GB, against out-of-memory before. T1280 L64 would still need about 95 GB.
+
+## Revision: `mightalias` alone doesn't help on GPU
+
+- **First fix:** `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data. On CPU the steps are `SubArray`s of one parent, Base compares their indices, and the broadcast no longer copies.
+- **Why it fails on GPU** (Metal CI, PR #1465): a contiguous view of a GPU array, such as a step `(:, :, k)`, is not a `SubArray` but another `MtlArray`/`CuArray`/`ROCArray` sharing the allocation. GPUArrays' `dataids` identify the allocation, so `mightalias` is true for any two steps, and broadcasting still copies the source. GPUArrays 12.2 added a hook (`GPUArrays.memory_location`) to compare byte ranges instead, but no backend implements it yet (Metal 1.11, CUDA, AMDGPU as installed on 2026-12-09).
+- **Fix:** `copy_step_back!(var, move::Bool)` copies with `copyto!`, which for two GPU arrays is a device memcpy without an alias check. With Reactant `move` is traced (the clock is), so a second method keeps the branch-free broadcast.
+- **Check (Metal, M3):** the previous broadcast allocated exactly one step of device memory per call (4608 bytes for the test field), `copy_step_back!` now allocates 0. The test is `SpeedyWeather/test/GPU/time_stepping.jl` (device allocations are checked with CUDA and Metal).
