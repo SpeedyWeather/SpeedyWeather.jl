@@ -1,6 +1,6 @@
 # Handoff: Reactant time loop needs GPU memory proportional to the number of steps (VegetationClimatology)
 
-> Status: **fixed locally, uncommitted** (2026-12-09). Option 1 done, option 3 only drafted (pass not excluded,
+> Status: **done** (2026-12-09). Option 1 done, option 3 only drafted (pass not excluded,
 > upstream issue not posted), see "Resolution" at the end; the 100-year run on the H100 is still to do.
 
 Date: 2026-12-09. Found on branch `mg/reactant-precision` (PR #1450), revision `b8362b037` (code identical to
