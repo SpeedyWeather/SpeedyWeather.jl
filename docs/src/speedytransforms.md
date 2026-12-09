@@ -729,20 +729,11 @@ to about T1400 with a model next to them.
 
 ### Bands of orders in the Legendre transform
 
-On Reactant the Legendre transform is always a batched matrix multiplication, with one matrix of Legendre
-polynomials per order ``m`` and per parity of ``l - m``: in bands of consecutive orders, with the same
-bands and matrices as on the other architectures (see
-[Legendre transform in bands of orders](@ref legendre_bands)), or with `legendre_bands = 0` padded to all
-degrees and all rings, where half of the matrices is zero. By default there are as many bands of orders as
-of rings (1 up to T128, 4 up to T512, 16 above, `SpeedyTransforms.default_legendre_bands`); one band is the
-same work as the padded layout with the matrices arranged as XLA wants them.
+On Reactant the Legendre transform is always using the [banded Legendere transform](@ref legendre_bands). Configure both together with:
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; dft_bands = 4, legendre_bands = 4)
 ```
-
-Again the results only differ in rounding. The Legendre polynomials need half the memory in 4 bands (T512:
-212 MB instead of 404 MB, T1024: 1.7 GB instead of 3.2 GB).
 
 ### Precision of the matrix multiplications
 
