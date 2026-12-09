@@ -1,5 +1,8 @@
 # Handoff: Reactant time loop needs GPU memory proportional to the number of steps (VegetationClimatology)
 
+> Status: **fixed locally, uncommitted** (2026-12-09). Option 1 done, option 3 only drafted (pass not excluded,
+> upstream issue not posted), see "Resolution" at the end; the 100-year run on the H100 is still to do.
+
 Date: 2026-12-09. Found on branch `mg/reactant-precision` (PR #1450), revision `b8362b037` (code identical to
 `1093dc40f` for everything below), Reactant v0.2.311, Julia 1.12.2, NVIDIA H100 80GB.
 
@@ -161,3 +164,34 @@ the growth is exactly four fields.
 - The T64 numbers above (extrapolated from the per-step growth at T32).
 - Whether the CPU Reactant backend shows the same tables. The StableHLO is produced before the backend-specific
   XLA compilation, so it most likely does.
+
+## Resolution (2026-12-09, on `mg/fix-reactant-memory-leak` from `c790e1e6`)
+
+Mechanism, from a 10-line Reactant reproducer (`2026-12-09-reactant-issue-draft-while-batch-fission.md`):
+`while_simplify` makes the model's fields loop invariants, `while_licm` drops the carried variable and reads
+`select(step == 1, initial, invariant)` (constant memory), then `greedy_while_loop_batch_fission` hoists that
+`select` out of the loop by evaluating it for every step: the table. Excluding any one of the three removes it.
+
+Changes:
+
+- `VegetationClimatology` copies its four fields into the variables only in `initialize!(vars, …)` (option 1).
+- `greedy_while_loop_batch_fission` is not excluded (decided 2026-12-09), only a comment next to
+  `REACTANT_EXCLUDED_PASSES` (SpeedyWeatherInternals `1.1.0+DEV`) describes it as the candidate if the memory
+  of a time loop grows again. The upstream issue is drafted, not posted.
+- Tests: CPU `test/parameterizations/land.jl` (variables set at `initialize!`, not by the time step),
+  Reactant `test_time_loop_memory.jl` (no tensor sized by `n` in the time loop of all four models,
+  correctness group).
+
+Verified on the Reactant CPU backend (macOS, Reactant v0.2.309), PrimitiveWet T32L8:
+
+- Before: compiled temp memory 22,421,600 B (n = 37) and 24,297,056 B (n = 74), 50,688 B per step as on the H100.
+- After: 20,799,744 B for both.
+- With the vegetation fix, the time loop and the single time step compile to identical programs with and
+  without excluding the pattern.
+- The reverse-mode loop (Barotropic, 6 steps) still has extra per-step tables from the same pattern (a
+  `[true, false, …]` mask, a `6×560×2` table), which excluding it removes (gradients still matched Enzyme on
+  the CPU then, 12/12). Not a concern for the forward time loop, but memory of reverse-mode loops is larger
+  than necessary.
+
+Not verified: the 100-year run of `long_integration.jl` on the H100, SYPD on GPU, the full Reactant test
+groups (only the new tests, the Barotropic loop gradients and the land tests were run).
