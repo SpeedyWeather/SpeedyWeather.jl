@@ -279,7 +279,7 @@ of the boundary layer); the smoothing makes the cloud cover approximately indepe
 $(TYPEDFIELDS)"""
 @parameterized @kwdef struct HumiditySmoothing{NF, RI} <: AbstractHumiditySmoothing
     "[OPTION] σ thickness of the averaging window centred on each layer, e.g. 1/8 ≈ a layer at L8 [1]"
-    thickness::NF = 1 / 8
+    @param thickness::NF = 1 / 8 (bounds = Positive, )
 
     "[DERIVED] Lowest layer whose window lies above the boundary layer, set in `initialize!`"
     layer_bottom::RI = Ref(0)
