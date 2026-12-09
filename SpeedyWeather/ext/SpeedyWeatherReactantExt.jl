@@ -162,6 +162,21 @@ function Dates.daysinmonth(year::Reactant.TracedRNumber, month::Reactant.TracedR
     return ifelse(month == 2, 28 + Dates.isleapyear(year), ifelse(thirty_days, 30, 31))
 end
 
+# TODO: move upstream to Reactant, ReactantDatesExt converts Dates' periods to its own only where Dates does,
+# not months and years to days, hours, ... SpeedyWeather does (approximately, 30 and 365 days, also centuries
+# and millenia, see time_stepping/clock.jl), e.g. for the period of the clock, a `ReactantSecond` on Reactant:
+# `run!(simulation, period = Year(10))`. Via seconds, exact as these are whole days
+const ApproximatePeriod = Union{Month, Year, SpeedyWeather.Century, SpeedyWeather.Millenium}
+for (DatesPeriod, ReactantPeriod) in (
+        (:Day, :ReactantDay), (:Hour, :ReactantHour), (:Minute, :ReactantMinute),
+        (:Second, :ReactantSecond), (:Millisecond, :ReactantMillisecond),
+    )
+    @eval Base.convert(::Type{ReactantDatesExt.$ReactantPeriod}, period::ApproximatePeriod) =
+        convert(ReactantDatesExt.$ReactantPeriod, convert(Dates.$DatesPeriod, Second(period)))
+    @eval Base.convert(::Type{ReactantDatesExt.$ReactantPeriod{I}}, period::ApproximatePeriod) where {I} =
+        convert(ReactantDatesExt.$ReactantPeriod{I}, convert(Dates.$DatesPeriod, Second(period)))
+end
+
 # Whether the implicit solver has to be reinitialized (time step changed, or the reference temperature
 # profile is scheduled to be recomputed) depends on the traced clock, so `update` is only known at run
 # time. Instead of branching (`@trace if` would trace all captured model components) the reference
