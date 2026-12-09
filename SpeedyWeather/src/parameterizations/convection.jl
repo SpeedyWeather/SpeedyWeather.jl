@@ -26,6 +26,9 @@ in their paper. Fields and options are $(TYPEDFIELDS)"""
 
     "[OPTION] Temperature of the lowermost layer below which convective rain becomes snow [K]"
     @param freezing_threshold::NF = 273.15 (bounds = Positive,)
+
+    "[OPTION] Compute CAPE, PT, and Pq diagnostics on every layer?"
+    CAPE_diagnostics::Bool = false
 end
 
 Adapt.@adapt_structure BettsMillerConvection
@@ -75,9 +78,8 @@ and relaxes current vertical profiles to the adjusted references."""
     humid_tend = get_tendency_step(vars.tendencies.grid.humidity, time_stepping, convection)
     pₛ = vars.parameterizations.surface_pressure[ij]        # surface pressure [Pa]
     NF = eltype(temp)
-    CAPE_per_layer = vars.parameterizations.CAPE_per_layer  # 3D, one value per layer
-    Pq_per_layer = vars.parameterizations.Pq_per_layer # per-layer precipitation due to humidity relaxation
-    PT_per_layer = vars.parameterizations.PT_per_layer # per-layer precipitation due to temperature relaxation
+    CAPE_per_layer = haskey(vars.parameterizations, :CAPE_per_layer) ?
+        vars.parameterizations.CAPE_per_layer : nothing  # 3D, one value per layer
 
     # thermodynamics
     ρ = atmosphere.water_density                # density of water [kg/m³]
@@ -105,6 +107,9 @@ and relaxes current vertical profiles to the adjusted references."""
 
     τ⁻¹ = inv(relaxation_time(convection))
 
+    # check if per-layer diagnostics should be stored
+    store_per_layer = haskey(vars.parameterizations, :Pq_per_layer)
+
     # skip constants compared to Frierson 2007, i.e. no /τ, /gravity, *cₚ/Lᵥ
     # full-range, branchless: above LZB, temp_ref_profile == temp and humid_ref_profile == humid
     # (see pseudo_adiabat!) so Pq, PT accumulate exact zero there without a mask; Qref needs a
@@ -125,17 +130,23 @@ and relaxes current vertical profiles to the adjusted references."""
         Pq += dq
         PT += dT
 
-        # per-level output, with the conversion constants applied to convert to equivalent precipitation units
-        Pq_per_layer[ij, k] = dq * τ⁻¹ * pₛ / g
-        PT_per_layer[ij, k] = dT * τ⁻¹ * cₚ * pₛ/ (Lᵥ * g)
+        # per-layer output, with the conversion constants applied to convert to equivalent precipitation units
+        if store_per_layer
+            vars.parameterizations.Pq_per_layer[ij, k] = dq * τ⁻¹ * pₛ / g
+            vars.parameterizations.PT_per_layer[ij, k] = dT * τ⁻¹ * cₚ * pₛ/ (Lᵥ * g)
+        end
 
         in_column = k >= level_zero_buoyancy
         Qref -= ifelse(in_column, humid_ref_profile[ij, k], zero(NF)) * Δσ[k]  # eq (11) but in σ coordinates
     end
 
-    # Store diagnostics before convection adjustments
-    vars.parameterizations.Pq[ij] = Pq * τ⁻¹ * pₛ / g                  # precipitation due to humidity relaxation
-    vars.parameterizations.PT[ij] = PT * τ⁻¹ * cₚ * pₛ / (Lᵥ * g)      # precipitation due to temperature relaxation
+    # store diagnostics before convection adjustments
+    if haskey(vars.parameterizations, :Pq)
+        vars.parameterizations.Pq[ij] = Pq * τ⁻¹ * pₛ / g                  # precipitation due to humidity relaxation
+        vars.parameterizations.PT[ij] = PT * τ⁻¹ * cₚ * pₛ / (Lᵥ * g)      # precipitation due to temperature relaxation
+    end
+
+    # always store CAPE
     vars.parameterizations.CAPE[ij] = CAPE # Convective Available Potential Energy (CAPE)
 
     # ADJUST PROFILES FOLLOWING FRIERSON 2007
@@ -211,7 +222,7 @@ and relaxes current vertical profiles to the adjusted references."""
     return nothing
 end
 
-function variables(::BettsMillerConvection)
+function variables(convection::BettsMillerConvection)
     return (
         ParameterizationVariable(:rain_rate_convection, Grid2D(), desc = "Convective precipitation rate", units = "m/s"),
         ParameterizationVariable(:snow_rate_convection, Grid2D(), desc = "Convective snow rate", units = "m/s"),
@@ -219,11 +230,14 @@ function variables(::BettsMillerConvection)
         ParameterizationVariable(:snow_rate, Grid2D(), desc = "Snow rate (large-scale + convection)", units = "m/s"),
         ParameterizationVariable(:cloud_top, Grid2D(), desc = "Cloud top layer index", units = "1"),
         ParameterizationVariable(:CAPE, Grid2D(), desc = "Convective Available Potential Energy (CAPE)", units = "J/kg"),
+
+        (convection.CAPE_diagnostics ? (
         ParameterizationVariable(:CAPE_per_layer, GridXYZ(), desc = "Convective Available Potential Energy (CAPE) per vertical layer", units = "J/kg"),
-        ParameterizationVariable(:PT, Grid2D(), desc = "Precipitation due to warming", units = "mm/s"),
-        ParameterizationVariable(:Pq, Grid2D(), desc = "Precipitation due to drying", units = "mm/s"),
+        ParameterizationVariable(:PT, Grid2D(), desc = "Precipitation due to temperature relaxation", units = "mm/s"),
+        ParameterizationVariable(:Pq, Grid2D(), desc = "Precipitation due to humidity relaxation", units = "mm/s"),
         ParameterizationVariable(:PT_per_layer, GridXYZ(), desc = "Precipitation due to temperature relaxation per vertical layer", units = "mm/s"),
         ParameterizationVariable(:Pq_per_layer, GridXYZ(), desc = "Precipitation due to humidity relaxation per vertical layer", units = "mm/s"),
+        ) : ())...,
     )
 end
 
@@ -263,7 +277,7 @@ column then need no branch to skip those levels, they contribute zero on their o
     temp_ref_profile[ij, nlayers] = temp_parcel     # start profile at surface with parcel temperature
     sat_humid = saturation_humidity(temp_parcel, σ[nlayers] * pres, atmosphere)
     humid_ref_profile[ij, nlayers] = relative_humidity * sat_humid
-    CAPE_per_layer[ij, nlayers] = 0 # start with zero CAPE at the surface layer
+    isnothing(CAPE_per_layer) || (CAPE_per_layer[ij, nlayers] = 0) # start with zero CAPE at the surface layer
 
     saturated::Bool = false           # did the parcel reach saturation yet?
     buoyant::Bool = true              # is the parcel still buoyant?
@@ -332,10 +346,10 @@ column then need no branch to skip those levels, they contribute zero on their o
         temp_virt_parcel = virtual_temperature(temp_parcel, humid_parcel, atmosphere)
         temp_virt_ref = virtual_temperature(temp_env, humid_env, atmosphere)
 
-        # check if the parcel is buoyant at THIS level
+        # check if the parcel is buoyant at THIS layer
         buoyant_now = temp_virt_parcel > temp_virt_ref
 
-        # check if the parcel was continuously buoyant at the previous level
+        # check if the parcel was continuously buoyant at the previous layer
         buoyant_prev = buoyant
 
         # check if the parcel remained buoyant continuously
@@ -344,7 +358,7 @@ column then need no branch to skip those levels, they contribute zero on their o
 
         # if buoyant now and saturated, compute CAPE contribution for this layer, else set to zero
         dCAPE = ifelse(buoyant_now && saturated, (temp_virt_parcel - temp_virt_ref) / temp_virt_ref * ΔΦ, zero(NF))
-        CAPE_per_layer[ij, k] = dCAPE
+        isnothing(CAPE_per_layer) || (CAPE_per_layer[ij, k] = dCAPE)
         CAPE += dCAPE
 
         # LZB (Level of Zero Buoyancy) calculation
@@ -352,9 +366,11 @@ column then need no branch to skip those levels, they contribute zero on their o
         # reference profile will follow environment above the LZB
         # update LZB while parcel is continuously buoyant before this level
         # at the first loss of buoyancy, freeze LZB at the last buoyant level
-        if buoyant_prev
-            level_zero_buoyancy = ifelse(buoyant, k, k+1)
-        end
+        level_zero_buoyancy = ifelse(
+            buoyant_prev,
+            ifelse(buoyant, k, k + 1),
+            level_zero_buoyancy,
+        )
 
         # use dry/moist adiabatic ascent for reference profile, and its saturation humidity
         # (already computed above in both branches) scaled by RH for the humidity reference;

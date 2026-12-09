@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-
+- Add Convective Available Potential Energy (CAPE) and precipitation diagnostics to the Betts–Miller convection scheme: `PT()`, `PTPerLayer()`, `Pq()`, `PqPerLayer()`, `CAPE()`, `CAPEPerLayer()` and create a `ConvectionDiagnostics()` output group to store CAPE, PT, and Pq diagnostics [#1373](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1373)
 - Fix the differentiability of the Terrarium land coupling: coupler-defined Terrarium `Field`s (e.g. the top-layer soil porosity) are built once at allocation instead of in `timestep!`, plus an Enzyme test for the coupled model (not yet run in CI); the Terrarium state is held in a `TerrariumVariables` container that is dropped when the `Variables` are adapted into kernel arguments [#1405](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1405)
 - Saturation vapor pressure formulations `ClausiusClapeyronConstantL` (previous default), `ClausiusClapeyronLinearL` (Romps 2017), `IFSMixedPhase` (new default, with ice phase) and `MagnusBolton`, each with analytical derivative `grad`, chosen via `EarthAtmosphere(spectral_grid; saturation)`; field `EarthAtmosphere.saturation_vapor_pressure` moved into `ClausiusClapeyronConstantL.e₀`, unused `TetensEquation` removed (superseded by `MagnusBolton` and `IFSMixedPhase`); `ImplicitCondensation` uses the derivative of the chosen formulation via `grad_saturation_humidity` [#1441](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1441)
 - Entrainment in Betts-Miller convection as a rate per unit σ so parcel dilution is independent of the number of layers, new parameter `reference_layer_thickness` [#1429](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1429)
@@ -26,8 +26,6 @@
 - Fixes a bug that the `custom_parameterization` was incorrectly not initialized [#1419](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1419)
 - Introduces a `StochasticLeapfrog` integrator that uses a Wiener process for a stochastic integration of the model, revised `AbstractRandomProcess` to accomodate for that (`random_process!(vars, process)` is now `update_random!`); `SpectralWhiteNoiseProcess` is a `SpectralAR1Process` with `time_scale = 0`, `SpectralAR1Process` now has real m = 0 coefficients, no noise on the last degree and is spectrally flat for `wavenumber = 0` (changes its random patterns) [#1397](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1397)
 - Allow Terrarium v0.2 in compat for the Terrarium extension [#1442](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1442)
-- Add Convective Available Potential Energy (CAPE) and precipitation diagnostics to the Betts–Miller convection scheme: `PT()`, `PTPerLayer()`, `Pq()`, `PqPerLayer()`, `CAPE()`, `CAPEPerLayer()`
-- Created a `ConvectionDiagnostics()` output group to store CAPE, PT, and Pq diagnostics
 
 ## v0.25
 

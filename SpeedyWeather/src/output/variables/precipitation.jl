@@ -142,8 +142,8 @@ path(::CAPEPerLayer, simulation) =
 
 """Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
 Fields are: $(TYPEDFIELDS)"""
-@kwdef mutable struct PT <: AbstractOutputVariable
-    name::String = "PT"
+@kwdef mutable struct BettsMillerPT <: AbstractOutputVariable
+    name::String = "BettsMillerPT"
     unit::String = "mm/s"
     long_name::String = "precipitation rate due to temperature relaxation"
     dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
@@ -153,13 +153,13 @@ Fields are: $(TYPEDFIELDS)"""
     keepbits::Int = 15
 end
 
-path(::PT, simulation) =
+path(::BettsMillerPT, simulation) =
     simulation.variables.parameterizations.PT
 
 """Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
 Fields are: $(TYPEDFIELDS)"""
-@kwdef mutable struct Pq <: AbstractOutputVariable
-    name::String = "Pq"
+@kwdef mutable struct BettsMillerPq <: AbstractOutputVariable
+    name::String = "BettsMillerPq"
     unit::String = "mm/s"
     long_name::String = "precipitation rate due to humidity relaxation"
     dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
@@ -169,13 +169,13 @@ Fields are: $(TYPEDFIELDS)"""
     keepbits::Int = 15
 end
 
-path(::Pq, simulation) =
+path(::BettsMillerPq, simulation) =
     simulation.variables.parameterizations.Pq
 
 """Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
 Fields are: $(TYPEDFIELDS)"""
-@kwdef mutable struct PTPerLayer <: AbstractOutputVariable
-    name::String = "PT_per_layer"
+@kwdef mutable struct BettsMillerPTPerLayer <: AbstractOutputVariable
+    name::String = "BettsMillerPT_per_layer"
     unit::String = "mm/s"
     long_name::String = "precipitation rate due to temperature relaxation per vertical layer"
     dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
@@ -185,13 +185,13 @@ Fields are: $(TYPEDFIELDS)"""
     keepbits::Int = 10
 end
 
-path(::PTPerLayer, simulation) =
+path(::BettsMillerPTPerLayer, simulation) =
     simulation.variables.parameterizations.PT_per_layer
 
 """Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
 Fields are: $(TYPEDFIELDS)"""
-@kwdef mutable struct PqPerLayer <: AbstractOutputVariable
-    name::String = "Pq_per_layer"
+@kwdef mutable struct BettsMillerPqPerLayer <: AbstractOutputVariable
+    name::String = "BettsMillerPq_per_layer"
     unit::String = "mm/s"
     long_name::String = "precipitation rate due to humidity relaxation per vertical layer"
     dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
@@ -201,7 +201,7 @@ Fields are: $(TYPEDFIELDS)"""
     keepbits::Int = 10
 end
 
-path(::PqPerLayer, simulation) =
+path(::BettsMillerPqPerLayer, simulation) =
     simulation.variables.parameterizations.Pq_per_layer
 
 # collect precipitation-related output variables
@@ -216,10 +216,10 @@ Precipitation() = (
 
 # collect diagnostics for convection in a separate group so Precipitation() group remains small
 ConvectionDiagnostics() = (
-    PT(),
-    PTPerLayer(),
-    Pq(),
-    PqPerLayer(),
+    BettsMillerPT(),
+    BettsMillerPTPerLayer(),
+    BettsMillerPq(),
+    BettsMillerPqPerLayer(),
     CAPE(),
     CAPEPerLayer()   
 )
