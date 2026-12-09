@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed the memory of a compiled Reactant time loop growing with the number of time steps (out of memory for long runs without output): `VegetationClimatology` copies its fields into the variables only in `initialize!` [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1464)
 - Update benchmarks results for gpu-amd (LUMI, MI250X). [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1459)
 - Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
 - Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
