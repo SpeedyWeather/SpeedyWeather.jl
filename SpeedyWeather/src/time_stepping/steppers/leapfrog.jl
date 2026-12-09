@@ -168,9 +168,9 @@ function move_prognostic_grid_variables_back!(
     # the current step (2nd) to the previous step (1st) per fuse parent replaces the per-variable loop.
     # For primitive equation models `:uv_dpres_grad_grid` also holds ∇ln(pₛ) (`dpres_dx`, `dpres_dy`),
     # which is copied along but not used from the previous step.
-    for fused in (vars.fused.grid, vars.fused.uv_dpres_grad_grid)
-        copy_step_back!(parent(fused), move)
-    end
+    # Unrolled: the fuse parents differ in type, a loop over them would dispatch dynamically and allocate
+    copy_step_back!(parent(vars.fused.grid), move)
+    copy_step_back!(parent(vars.fused.uv_dpres_grad_grid), move)
     # tracers, ocean and land grid variables are not part of the atmospheric fuse — copy
     # per-variable, unrolled per name (literal-Symbol getfield; steps bound individually)
     move_grid_tracers_back!(vars, move)

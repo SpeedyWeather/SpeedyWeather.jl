@@ -27,3 +27,25 @@ import SpeedyWeather: on_architecture, GPU
         @test_nowarn @. tendency -= field_2D * field
     end
 end
+
+@testset "Time step views of the same parent don't alias on GPU" begin
+    # broadcasting between two steps (e.g. copy_step_back!) must not make a defensive copy
+    # of the source, which on GPU allocated the size of the step on every time step
+    arch = SpeedyWeather.GPU()
+
+    field = on_architecture(arch, rand(Float32, FullGaussianGrid(6, arch), 4, 2))
+    field1 = RingGrids.field_view(field, :, :, 1)
+    field2 = RingGrids.field_view(field, :, :, 2)
+    @test Base.mightalias(field1, field)
+    @test !Base.mightalias(field1, field2)
+    field1 .= ifelse.(true, field2, field1)
+    @test Array(field1.data) == Array(field2.data)
+
+    L = on_architecture(arch, rand(LowerTriangularArray{ComplexF32}, 6, 6, 4, 2))
+    L1 = LowerTriangularArrays.lta_view(L, :, :, 1)
+    L2 = LowerTriangularArrays.lta_view(L, :, :, 2)
+    @test Base.mightalias(L1, L)
+    @test !Base.mightalias(L1, L2)
+    L1 .= ifelse.(true, L2, L1)
+    @test Array(L1.data) == Array(L2.data)
+end
