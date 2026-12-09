@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data, so broadcasting between two time steps of the same array no longer copies the source. [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1465)
 - Update benchmarks results for gpu-amd (LUMI, MI250X). [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1459)
 - Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
 - Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
