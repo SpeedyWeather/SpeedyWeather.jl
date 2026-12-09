@@ -3,6 +3,9 @@
 ## Unreleased
 
 - `DiagnosticClouds(humidity_smoothing = HumiditySmoothing(spectral_grid, thickness = 1/8))` averages relative humidity over a fixed σ window before taking its free-tropospheric maximum, so that cloud cover does not increase with the number of layers (default `NoHumiditySmoothing()`, unchanged) [#1435](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1435)
+- Moving the grid variables back a time step (`copy_step_back!`) uses `copyto!` instead of broadcasting, which on GPU copied the source first on every time step. `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data, so broadcasting between two time steps of the same array on CPU no longer copies the source either. [#1465](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1465)
+- Fixed the memory of a compiled Reactant time loop growing with the number of time steps (out of memory for long runs without output): `VegetationClimatology` copies its fields into the variables only in `initialize!` [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1464)
+- Update benchmarks results for gpu-amd (LUMI, MI250X). [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1459)
 - Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
 - Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
 - Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
