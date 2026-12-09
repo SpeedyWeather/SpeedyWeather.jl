@@ -63,13 +63,11 @@ Create the `time` coordinate of the Zarr group `g` for `output`: a full-length a
 `n_outputs` (initial conditions plus one entry per output step), chunked by
 `output.time_chunk` and CF-tagged as hours since `output.startdate`."""
 function create_time_axis!(g::Zarr.ZGroup, output::AbstractZarrOutput, n_outputs::Integer)
-    (; startdate) = output
-    time_string = "hours since $(Dates.format(startdate, "yyyy-mm-dd HH:MM:0.0"))"
     return Zarr.zcreate(
         Float64, g, "time", n_outputs;
         chunks = (max(output.time_chunk, 1),),
         attrs = Dict(
-            "units" => time_string, "long_name" => "time",
+            "units" => cf_time_units(output.startdate), "long_name" => "time",
             "standard_name" => "time", "calendar" => "proleptic_gregorian",
             "_ARRAY_DIMENSIONS" => ["time"]
         ),

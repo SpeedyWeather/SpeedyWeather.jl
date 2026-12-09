@@ -135,7 +135,7 @@ step is always the grid-point equivalent of the 1st spectral step. The previous 
 the parameterizations, vertical advection and the geopotential (which enters the semi-implicit
 dynamics). During the leapfrog start (Euler step and first leapfrog step, `lf == 1`) the previous
 spectral step is not advanced and so the previous grid step is left unchanged. Branch-free (`ifelse`)
-as the clock is traced with Reactant."""
+when the clock is traced with Reactant."""
 function move_prognostic_grid_variables_back!(
         vars::Variables,
         time_stepping::Leapfrog,
@@ -171,9 +171,9 @@ function move_prognostic_grid_variables_back!(
     # the current step (2nd) to the previous step (1st) per fuse parent replaces the per-variable loop.
     # For primitive equation models `:uv_dpres_grad_grid` also holds ∇ln(pₛ) (`dpres_dx`, `dpres_dy`),
     # which is copied along but not used from the previous step.
-    for fused in (vars.fused.grid, vars.fused.uv_dpres_grad_grid)
-        copy_step_back!(parent(fused), move)
-    end
+    # Unrolled: the fuse parents differ in type, a loop over them would dispatch dynamically and allocate
+    copy_step_back!(parent(vars.fused.grid), move)
+    copy_step_back!(parent(vars.fused.uv_dpres_grad_grid), move)
     # tracers, ocean and land grid variables are not part of the atmospheric fuse — copy
     # per-variable, unrolled per name (literal-Symbol getfield; steps bound individually)
     move_grid_tracers_back!(vars, move)
@@ -186,8 +186,19 @@ function move_prognostic_grid_variables_back!(
 end
 
 # copy step 2 -> step 1 for one variable (retain current step as the previous one);
-# with `move = false` leave the 1st step unchanged (branch-free for Reactant)
-@inline function copy_step_back!(var, move = true)
+# with `move = false` leave the 1st step unchanged. `copyto!` and not broadcasting: broadcasting
+# first copies the source when it might alias the destination, and on GPU two steps always might,
+# as contiguous views of a GPU array are arrays sharing its allocation (see `Base.mightalias`).
+# That copy is the size of a step and allocated on every time step.
+@inline function copy_step_back!(var, move::Bool = true)
+    if move
+        copyto!(get_step(var, 1), get_step(var, 2))
+    end
+    return nothing
+end
+
+# with Reactant `move` is traced (it depends on the clock), so select branch-free
+@inline function copy_step_back!(var, move)
     var_old = get_step(var, 1)
     var_new = get_step(var, 2)
     var_old .= ifelse.(move, var_new, var_old)
@@ -307,7 +318,7 @@ end
 # the clock passes Δt/2 on the 1st Euler step and on the 2nd leapfrog step (Δt but rewinds Δt/2),
 # then Δt on every later step, see `time_step!(::Clock, ::Leapfrog)`
 clock_increment(L::Leapfrog, clock::Clock) = ifelse(clock.step_counter <= 1, L.Δt / 2, L.Δt)
-      
+
 """$(TYPEDSIGNATURES)
 Wiener scaling `1/√Δt` (see `AdditiveWienerNoise`) for a leapfrog step, `Δt` is half its time
 step: a leapfrog step of 2Δt advances each of its two interleaved sequences by 2Δt, but the clock
