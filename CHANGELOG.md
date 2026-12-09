@@ -35,6 +35,8 @@
 - Fixes a bug that the `custom_parameterization` was incorrectly not initialized [#1419](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1419)
 - Introduces a `StochasticLeapfrog` integrator that uses a Wiener process for a stochastic integration of the model, revised `AbstractRandomProcess` to accomodate for that (`random_process!(vars, process)` is now `update_random!`); `SpectralWhiteNoiseProcess` is a `SpectralAR1Process` with `time_scale = 0`, `SpectralAR1Process` now has real m = 0 coefficients, no noise on the last degree and is spectrally flat for `wavenumber = 0` (changes its random patterns) [#1397](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1397)
 - Allow Terrarium v0.2 in compat for the Terrarium extension [#1442](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1442)
+- Add Convective Available Potential Energy (CAPE) and precipitation diagnostics to the Betts–Miller convection scheme: `PT()`, `PTPerLayer()`, `Pq()`, `PqPerLayer()`, `CAPE()`, `CAPEPerLayer()`
+- Created a `ConvectionDiagnostics()` output group to store CAPE, PT, and Pq diagnostics
 
 ## v0.25
 

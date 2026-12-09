@@ -99,7 +99,112 @@ end
 path(::ConvectiveSnow, simulation) =
     simulation.variables.output.snow_convection
 
-# collect all in one for convenience
+"""
+Defines netCDF output for convective available potential energy (CAPE).
+
+The parcel is initialized with a specific humidity of
+relative_humidity * sat_humid, using the convection scheme's
+relative humidity parameter rather than the actual surface humidity.
+Consequently, CAPE values may differ from those reported by
+ECMWF or Windy.
+
+Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct CAPE <: AbstractOutputVariable
+    name::String = "CAPE"
+    unit::String = "J/kg"
+    long_name::String = "convective available potential energy"
+    dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 15
+end
+
+path(::CAPE, simulation) =
+    simulation.variables.parameterizations.CAPE
+
+"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct CAPEPerLayer <: AbstractOutputVariable
+    name::String = "CAPE_per_layer"
+    unit::String = "J/kg"
+    long_name::String = "convective available potential energy per vertical layer"
+    dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 10
+end
+
+path(::CAPEPerLayer, simulation) =
+    simulation.variables.parameterizations.CAPE_per_layer
+
+"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct PT <: AbstractOutputVariable
+    name::String = "PT"
+    unit::String = "mm/s"
+    long_name::String = "precipitation rate due to temperature relaxation"
+    dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 15
+end
+
+path(::PT, simulation) =
+    simulation.variables.parameterizations.PT
+
+"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct Pq <: AbstractOutputVariable
+    name::String = "Pq"
+    unit::String = "mm/s"
+    long_name::String = "precipitation rate due to humidity relaxation"
+    dims_xyzt::NTuple{4, Bool} = (true, true, false, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 15
+end
+
+path(::Pq, simulation) =
+    simulation.variables.parameterizations.Pq
+
+"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct PTPerLayer <: AbstractOutputVariable
+    name::String = "PT_per_layer"
+    unit::String = "mm/s"
+    long_name::String = "precipitation rate due to temperature relaxation per vertical layer"
+    dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 10
+end
+
+path(::PTPerLayer, simulation) =
+    simulation.variables.parameterizations.PT_per_layer
+
+"""Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
+Fields are: $(TYPEDFIELDS)"""
+@kwdef mutable struct PqPerLayer <: AbstractOutputVariable
+    name::String = "Pq_per_layer"
+    unit::String = "mm/s"
+    long_name::String = "precipitation rate due to humidity relaxation per vertical layer"
+    dims_xyzt::NTuple{4, Bool} = (true, true, true, true)
+    missing_value::Float64 = NaN
+    compression_level::Int = 3
+    shuffle::Bool = true
+    keepbits::Int = 10
+end
+
+path(::PqPerLayer, simulation) =
+    simulation.variables.parameterizations.Pq_per_layer
+
+# collect precipitation-related output variables
 Precipitation() = (
     ConvectiveRain(),
     ConvectiveSnow(),
@@ -107,4 +212,14 @@ Precipitation() = (
     LargeScaleSnow(),
     CloudTop(),
     CloudCover(),
+)
+
+# collect diagnostics for convection in a separate group so Precipitation() group remains small
+ConvectionDiagnostics() = (
+    PT(),
+    PTPerLayer(),
+    Pq(),
+    PqPerLayer(),
+    CAPE(),
+    CAPEPerLayer()   
 )

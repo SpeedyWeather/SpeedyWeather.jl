@@ -1,6 +1,6 @@
 abstract type AbstractDiagnostic <: AbstractModelComponent end
 
-export AbstractDiagnostic, Accumulate, Maximum, Mean, PrecipitationDiagnostics
+export AbstractDiagnostic, Accumulate, Maximum, Mean, PrecipitationDiagnostics, ConvectionDiagnostics
 
 # fallbacks: no variables to initialize, nothing to diagnose or reset. Arguments other than the
 # diagnostic are untyped so that methods for custom diagnostics, typed or untyped, are never ambiguous.
@@ -225,5 +225,18 @@ PrecipitationDiagnostics() = (
     river_runoff = Accumulate(
         rate = :river_runoff_rate, name = :river_runoff, namespace = :land, units = "m",
         desc = "River runoff from soil moisture (accumulated since last output)"
+    ),
+)
+
+"""Default diagnostics for convective available potential energy (CAPE).
+Calculates the mean and maximum CAPE since the last output."""
+ConvectionDiagnostics() = (
+    CAPE_mean = Mean(
+        variable = :CAPE,
+        units = "J/kg",
+    ),
+    CAPE_maximum = Maximum(
+        variable = :CAPE,
+        units = "J/kg",
     ),
 )
