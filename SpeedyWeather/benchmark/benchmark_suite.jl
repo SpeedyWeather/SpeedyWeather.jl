@@ -58,16 +58,16 @@ speedy_components(::Type{<:PrimitiveWet}) = (;
     albedo = speedy_albedo,
     boundary_layer = speedy_boundary_layer,
     vertical_diffusion = BulkRichardsonDiffusion,
-    surface_momentum_flux = spectral_grid -> SurfaceMomentumFlux(spectral_grid; time_integration = RationalFluxes()),
+    surface_momentum_flux = spectral_grid -> SurfaceMomentumFlux(spectral_grid; time_integration = RationalRelaxation()),
     surface_heat_flux = spectral_grid -> SurfaceHeatFlux(
         spectral_grid;
-        ocean = SurfaceOceanHeatFlux(spectral_grid; time_integration = RationalFluxes()),
-        land = SurfaceLandHeatFlux(spectral_grid; time_integration = RationalFluxes()),
+        ocean = SurfaceOceanHeatFlux(spectral_grid; time_integration = RationalRelaxation()),
+        land = SurfaceLandHeatFlux(spectral_grid; time_integration = RationalRelaxation()),
     ),
     surface_humidity_flux = spectral_grid -> SurfaceHumidityFlux(
         spectral_grid;
-        ocean = SurfaceOceanHumidityFlux(spectral_grid; time_integration = RationalFluxes()),
-        land = SurfaceLandHumidityFlux(spectral_grid; time_integration = RationalFluxes()),
+        ocean = SurfaceOceanHumidityFlux(spectral_grid; time_integration = RationalRelaxation()),
+        land = SurfaceLandHumidityFlux(spectral_grid; time_integration = RationalRelaxation()),
     ),
     large_scale_condensation = ImplicitCondensation,
     convection = spectral_grid -> BettsMillerConvection(spectral_grid; entrainment = LinearEntrainment(spectral_grid)),
@@ -556,7 +556,7 @@ abstract type AbstractBenchmarkSuiteTimed <: AbstractBenchmarkSuite end
     architecture::Any = SpeedyWeather.CPU()
 end
 
-default_function_names() = ["pressure_gradient_flux!", "linear_virtual_temperature!", "geopotential!", "vertical_integration!", "surface_pressure_tendency!", "vertical_velocity!", "linear_pressure_gradient!", "vertical_advection!", "vordiv_tendencies!", "temperature_tendency!", "humidity_tendency!", "bernoulli_potential!"]
+default_function_names() = ["pressure_gradient_flux!", "geopotential!", "vertical_integration!", "surface_pressure_tendency!", "vertical_velocity!", "linear_pressure_gradient!", "vertical_advection!", "vordiv_tendencies!", "temperature_tendency!", "humidity_tendency!", "bernoulli_potential!"]
 
 function add_results!(suite::AbstractBenchmarkSuiteTimed, trial::BenchmarkTools.Trial, i_run::Integer, i_func::Integer)
 
@@ -626,15 +626,14 @@ function run_benchmark!(suite::BenchmarkSuiteDynamics, i::Integer)
     simulation = initialize!(model)
 
     vars, model = SpeedyWeather.unpack(simulation)
-    (; orography, geometry, spectral_transform, geopotential, atmosphere, implicit, time_stepping) = model
+    (; geometry, spectral_transform, atmosphere, implicit, time_stepping) = model
 
     # Each function is called through `compiled_call` (compiled once with Reactant), each
     # benchmark sample also waits for the device. Building the call inside `safe_benchmark!`
     # records a function that fails to compile as N/A too.
     functions_and_arguments = (
         (SpeedyWeather.pressure_gradient_flux!, (vars, time_stepping)),
-        (SpeedyWeather.linear_virtual_temperature!, (vars, model)),
-        (SpeedyWeather.geopotential!, (vars, geopotential, orography)),
+        (SpeedyWeather.geopotential!, (vars, model)),
         (SpeedyWeather.vertical_integration!, (vars, geometry, time_stepping)),
         (SpeedyWeather.surface_pressure_tendency!, (vars, spectral_transform, time_stepping)),
         (SpeedyWeather.vertical_velocity!, (vars, geometry, time_stepping)),

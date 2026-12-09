@@ -144,6 +144,11 @@ SpeedyWeather.on_architecture(::SpeedyWeather.CPU, x::Base.RefValue{<:Reactant.C
 
 # TODO: move upstream to Reactant, ReactantDatesExt defines Dates.year(::ReactantDateTime) via
 # Dates.year(days) for which Dates' method branches on the traced month, use yearmonthday instead
+# convert only the element type of a traced number, `convert(Float32, ::TracedRNumber)` has no method,
+# a traced `NF` (e.g. parameters traced for differentiation) is unwrapped to its element type
+SpeedyWeather.convert_number_format(::Type{NF}, x::Reactant.TracedRNumber) where {NF} =
+    Reactant.TracedRNumber{Reactant.unwrapped_eltype(NF)}(x)
+
 Dates.year(days::Reactant.TracedRNumber) = first(Dates.yearmonthday(days))
 
 # TODO: move upstream to Reactant, ReactantDatesExt defines datetime2julian but not datetime2unix,
@@ -288,6 +293,25 @@ Reactant.traced_type_inner(
 ) = T
 
 function Reactant.make_tracer(seen, @nospecialize(prev::CompiledOutput), @nospecialize(path), mode; kwargs...)
+    if mode == Reactant.TracedToTypes
+        push!(path, Core.Typeof(prev))
+        return nothing
+    end
+    return prev
+end
+
+# Neither are the output writers that store snapshots of the variables (`ArrayOutput`, `JLD2Output`):
+# their `output!` runs on the host between the compiled programs, so no compiled program needs them,
+# and traced the stored snapshots would become arguments of every compiled program (tracing also
+# fails on their `groups::Tuple{Vararg{Symbol}}` field)
+Reactant.traced_type_inner(
+    @nospecialize(T::Type{<:SpeedyWeather.AbstractVariablesOutput}), seen, @nospecialize(mode::Reactant.TraceMode),
+    @nospecialize(track_numbers::Type), @nospecialize(ndevices), @nospecialize(runtime),
+) = T
+
+function Reactant.make_tracer(
+        seen, @nospecialize(prev::SpeedyWeather.AbstractVariablesOutput), @nospecialize(path), mode; kwargs...
+    )
     if mode == Reactant.TracedToTypes
         push!(path, Core.Typeof(prev))
         return nothing

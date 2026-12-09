@@ -65,7 +65,7 @@ flag added in an earlier run. Flags and options can be combined in any order, e.
 
 Debug mode (`--debug`) is a quick check whether the performance has regressed: instead
 of all suites it only runs a short PrimitiveWet resolution sweep with the default
-transform (LT+FFT): T32, T43, T64, T86 and T128 with 8 layers, and T32 and T128 with 16
+transform (LT+FT): T32, T43, T64, T86 and T128 with 8 layers, and T32 and T128 with 16
 layers (`DEBUG_TRUNCATIONS`, `DEBUG_NLAYERS`), under the key of the resolution sweep
 (`:benchmark201`). It prints the results and leaves the `README.md` and
 `assets/benchmark_results.json` untouched. With `--output FILE` the results are
@@ -182,8 +182,8 @@ const RUN_SPEEDY = ARGUMENTS["speedy"]
 const DEBUG_MODE = ARGUMENTS["debug"]
 const DEBUG_TRUNCATIONS = [32, 43, 64, 86, 128, 32, 128]
 const DEBUG_NLAYERS = [8, 8, 8, 8, 8, 16, 16]
-# for the messages, "PrimitiveWet LT+FFT at L8: T32, …, T128; L16: T32, T128"
-const DEBUG_SUMMARY = "PrimitiveWet LT+FFT at " * join(
+# for the messages, "PrimitiveWet LT+FT at L8: T32, …, T128; L16: T32, T128"
+const DEBUG_SUMMARY = "PrimitiveWet LT+FT at " * join(
     ("L$nlayers: T" * join(DEBUG_TRUNCATIONS[DEBUG_NLAYERS .== nlayers], ", T") for nlayers in unique(DEBUG_NLAYERS)), "; "
 )
 const OUTPUT_PATH = isnothing(ARGUMENTS["output"]) ? nothing : abspath(CALLER_DIRECTORY, ARGUMENTS["output"])
@@ -570,13 +570,13 @@ end
 
 # Map the stored transform symbol ("default"/"matrix") to the short label used
 # in user-facing tables and figures.
-transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FFT"
+transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FT"
 
 function write_overview(md, all_results, labels)
     write(md, "## Overview: PrimitiveWet resolution across architectures\n\n")
     write(md, "Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, ")
     write(md, "one column per architecture. Each (T, L) configuration is reported for both the standard ")
-    write(md, "Legendre transform and fast Fourier transform (LT+FFT) and the single matrix transform (MT). ")
+    write(md, "Legendre transform and Fourier transform (LT+FT) and the single matrix transform (MT). ")
     write(md, "Empty cells mean the architecture has not yet been benchmarked or that suite was skipped. ")
     write(md, "Comparison figures across architectures are available on the documentation's `Benchmarks` page.\n\n")
 
@@ -593,7 +593,7 @@ function write_overview(md, all_results, labels)
             r in rows || push!(rows, r)
         end
     end
-    # LT+FFT (default) before MT (matrix) within the same (T, L) group.
+    # LT+FT (default) before MT (matrix) within the same (T, L) group.
     sort!(rows; by = r -> (r[1], r[2], r[3] == "default" ? 0 : 1))
 
     header = "| T | L | Transform | " * join(labels, " | ") * " |"

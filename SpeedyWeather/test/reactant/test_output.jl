@@ -115,7 +115,10 @@ using Zarr
     @testset "Compiled output of all variables" begin
         variables = (
             OutputVariables.Divergence(), OutputVariables.SurfaceTemperature(),
-            OutputVariables.ZonalVelocity10m(), OutputVariables.PrecipitableWater(),
+            # the height of the bottom layer is computed in a kernel, in a broadcast Reactant traces the
+            # layer index for which `pressure(k::Integer, ...)` doesn't apply
+            OutputVariables.ZonalVelocity10m(),
+            OutputVariables.PrecipitableWater(),
             OutputVariables.LandSeaMask(),      # no time dimension, only written with the initial conditions
         )
         simulations = map((SpeedyWeather.CPU(), ReactantDevice())) do architecture
@@ -163,29 +166,40 @@ using Zarr
         foreach(close, datasets)
     end
 
-    # the height of the bottom layer is computed in a kernel, in a broadcast Reactant traces the
-    # layer index for which `pressure(k::Integer, ...)` doesn't apply
-    @testset "10m wind output on Reactant" begin
-        variable = OutputVariables.ZonalVelocity10m()
+    # `ArrayOutput` keeps snapshots of the variables in memory: the model's own values (native grid, every
+    # mantissa bit, vorticity and divergence still scaled with the radius). It isn't traced into the compiled
+    # time steps, `output!` copies the variables between them, and the copies stay on the device
+    @testset "ArrayOutput snapshots during run!" begin
+        days = 2
         simulations = map((SpeedyWeather.CPU(), ReactantDevice())) do architecture
-            spectral_grid = SpectralGrid(; architecture, nlayers = 8, truncation = TRUNCATION)
-            spectral_transform = MatrixSpectralTransform(spectral_grid)
-            path = mktempdir(pwd(), prefix = "tmp_reactant_nc_")
-            output = NetCDFOutput(spectral_grid, PrimitiveDryModel; path)
-            add!(output, variable)
-            model = PrimitiveDryModel(spectral_grid; spectral_transform, feedback = nothing, output)
-            initialize!(model)
+            output = ArrayOutput(interval = Day(1), groups = (:grid,))
+            initialize!(create_model(PrimitiveDryModel, architecture; output))
         end
-        sync_variables!(simulations...)     # same state on CPU and Reactant
+        sync_variables!(simulations...)     # same initial state on CPU and Reactant
+        for simulation in simulations
+            run!(simulation; period = Day(days), output = true)
+        end
 
-        z_bottom = map(simulations) do simulation
-            initialize!(simulation; steps = 1, output = true)   # writes the initial conditions incl. u10
-            SpeedyWeather.output!(simulation.model.output, variable, simulation)
-            z_bottom = on_architecture(SpeedyWeather.CPU(), simulation.variables.scratch.grid.a_2D.data)
-            finalize!(simulation)
-            z_bottom
+        snapshots_cpu, snapshots = map(simulation -> simulation.model.output.output, simulations)
+        @test length(snapshots) == length(snapshots_cpu) == days + 1     # initial conditions + one per day
+
+        # independent copies on the device, the last one is the final state
+        host(x) = Array(on_architecture(SpeedyWeather.CPU(), x))
+        temperature = map(snapshot -> snapshot.grid.temperature.data, snapshots)
+        @test all(data -> SpeedyWeather.ismatching(ReactantDevice(), data), temperature)
+        @test host(temperature[1]) != host(temperature[end])
+        @test host(temperature[end]) == host(simulations[2].variables.grid.temperature.data)
+
+        # the same snapshots as on the CPU
+        tolerances = PRIMITIVE_TOLERANCES.time_stepping
+        for (i, (snapshot_cpu, snapshot)) in enumerate(zip(snapshots_cpu, snapshots))
+            for name in keys(snapshot_cpu.grid)
+                cpu = snapshot_cpu.grid[name]
+                cpu isa AbstractArray || continue
+                @testset "snapshot $i: $name" begin
+                    @test isapprox(Array(cpu), host(snapshot.grid[name]), rtol = get(tolerances, name, tolerances.default))
+                end
+            end
         end
-        @test all(isfinite, z_bottom[2])
-        @test z_bottom[2] ≈ z_bottom[1]
     end
 end
