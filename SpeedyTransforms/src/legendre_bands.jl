@@ -211,6 +211,10 @@ function legendre_bands_workspace(
     
     # OPERANDS: for the kernels, one row per (degree, order, parity) of every band with the harmonic lm (0 for
     # padding) and its place in the operands of its band; 
+    # With the transform solved as 
+    # Y_b[ring, col, (m,p)] = Σ_i  P_b[ring, i, (m,p)] · X_b[i, col, (m,p)]     # spectral → grid
+    # X_b[i, col, (m,p)]    = Σ_ring P_b[ring, i, (m,p)] · Y_b[ring, col, (m,p)]  # grid → spectral
+    # the `operand_rows` encode how to gather/ensemble X_b as a table 
     nharmonics = LowerTriangularArrays.nonzeros(spectrum)   
     operand_rows = zeros(Int32, sum(band -> 2 * band.ndegrees * length(band.orders), bands), 4)
     row = 0
@@ -228,6 +232,9 @@ function legendre_bands_workspace(
     # marks the frequencies beyond the Legendre shortcut, which only get zeros). Sorted by ring first, not by
     # order as `jm_indices`: neighbouring threads then write neighbouring frequencies of a ring and read the
     # results of the products with a stride instead, which is 2.4 times faster on an H100 than strided writes
+    # 
+    # Similar to `operand_rows` as well but for Y_b, this is a look up table to arrange
+    # Y_b -> g_north/g_south for the batched matmul 
     ring_rows = zeros(Int32, size(jm_indices, 1), 5)
     for row in axes(jm_indices, 1)
         j, m, _, ndegrees = view(jm_indices, row, :)
@@ -241,6 +248,9 @@ function legendre_bands_workspace(
 
     # RESULTS: all (ring, order) pairs of the matrices, also those a ring doesn't have (zeros in the matrix,
     # but the forward product reads the scratch memory there)
+    #
+    # Similar to above, and also for Y_b, this is a look up table to arrange 
+    # f_north/f_south -> Y_b for the batched matmul
     result_rows = zeros(Int32, sum(band -> length(band.rings) * length(band.orders), bands), 5)
     row = 0
     for (b, band) in enumerate(bands), (mb, m) in enumerate(band.orders), (jb, j) in enumerate(band.rings)

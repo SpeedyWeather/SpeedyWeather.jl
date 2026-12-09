@@ -54,14 +54,15 @@ import SpeedyTransforms: dense_position, dense_lhalf, band_indices     # layouts
 #      `dense_indices` and `dense_legendre_polynomials`.
 #
 # Everything here is traced: outside of compilation (e.g. for initial conditions) the transform is
-# compiled on the fly with `@maybe_jit`. The CUDA graphs of SpeedyTransformsCUDAExt are never used,
-# XLA runs a compiled program as one CUDA graph itself.
+# compiled on the fly with `@maybe_jit`. 
 #
 # LAYOUT OF THE MATRICES. XLA wants the batch dimensions of the operands of a batched matrix multiply as
 # their last (Julia order). With them first it transposes the operand in the kernel of the product, which
 # makes a transform compiled on its own about twice as slow. In a compiled time loop the matrices are
 # constant, XLA transposes them once before the loop and only the second copy in memory remains as cost.
 # The matrices of the bands have their batch dimensions last, those of the dense Legendre layout first.
+# 
+# See also Gelbrecht et al 2027 for a manuscript on the transforms.
 # =====================================================================================
 
 const ReactantSpectralTransform = SpectralTransform{NF, <:ReactantDevice} where {NF}
@@ -280,7 +281,8 @@ end
 # The batch dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the
 # comment at the top. One band is the dense layout with the batch dimensions last. Every band more is three
 # kernels more per time step of a model, which costs more than its smaller matrices save at low resolution,
-# see `default_legendre_bands`.
+# see `default_legendre_bands`. See also SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
+# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
@@ -362,11 +364,13 @@ end
 #   spectral → grid: (order, ring, real/imaginary, north/south, K) → inverse DFT → (ring, longitude,
 #       north/south, K) → gather the grid points
 #
-# The index tables of the gathers are Julia arrays, constants in the traced program.
+# The index tables of the gathers are Julia arrays, constants in the traced program. See also
+#  SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
+# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
-Forward and inverse matrices of the Fourier transform as a truncated DFT, in Float64 on the host, for
+Forward and inverse matrices of the Fourier transform coefficent for truncated DFT, in Float64 on the host, for
 rings with `nlons` longitudes (northern hemisphere, a southern ring has the matrices of its northern
 counterpart), their longitude offsets `lon_offsets` (mmax, nlat_half), solid angles `solid_angles` and
 the orders m = 0..mmax-1.
@@ -502,7 +506,7 @@ end
 #    last dimensions of the matrices, see LAYOUT OF THE MATRICES in the comment at the top).
 #
 # With the default precision of TF32 the products are limited by reading the matrices and the bands save
-# memory more than time, in full precision they also save a third of the time of the transform.
+# memory more than time, in full precision they also save a third of the time of the transform. 
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
