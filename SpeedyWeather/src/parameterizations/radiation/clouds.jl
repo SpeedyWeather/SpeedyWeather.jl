@@ -277,7 +277,7 @@ humidity threshold moves to the lowest of them. With more layers the maximum of 
 humidity increases (more samples, thin humid layers resolved, the cloud base layer right at the humid top
 of the boundary layer); the smoothing makes the cloud cover approximately independent of the number of layers.
 $(TYPEDFIELDS)"""
-@kwdef struct HumiditySmoothing{NF, RI} <: AbstractHumiditySmoothing
+@parameterized @kwdef struct HumiditySmoothing{NF, RI} <: AbstractHumiditySmoothing
     "[OPTION] σ thickness of the averaging window centred on each layer, e.g. 1/8 ≈ a layer at L8 [1]"
     thickness::NF = 1 / 8
 
