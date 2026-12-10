@@ -1,6 +1,6 @@
 # Rebuild the implicit operators with Reactant only when they change
 
-> Status: **in progress**. Implemented, committed as 2a316cf83 on branch `mg/implicit-reactant`; `test_implicit.jl` passes. Open: rerun of the extended test, gradient test, compute-saving measurement, PR. See "Progress (2026-12-04)".
+> Status: **in progress**. Implemented and verified on the Reactant CPU backend (tests, gradient, memory); no measurable compute saving on CPU. Open: decision, PR, GPU timing. See "Progress".
 
 Date of initial draft: 2026-12-04
 
@@ -146,7 +146,7 @@ temperature and the four model components. `rebuild_operators!` sets the referen
   balance can differ from the CPU backend: the rebuild costs kernel launches, the conditional a
   predicate read-back per step.
 
-## Progress (2026-12-04)
+## Progress
 
 Done:
 
@@ -174,17 +174,43 @@ Done:
 - 2026-12-10: merged `origin/main` (8c97eef35) into the branch, without conflicts apart from the
   CHANGELOG line.
 
-Open, in this order, one Julia job at a time (16 GB laptop, other sessions run Julia jobs too):
+- 2026-12-10, after the merge: `test_time_loop_memory.jl` passes for PrimitiveDry and PrimitiveWet, 2/2
+  each. The conditional adds no array with one entry per time step. Runic finds nothing to change in
+  `test_implicit.jl`.
+- 2026-12-10: does the conditional save compute? Reactant CPU backend (Apple M3), PrimitiveWet, both
+  versions compiled in one process (`benchmark_rebuild.jl`). Median of 5 calls, range in brackets:
 
-1. Runic on `test_implicit.jl`.
-2. The PrimitiveWet loop gradient. It was started and stopped before it reported, when the session
-   closed on 2026-12-04; running again 2026-12-10.
-2a. `test_time_loop_memory.jl` from main (added in #1464, not on this branch yet), for the primitive
-   models: the conditional is inside the compiled time loop.
-3. The compute-saving measurement (`benchmark_rebuild.jl`) at T32L8 and T64L8, the user's question:
-   "we should test whether explicitly tracing it and not recomputing every timestep even saves compute".
-4. Results into this document, commit (with the CHANGELOG line), open the PR, and put its number into the CHANGELOG line (`#NNN`).
-5. GPU timing (skipped for now by the user).
+  | | rebuild every step (previous code) | rebuild only on update (this PR) |
+  |---|---|---|
+  | `reinitialize!` alone, T32L8 | 11.5 μs per step | 0.2 μs per step |
+  | `reinitialize!` alone, T64L8 | 14.9 μs per step | 0.2 μs per step |
+  | time step, T32L8 (5 × 100 steps) | 11.07 ms (10.96–11.42) | 11.15 ms (11.13–11.70) |
+  | time step, T64L8 (5 × 50 steps) | 38.01 ms (37.40–39.10) | 38.52 ms (37.75–40.05) |
+
+  On the CPU backend the rebuild costs 11–15 μs per step, 0.04–0.1 % of a time step, so the time per
+  step shows no saving. The differences of the whole step (+0.7 % and +1.3 % for this PR) are within
+  the spread of the calls. The previous code always ran first in each round, so an order effect isn't
+  ruled out. If it is systematic, a plausible cause is that the operators are passed through the
+  conditional as operands and results, and XLA may copy them every step. The 0.5 ms per step estimated
+  in the old TODO comment can only come from a GPU, where each small operation of the rebuild is a
+  kernel launch. Only a GPU measurement can show whether this change saves time there. On GPU the
+  conditional itself also costs one predicate read-back per step.
+
+Open:
+
+1. Decide whether to keep the conditional, given no saving on the CPU backend (see Recommendation).
+2. Commit (with the CHANGELOG line), open the PR, and put its number into the CHANGELOG line (`#NNN`).
+3. GPU timing, handed over to a GPU node on 2026-12-10:
+   [`2026-12-10-handoff-implicit-reactant-gpu-timing.md`](2026-12-10-handoff-implicit-reactant-gpu-timing.md).
+   `benchmark_rebuild.jl` now takes the backend (`cpu`/`gpu`) and the number of layers as arguments and
+   alternates which version goes first in each round.
+
+Recommendation: keep the conditional. It gives Reactant the same rebuild semantics as the CPU and GPU
+code, so S⁻¹ comes from the same reference profile as there and is not recomputed, and it removes a
+TODO. It is differentiable and adds no memory per step. It costs nothing measurable on the CPU backend.
+Don't claim a speed-up in the PR until a GPU timing shows one. If the GPU timing shows that the
+predicate read-back costs more than the rebuild, precompute S⁻¹ for Δt/2, Δt and 2Δt instead
+(Future work).
 
 Scripts and environment, in [`implicit-reactant-scripts/`](implicit-reactant-scripts/) (untracked, not
 meant to be committed):
