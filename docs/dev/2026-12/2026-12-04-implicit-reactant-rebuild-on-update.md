@@ -164,6 +164,16 @@ Done:
 - 2026-12-10: `test_implicit.jl` with that version passed: schedule testsets 4/4 each, new testset 3/3
   (7 min, 2.4 GB peak). Logs in `implicit-reactant-scripts/logs/`.
 
+- 2026-12-10: the PrimitiveWet loop gradient passed, 5/5: the loss, and a finite, non-zero gradient
+  through 6 steps for both checkpointing options (`(;)` and `Reactant.Binomial(2)`). Both branches of
+  the conditional are taken. 16 min, 3.0 GB resident.
+- 2026-12-10: `test_time_loop_memory.jl` (from main, before the merge): PrimitiveDry passes 2/2.
+  PrimitiveWet fails, because its loop has a `tensor<37x…>`, an array with one entry per time step.
+  That is the vegetation leak fixed in #1464, which was not on this branch yet. To be repeated after
+  the merge.
+- 2026-12-10: merged `origin/main` (8c97eef35) into the branch, without conflicts apart from the
+  CHANGELOG line.
+
 Open, in this order, one Julia job at a time (16 GB laptop, other sessions run Julia jobs too):
 
 1. Runic on `test_implicit.jl`.
