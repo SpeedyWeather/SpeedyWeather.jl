@@ -1,6 +1,6 @@
 # Rebuild the implicit operators with Reactant only when they change
 
-> Status: **in progress**. Implemented and verified on the Reactant CPU backend (tests, gradient, memory); no measurable compute saving on CPU. Open: decision, PR, GPU timing. See "Progress".
+> Status: **in progress**. Implemented and verified on the Reactant CPU backend (tests, gradient, memory); no measurable saving on CPU, and on GPU (H100) the time step changes by −6 % to +7 % depending on resolution, without a consistent sign. Open: decision, PR. See "Progress".
 
 Date of initial draft: 2026-12-04
 
@@ -18,6 +18,10 @@ Base revision: a2eeb3da90451026576ec4c440476c9ba8a3eeb1
 - 2026-12-04: signed off. Gradient test to run locally (one job); GPU timing skipped for now (open item).
 - 2026-12-04: "we should test whether explicitly tracing it and not recomputing every timestep even saves
   compute": added a measurement on the Reactant CPU backend (see Testing and verification).
+- 2026-12-10: GPU timing done (handoff
+  [`2026-12-10-handoff-implicit-reactant-gpu-timing.md`](2026-12-10-handoff-implicit-reactant-gpu-timing.md)).
+  The per-step predicate read-back the plan assumed doesn't happen: the conditional is a node of the
+  CUDA graph of the time step. Known limitations and Future work corrected accordingly.
 
 ## Problem description
 
@@ -141,10 +145,10 @@ temperature and the four model components. `rebuild_operators!` sets the referen
   1. isolated: a traced loop of `reinitialize!` and clock steps past the leapfrog start, so the
      previous code rebuilds every iteration and the conditional never does;
   2. the whole time step: both compiled time loops with alternating timed calls, T32L8 and T64L8.
-- GPU timing (open, skipped for now): time per step before and after at a few resolutions on one GPU,
+- GPU timing (done 2026-12-10, see Progress): time per step before and after at a few resolutions on one GPU,
   e.g. `benchmark/manual_benchmarking.jl reactant-nvidia-gpu --debug` on both revisions. On GPU the
   balance can differ from the CPU backend: the rebuild costs kernel launches, the conditional a
-  predicate read-back per step.
+  predicate read-back per step (it turned out not to need one).
 
 ## Progress
 
@@ -196,14 +200,67 @@ Done:
   kernel launch. Only a GPU measurement can show whether this change saves time there. On GPU the
   conditional itself also costs one predicate read-back per step.
 
+- 2026-12-10: GPU timing, handoff
+  [`2026-12-10-handoff-implicit-reactant-gpu-timing.md`](2026-12-10-handoff-implicit-reactant-gpu-timing.md).
+  NVIDIA H100 80GB HBM3 (driver 580.126.09), Julia 1.12.2, Reactant 0.2.313 (ReactantCore 0.1.28,
+  Reactant_jll 0.0.452), CUDA.jl 6.4.1. `benchmark_rebuild.jl gpu <truncation> <nlayers> <steps per call> 10`
+  from a worktree at eb413623b, one job and GPU per resolution. Median of 10 calls, range in brackets; which
+  version goes first alternates between rounds. The isolated `reinitialize!` includes a clock step.
+
+  | | `reinitialize!` alone, every step | `reinitialize!` alone, on update | time step, every step (previous code) | time step, on update (this PR) | on update / every step |
+  |---|---|---|---|---|---|
+  | T32L8 (500 steps per call) | 15.5 μs | 26.0 μs | 0.236 ms (0.236–0.243) | 0.240 ms (0.240–0.241) | 1.017 (+4 μs) |
+  | T32L16 (500) | 24.0 μs | 23.5 μs | 0.594 ms (0.594–0.604) | 0.558 ms (0.558–0.558) | 0.940 (−36 μs) |
+  | T64L8 (500) | 17.1 μs | 24.0 μs | 0.375 ms (0.375–0.380) | 0.400 ms (0.400–0.400) | 1.067 (+25 μs) |
+  | T128L8 (200) | 16.5 μs | 23.2 μs | 0.701 ms (0.700–0.716) | 0.704 ms (0.703–0.706) | 1.004 (+3 μs) |
+  | T128L16 (200) | 28.8 μs | 27.1 μs | 1.093 ms (1.092–1.119) | 1.127 ms (1.126–1.127) | 1.031 (+34 μs) |
+  | T256L24 (100) | 49.6 μs | 24.5 μs | 6.622 ms (6.620–6.713) | 6.520 ms (6.518–6.524) | 0.985 (−102 μs) |
+
+  - The rebuild is cheap on GPU too: 15–50 μs per step, not the 0.5 ms the old TODO comment estimated.
+  - The conditional reads nothing back to the host. XLA runs the whole loop body of `time_steps!` as one
+    command buffer (CUDA graph) per time step, and the `if` as a conditional node inside it (thunk
+    sequence of the HLO dump: `kConditional` inside `kCommandBuffer`). `nsys` at T64L8, one call of 20
+    steps: both versions make the same API calls, 22 graph launches, one device-to-host copy (the step
+    counter read after the call) and one synchronization. The graphs follow each other with 2.5 μs gaps
+    in both. So the premise of the handoff, one predicate copy and synchronization per step, doesn't hold.
+  - The difference is GPU time inside the graph: at T64L8 a step's graph runs 340 μs (previous code) and
+    363 μs (this PR). The whole step has no consistent sign, from −6 % to +7 %, at every resolution
+    beyond the spread of the calls; geometric mean 1.006. Except at T256L24 the difference is larger than
+    what the rebuild or the conditional costs in isolation. Reproduced by the unprofiled calls of the nsys
+    and HLO dump jobs, each version in its own process: T64L8 +17 to +20 μs per step (3 pairs), T32L16
+    −34 μs (1 pair).
+  - A plausible cause, from the HLO dumps: the conditional is a fusion barrier. In the previous code XLA
+    fuses the rebuild with the work around it. With the conditional, that work splits into more kernels,
+    and the rebuild's 8–9 kernels are skipped. Kernels per step outside the branches: T64L8 78 in both
+    versions (the previous code's include the rebuild), plus the conditional node and a copy in this PR;
+    T32L16 99 against 94. That matches the sign at both resolutions but is not proven: per-kernel times of
+    this PR's graph can't be measured, because `nsys --cuda-graph-trace=node` ends in an illegal memory
+    access with the conditional node (graph-level tracing works, and the program runs fine without nsys).
+
+  Cross-check with the benchmark suite, `manual_benchmarking.jl reactant-nvidia-gpu --debug` on main
+  (8c97eef35) and on this branch, each in its own worktree and process on a different H100, same versions:
+
+  | SYPD | T32L8 | T43L8 | T64L8 | T86L8 | T128L8 | T32L16 | T128L16 |
+  |---|---|---|---|---|---|---|---|
+  | main | 31038 | 18042 | 9403 | 6020 | 2171 | 11725 | 1385 |
+  | this branch | 31646 | 17564 | 8828 | 5984 | 2199 | 12634 | 1358 |
+  | branch / main | 1.020 | 0.974 | 0.939 | 0.994 | 1.013 | 1.078 | 0.981 |
+
+  Same sign as the paired measurement for the large differences (T64L8, T32L16, T128L16). At T32L8 and
+  T128L8 the suite shows up to ±2 % the other way, within the variation between GPUs and processes.
+
+  Scripts, logs, HLO dumps and nsys reports are outside the repository, in
+  `/p/tmp/maxgelbr/code/claude_implicit_gpu_2026-12-10/`: `job_rebuild.sh` (this table), `job_suite.sh`
+  (cross-check), `profile_rebuild.jl` with `job_profile.sh`/`job_profile2.sh` (nsys) and `job_dump.sh`
+  (`XLA_FLAGS=--xla_dump_to`), output in `logs/` and `dump-*/`. Its `env/` is the benchmark environment
+  with Reactant updated to 0.2.313 (the checked-out `benchmark/Manifest.toml` pins 0.2.308).
+
 Open:
 
-1. Decide whether to keep the conditional, given no saving on the CPU backend (see Recommendation).
+1. Decide whether to keep the conditional, given no consistent saving on the CPU backend or on GPU
+   (see Recommendation).
 2. Commit (with the CHANGELOG line), open the PR, and put its number into the CHANGELOG line (`#NNN`).
-3. GPU timing, handed over to a GPU node on 2026-12-10:
-   [`2026-12-10-handoff-implicit-reactant-gpu-timing.md`](2026-12-10-handoff-implicit-reactant-gpu-timing.md).
-   `benchmark_rebuild.jl` now takes the backend (`cpu`/`gpu`) and the number of layers as arguments and
-   alternates which version goes first in each round.
+3. ~~GPU timing~~: done 2026-12-10, see above.
 
 Recommendation: keep the conditional. It gives Reactant the same rebuild semantics as the CPU and GPU
 code, so S⁻¹ comes from the same reference profile as there and is not recomputed, and it removes a
@@ -211,6 +268,12 @@ TODO. It is differentiable and adds no memory per step. It costs nothing measura
 Don't claim a speed-up in the PR until a GPU timing shows one. If the GPU timing shows that the
 predicate read-back costs more than the rebuild, precompute S⁻¹ for Δt/2, Δt and 2Δt instead
 (Future work).
+
+GPU timing (2026-12-10): there is no predicate read-back. The time step changes by −6 % to +7 %
+depending on resolution (geometric mean +0.6 %), so the PR can't claim a speed-up, and it isn't a
+consistent slowdown either. Precomputing S⁻¹ (approach 1) would remove the conditional and its fusion
+barrier, but it changes the graph too, so its effect would have to be measured the same way. The
+decision is open (item 1).
 
 Scripts and environment, in [`implicit-reactant-scripts/`](implicit-reactant-scripts/) (untracked, not
 meant to be committed):
@@ -220,7 +283,8 @@ meant to be committed):
   Reactant 0.2.299, below the compat bound 0.2.305, so it is not used.
 - `run_reactant_tests.jl`: runs single files of `test/reactant` with the preamble of its `runtests.jl`
   (`using CUDA`, tolerances, `setup.jl`). Pass `- '<code>'` to run code instead of a file.
-- `benchmark_rebuild.jl`: the compute-saving measurement, arguments `<truncation> <steps per call>`.
+- `benchmark_rebuild.jl`: the compute-saving measurement, arguments
+  `<backend> <truncation> <nlayers> <steps per call> [rounds]`.
 - `prototype_trace_if.jl`: the prototype (superseded by the implementation).
 
 Commands, from the repository root (no `--check-bounds=yes`: it breaks raising the kernels):
@@ -231,8 +295,8 @@ J="env JULIA_NUM_PRECOMPILE_TASKS=1 julia +1.12 --startup-file=no --project=$S/r
 $J $S/run_reactant_tests.jl test_implicit.jl
 $J $S/run_reactant_tests.jl - 'const DIFFERENTIATION_FUNCTIONS_ONLY = true' differentation.jl - \
     'test_differentiability_time_steps(PrimitiveWetModel; compare_with_enzyme = false, options = ((;), (; checkpointing = Reactant.Binomial(2))))'
-$J $S/benchmark_rebuild.jl 32 100
-$J $S/benchmark_rebuild.jl 64 50
+$J $S/benchmark_rebuild.jl cpu 32 8 100
+$J $S/benchmark_rebuild.jl cpu 64 8 50
 ```
 
 Each is one process; the Reactant compiles peak at about 2.5–3.5 GB.
@@ -243,11 +307,14 @@ None beyond comments in the code; the docs don't describe the Reactant rebuild.
 
 ## Known limitations
 
-- On GPU, XLA reads the predicate of a conditional back to the host on every execution, so each step
-  gains one small device-to-host copy instead of the rebuild. The GPU timing will show whether that matters.
+- On GPU (H100, Reactant 0.2.313) the conditional is a node of the CUDA graph of the time step and reads
+  nothing back to the host, but it seems to act as a fusion barrier: depending on resolution the time step
+  is up to 7 % slower or 6 % faster than with the rebuild on every step (see Progress).
 - The extension still decides `update` from the traced clock every step (a few scalar operations).
 
 ## Future work
 
-- If the per-step predicate copy shows up on GPU: precompute S⁻¹ for Δt/2, Δt and 2Δt (approach 1 of
-  the handoff) for the isothermal reference and keep the conditional only for scheduled profile updates.
+- If the resolutions where the conditional is slower matter: precompute S⁻¹ for Δt/2, Δt and 2Δt
+  (approach 1 of the handoff) for the isothermal reference, select it by the step counter without a
+  conditional, and keep the conditional only for scheduled profile updates. Time it with
+  `benchmark_rebuild.jl` as in Progress; it changes the graph too.
