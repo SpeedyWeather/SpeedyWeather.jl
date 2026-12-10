@@ -45,7 +45,7 @@ export DateTime, Millisecond, Second, Minute, Hour, Day, Week, Month, Year, Cent
 
 # UTILITIES
 export Utils
-import SpeedyWeatherInternals.Utils: Utils, @maybe_jit, _jit, print_fields, readable_secs, set_scalar!
+import SpeedyWeatherInternals.Utils: Utils, @maybe_jit, _jit, print_fields, readable_secs, set_scalar!, scalar_ref
 
 # PARAMETER HANDLING
 using DomainSets.IntervalSets
@@ -128,6 +128,7 @@ include("variables/abstract_types.jl")
 include("models/abstract_models.jl")
 include("parameterizations/abstract_types.jl")
 include("time_stepping/abstract_types.jl")
+include("time_stepping/relaxation_integration.jl")
 
 # GEOMETRY CONSTANTS ETC
 include("dynamics/spectral_grid.jl")
@@ -135,6 +136,7 @@ include("dynamics/vertical_coordinates.jl")
 include("dynamics/geometry.jl")
 include("dynamics/coriolis.jl")
 include("dynamics/planet.jl")
+include("parameterizations/thermodynamics.jl")   # before atmosphere: default saturation vapor pressure
 include("dynamics/atmosphere.jl")
 include("dynamics/adiabatic_conversion.jl")
 include("dynamics/orography.jl")
@@ -222,6 +224,7 @@ include("parameterizations/land/rivers.jl")
 
 # OUTPUT
 include("output/callbacks.jl")
+include("output/diagnostics.jl")
 include("output/feedback.jl")
 include("output/vertical_interpolation.jl")
 include("output/writers/general.jl")

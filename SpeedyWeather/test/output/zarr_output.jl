@@ -1,4 +1,5 @@
 using Zarr, Dates
+using NCDatasets: CFTime
 
 @testset "ZarrOutput type and defaults" begin
     spectral_grid = SpectralGrid(truncation = 6, nlayers = 1)
@@ -11,14 +12,15 @@ end
 @testset "ZarrOutput for ShallowWaterModel" begin
     tmp_output_path = mktempdir(pwd(), prefix = "tmp_zarrtests_sw_")
     period = Day(1)
+    startdate = DateTime(2000, 1, 1, 0, 0, 30, 517)
 
     spectral_grid = SpectralGrid(truncation = 6, nlayers = 1)
     output = ZarrOutput(
         spectral_grid, ShallowWater;
-        path = tmp_output_path, write_restart = false,
+        path = tmp_output_path, write_restart = false, startdate,
     )
     model = ShallowWaterModel(spectral_grid; output)
-    simulation = initialize!(model)
+    simulation = initialize!(model; time = startdate)
     run!(simulation, output = true; period)
     @test simulation.model.feedback.nans_detected == false
 
@@ -37,7 +39,10 @@ end
     # time axis length matches Number of expected outputs (IC + period/interval)
     expected_times = Int(period / output.interval) + 1
     @test length(g["time"][:]) == expected_times
-    @test g["time"][1] == 0.0
+    time = g["time"]
+    @test time[1] == 0.0
+    decoded_times = CFTime.timedecode(time[:], time.attrs["units"], time.attrs["calendar"])
+    @test decoded_times == collect(startdate:output.interval:(startdate + period))
 
     # spatial dims and layer count for a 3D variable
     nx, ny, nz, nt = size(g["vor"])
