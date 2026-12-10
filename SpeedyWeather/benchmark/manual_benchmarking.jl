@@ -45,6 +45,17 @@ The flag `--hi-res` adds T342 and T512 at 8, 16 and 24 layers to the main
 benchmark (`:benchmark201`), on GPU and TPU architectures only (ignored with a
 warning on CPU, too slow).
 
+The flag `--lo-res` runs only the low resolutions, for a machine with little memory,
+such as a laptop whose GPU shares its memory with the system (Apple silicon, `metal`):
+every suite that sweeps the resolution (`:benchmark200`, `:benchmark201`, and
+`:benchmark800`, `:benchmark900` if requested) only goes up to T128
+(`LO_RES_MAX_TRUNCATION`), and the matrix transform only up to T86
+(`LO_RES_MAX_MATRIX_TRUNCATION`), as on CPU. On GPUs the matrix transform otherwise goes
+up to T171, where it needs about 17 GB (about 5.5 GB at T128). The other suites run at
+T32 or T64 anyway. `--lo-res` can't be combined with `--hi-res`, e.g.
+
+    julia --project=SpeedyWeather/benchmark manual_benchmarking.jl metal --lo-res
+
 The flag `--SPEEDY` additionally runs a suite (`:benchmark900`) of the PrimitiveWet
 model over the resolutions of the main benchmark (`:benchmark201`, default
 transform) in a configuration closer to the original SPEEDY.f90, with every model
@@ -71,8 +82,9 @@ layers (`DEBUG_TRUNCATIONS`, `DEBUG_NLAYERS`), under the key of the resolution s
 `assets/benchmark_results.json` untouched. With `--output FILE` the results are
 additionally written to FILE as JSON, e.g. to compare revisions (as
 `regression/regression.jl` does). `--repeats` and `--length` apply as usual, the
-flags adding or selecting suites (`--reverse`, `--SPEEDY`, `--hi-res`, `--suites`) can't
-be combined with it, e.g.
+flags adding or selecting suites or resolutions (`--reverse`, `--SPEEDY`, `--hi-res`,
+`--lo-res`, `--suites`) can't be combined with it (its sweep stays within the resolutions
+of `--lo-res` anyway), e.g.
 
     julia --project=SpeedyWeather/benchmark manual_benchmarking.jl --debug
     julia --project=SpeedyWeather/benchmark manual_benchmarking.jl gpu --debug --output main.json
@@ -157,6 +169,11 @@ const ARGUMENT_SETTINGS = ArgParseSettings(
     help = "add T342 and T512 to the PrimitiveWet resolution sweep, GPU and TPU only"
     action = :store_true
     dest_name = "hi_res"
+    "--lo-res"
+    help = "only the low resolutions, up to T128 and the matrix transform up to T86, for a machine with little memory, " *
+        "e.g. a laptop GPU that shares its memory with the system (Apple silicon)"
+    action = :store_true
+    dest_name = "lo_res"
     "--SPEEDY", "--speedy"
     help = "also run the PrimitiveWet resolution sweep in a SPEEDY.f90-like configuration (prescribed seasonal climatologies, daily-mean insolation, SPEEDY.f90's albedos, constant surface roughness, wind slowdown and gusts)"
     action = :store_true
@@ -175,7 +192,14 @@ const ARGUMENTS = parse_args(ARGUMENT_SETTINGS)
 
 const RUN_REVERSE = ARGUMENTS["reverse"]
 const RUN_HI_RES = ARGUMENTS["hi_res"]
+const RUN_LO_RES = ARGUMENTS["lo_res"]
 const RUN_SPEEDY = ARGUMENTS["speedy"]
+RUN_HI_RES && RUN_LO_RES && error("--hi-res and --lo-res exclude each other.")
+
+# `--lo-res`: the highest truncation of every suite, and of the matrix transform (as on CPU),
+# which needs about 5.5 GB at T128 and 17 GB at T171, too much for a GPU sharing 16 GB with the system
+const LO_RES_MAX_TRUNCATION = 128
+const LO_RES_MAX_MATRIX_TRUNCATION = 86
 
 # Debug mode (`--debug`): only the PrimitiveWet model with the default transform at these
 # (truncation, nlayers): the resolution sweep up to T128 with 8 layers, and two configurations with 16 layers
@@ -188,8 +212,8 @@ const DEBUG_SUMMARY = "PrimitiveWet LT+FT at " * join(
 )
 const OUTPUT_PATH = isnothing(ARGUMENTS["output"]) ? nothing : abspath(CALLER_DIRECTORY, ARGUMENTS["output"])
 isnothing(OUTPUT_PATH) || DEBUG_MODE || error("--output FILE is only supported together with --debug.")
-DEBUG_MODE && (RUN_REVERSE || RUN_HI_RES || RUN_SPEEDY || !isempty(strip(ARGUMENTS["suites"]))) &&
-    error("--debug only runs its own short PrimitiveWet sweep, it can't be combined with --reverse, --hi-res, --SPEEDY or --suites.")
+DEBUG_MODE && (RUN_REVERSE || RUN_HI_RES || RUN_LO_RES || RUN_SPEEDY || !isempty(strip(ARGUMENTS["suites"]))) &&
+    error("--debug only runs its own short PrimitiveWet sweep (within the resolutions of --lo-res), it can't be combined with --reverse, --hi-res, --lo-res, --SPEEDY or --suites.")
 
 const ARCH_ARG = lowercase(ARGUMENTS["architecture"])
 # Reactant's backend per architecture argument, the GPU vendor is that of the installed Reactant_jll build
@@ -272,6 +296,7 @@ RUN_HI_RES && !ON_ACCELERATOR && @warn "--hi-res only adds GPU and TPU configura
 @info "Timed runs per configuration: $(isnothing(REPEATS) ? "default, up to 5 within 30 s, set exactly with --repeats N" : "$REPEATS (--repeats)")"
 @info "Reverse-mode benchmarks: $(RUN_REVERSE ? "on" : "off, enable with --reverse")"
 @info "High resolutions T342, T512 in benchmark201 (GPU, TPU only): $(RUN_HI_RES && ON_ACCELERATOR ? "on" : "off")"
+@info "Low resolutions only, up to T$LO_RES_MAX_TRUNCATION (matrix transform T$LO_RES_MAX_MATRIX_TRUNCATION): $(RUN_LO_RES ? "on" : "off, enable with --lo-res")"
 @info "SPEEDY.f90-like configuration suite: $(RUN_SPEEDY ? "on" : "off, enable with --SPEEDY")"
 @info "Debug mode: $(DEBUG_MODE ? "on, results not stored" * (isnothing(OUTPUT_PATH) ? "" : " but written to $OUTPUT_PATH") : "off, enable with --debug")"
 
@@ -371,7 +396,9 @@ function settings_markdown()
         "$REPEATS timed run$(REPEATS == 1 ? "" : "s") per configuration (`--repeats $REPEATS`)"
     longer = TIMESTEP_MULTIPLIER == 1 ? "" :
         @sprintf(", the PrimitiveWet resolution sweep %g× longer (`--length %g`)", TIMESTEP_MULTIPLIER, TIMESTEP_MULTIPLIER)
-    return "\nSettings: $runs$longer.\n"
+    lo_res_note = RUN_LO_RES ?
+        ", only the low resolutions up to T$LO_RES_MAX_TRUNCATION and the matrix transform up to T$LO_RES_MAX_MATRIX_TRUNCATION (`--lo-res`)" : ""
+    return "\nSettings: $runs$longer$lo_res_note.\n"
 end
 
 function arch_markdown()
@@ -454,6 +481,7 @@ arch_record = Dict(
         "arch_type" => string(typeof(ARCH)),
         "repeats" => REPEATS,               # `nothing` (null) for the default, up to 5 within 30 s
         "length" => TIMESTEP_MULTIPLIER,
+        "lo_res" => RUN_LO_RES,
         "machine_info" => machine_info(),
     ),
     "markdown" => arch_markdown(),
@@ -560,6 +588,8 @@ function write_preamble(md)
     write(md, "a partial run replaces that architecture's stored results with just the suites it ran. ")
     write(md, "`--reverse` (Reactant only, e.g. `manual_benchmarking.jl reactant-nvidia-gpu --reverse`) additionally runs the ")
     write(md, "reverse-mode benchmarks, which take hours. `--hi-res` (GPU and TPU only) adds T342 and T512 to the PrimitiveWet resolution sweep. ")
+    write(md, "`--lo-res` runs only the low resolutions, up to T$LO_RES_MAX_TRUNCATION and the matrix transform up to T$LO_RES_MAX_MATRIX_TRUNCATION, ")
+    write(md, "for a machine with little memory, e.g. a laptop GPU that shares its memory with the system. ")
     write(md, "`--SPEEDY` additionally runs the PrimitiveWet model over the resolutions of the resolution sweep in a configuration closer to SPEEDY.f90 (seasonal prescribed climatologies of ")
     write(md, "sea surface temperature, land surface temperature and soil moisture, daily-mean insolation, SPEEDY.f90's albedos, constant surface roughness, wind slowdown and gusts).\n\n")
     write(md, "Each run replaces its own architecture's section in this `README.md` (including suites added by flags in an earlier run); ")
@@ -577,7 +607,7 @@ function write_overview(md, all_results, labels)
     write(md, "Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, ")
     write(md, "one column per architecture. Each (T, L) configuration is reported for both the standard ")
     write(md, "Legendre transform and Fourier transform (LT+FT) and the single matrix transform (MT). ")
-    write(md, "Empty cells mean the architecture has not yet been benchmarked or that suite was skipped. ")
+    write(md, "Empty cells mean the architecture has not yet been benchmarked or that suite or resolution was skipped (e.g. with `--lo-res`). ")
     write(md, "Comparison figures across architectures are available on the documentation's `Benchmarks` page.\n\n")
 
     # Pick the union of (truncation, nlayers, transform) rows from all archs.
