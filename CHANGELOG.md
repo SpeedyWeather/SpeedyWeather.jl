@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Benchmarks: `--lo-res` runs only the low resolutions (up to T128, the matrix transform up to T86), so that the benchmarks run on a laptop GPU sharing its memory with the system (e.g. Apple M-series with `metal`) [#1468](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1468)
+- Moving the grid variables back a time step (`copy_step_back!`) uses `copyto!` instead of broadcasting, which on GPU copied the source first on every time step. `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data, so broadcasting between two time steps of the same array on CPU no longer copies the source either. [#1465](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1465)
+- Fixed the memory of a compiled Reactant time loop growing with the number of time steps (out of memory for long runs without output): `VegetationClimatology` copies its fields into the variables only in `initialize!` [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1464)
+- Update benchmarks results for gpu-amd (LUMI, MI250X). [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1459)
+- Fixed wrong reverse-mode gradients since PR1460 the `LowerTriangularArray` constructor is inlined again (its error message is built in an outlined function), so Enzyme no longer skips the zeroing of spectral tendencies in `reset_tendencies!` [#1461](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1461)
+- Fixed the nondivergent-flow test to check the divergence computed by `divergence!`. [#1454](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1454)
+- Fixes issues with `set!`, `ConstantPressure` and `ArrayOutput` under Reactant [#1460](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1460)
 - Fixed `divergence!`, `curl!`, `∇²!` and `∇⁻²!` so that accumulating a gradient at non-unit radius preserves the existing output as expected [#1457](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1457)
 - Fix the longitude and latitude units written to NetCDF by `ParticleTracker`. [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1455)
 - Preserve seconds and milliseconds in the time origins of NetCDF, Zarr and particle trajectory output [#1458](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1458/)

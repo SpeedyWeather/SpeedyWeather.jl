@@ -98,6 +98,13 @@ loop, see `reactant_compile_options`), to work around Reactant limitations and b
 name here, remove it once fixed upstream. None currently (`cse_slice` was excluded for Reactant
 v0.2.293 to v0.2.296, see docs/dev/2026-10/reactant-issue-draft-gather-index-cycle.md)."""
 const REACTANT_EXCLUDED_PASSES = String[] # TODO: currenlty untested if concat_multipad is needed
+# Candidate if the memory of a compiled time loop grows with the number of time steps:
+# `greedy_while_loop_batch_fission` hoists an operation that depends only on the loop counter out of a traced
+# loop by computing it for every iteration beforehand, one row per iteration. An array that is read and then
+# overwritten with a loop-invariant array in every time step becomes `select(step == 1, initial, invariant)`
+# (`while_licm`), which this pattern turns into a table with one copy per time step. Not excluded as no
+# component currently does this (VegetationClimatology did until Dec 2026, see
+# docs/dev/2026-12/2026-12-09-handoff-reactant-memory-leak.md, test_time_loop_memory.jl tests for it).
 
 """
     reactant_compile_options(; kwargs...)

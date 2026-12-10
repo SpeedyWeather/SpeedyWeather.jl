@@ -50,6 +50,8 @@
     set!(simulation, divergence = L; step, add = true)
     @test get_step(prog_new.divergence, step) == (get_step(prog_old.divergence, step) .+ L_trunc)
 
+    # a smaller LTA zeros the coefficients it doesn't have (all non-zero before)
+    set!(simulation, temperature = L; step)
     set!(simulation, temperature = L2; step)
     @test get_step(prog_new.temperature, step) ≈ L2_trunc
 
@@ -66,6 +68,18 @@
 
     set!(simulation, vorticity = A; step, add = true)
     @test get_step(prog_new.vorticity, step) ≈ (2 .* A_spec_trunc)
+
+    # numbers: a constant field, only the l = m = 0 coefficient is non-zero
+    set!(simulation, temperature = 280; step)
+    temperature = get_step(prog_new.temperature, step)
+    @test all(transform(temperature, model.spectral_transform) .≈ 280)
+    @test count(!iszero, temperature.data) == nlayers
+
+    set!(simulation, temperature = 2; step, add = true)
+    @test all(transform(temperature, model.spectral_transform) .≈ 282)
+
+    set!(simulation, pressure = 11.5; step)
+    @test all(transform(get_step(prog_new.pressure, step), model.spectral_transform) .≈ 11.5)
 
     # grids
     set!(simulation, sea_surface_temperature = A[:, 1]; namespace = :ocean)

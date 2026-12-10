@@ -38,6 +38,9 @@ include("kernels_GPU.jl")
 # BROADCASTING
 include("broadcasting.jl")
 
+# TIME STEPPING
+include("time_stepping.jl")
+
 # SPECTRAL TRANSFORMS
 include("spectral_transform.jl")
 
