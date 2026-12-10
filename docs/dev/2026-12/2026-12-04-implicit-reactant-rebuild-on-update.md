@@ -158,14 +158,19 @@ Done:
 - `test_implicit.jl` with the new testset (isothermal reference) passed on the implementation: 3 schedule
   testsets 4/4 each, new testset 2/2 (7 min, 2.4 GB peak).
 
-Changed after that run, not yet run: the new testset now uses `MaximumReferenceTemperature` (its
-`maximum` over the grid temperature is inside the conditional too, untested on Reactant before). It also
-compares the reference profile with the CPU. `implicit_test_simulation` got a keyword `ReferenceTemperature`.
+- Changed after that run: the new testset now uses `MaximumReferenceTemperature` (its `maximum` over
+  the grid temperature is inside the conditional too, untested on Reactant before). It also compares the
+  reference profile with the CPU. `implicit_test_simulation` got a keyword `ReferenceTemperature`.
+- 2026-12-10: `test_implicit.jl` with that version passed: schedule testsets 4/4 each, new testset 3/3
+  (7 min, 2.4 GB peak). Logs in `implicit-reactant-scripts/logs/`.
 
 Open, in this order, one Julia job at a time (16 GB laptop, other sessions run Julia jobs too):
 
-1. Rerun `test_implicit.jl`, and Runic on it.
-2. The PrimitiveWet loop gradient. It was started and stopped before it reported, when the session closed.
+1. Runic on `test_implicit.jl`.
+2. The PrimitiveWet loop gradient. It was started and stopped before it reported, when the session
+   closed on 2026-12-04; running again 2026-12-10.
+2a. `test_time_loop_memory.jl` from main (added in #1464, not on this branch yet), for the primitive
+   models: the conditional is inside the compiled time loop.
 3. The compute-saving measurement (`benchmark_rebuild.jl`) at T32L8 and T64L8, the user's question:
    "we should test whether explicitly tracing it and not recomputing every timestep even saves compute".
 4. Results into this document, commit (with the CHANGELOG line), open the PR, and put its number into the CHANGELOG line (`#NNN`).
