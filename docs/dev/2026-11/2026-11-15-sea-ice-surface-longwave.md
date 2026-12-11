@@ -69,6 +69,15 @@ first draft on dd988ccb9c3e6c87d6a0a8c0dde3e783484b5cf7)
   vector (`view(var, :, 1)`), which Metal cannot compile (the same path in `surface_roughness.jl`). `get_step` now
   returns a vector as it is (step 1), with a unit test (`test/dynamics/get_step.jl`). The joint recalibration of
   #1406 + #1415 is left to the maintainers (their offer).
+- 2026-12-10: second review (Maximilian Gelbrecht): (1) the linear temperature blend is wrong because of the T⁴;
+  average the emission instead, via a flux-equivalent `T* = ((1 − ℵ)SST⁴ + ℵT_ice⁴)^¼`, ideally without the
+  wasteful fourth root and power. Done: `ocean_surface_emission` (dispatched on the sea ice model) returns `T*⁴`;
+  `OneBandLongwave` and `JeevanjeeRadiation` use it directly through `ocean_surface_emission_temperature⁴`, the
+  NumericalRadiation.jl schemes take `T*` from `ocean_surface_emission_temperature`; open water stays exactly SST.
+  The Jensen gap below is therefore removed. (2) Check the `:boundary_layer`-before-`:radiation` order when the
+  sea ice model is initialized: `check_surface_air_temperature_order`, an `ArgumentError` otherwise.
+  (3) Read the SST in the NumericalRadiation.jl schemes with `time_stepper(model.time_stepping, :ocean)`.
+  Procedure agreed: approve #1406 and #1415, merge #1415 into #1406, then tune the complete model before main.
 
 ## Problem description
 
@@ -117,15 +126,15 @@ For `OneBandLongwave` and `JeevanjeeRadiation`:
 | Open-water limit | ℵ = 0 gives exactly εσSST⁴, for any surface air temperature (`==`) |
 | Cold-air sea ice limit | ℵ = 1 and T_sa < SST give εσT_sa⁴ |
 | Warm-air cap | T_sa > SST gives εσSST⁴ (ice never emits warmer than the water) |
-| Half-covered cell | ℵ = 0.5 gives the linear blend |
+| Half-covered cell | ℵ = 0.5 gives the mean of the water and ice emission (`εσ(SST⁴ + T_sa⁴)/2`) |
 | Bounds | `min(SST, T_sa) ≤ T_eff ≤ SST` over a grid of ℵ, T_sa and SST |
 | Monotonicity | more ice is not warmer; warmer air is not colder, and warms T_eff by at most ℵ·ΔT_sa |
 | Number format | Float32 in gives Float32 out |
 | Land isolation | the land emission is identical with and without sea ice, at every grid point |
 | Energy closure | at every grid point, the upward longwave the atmosphere receives is `lf·land + (1 − lf)·ocean`, the fluxes the land and the slab ocean subtract |
-| Jensen gap | the blend is below the true cell average `εσ[(1 − ℵ)SST⁴ + ℵT_sa⁴]`, and the gap matches `6εσT̄²ℵ(1 − ℵ)ΔT²` within 5 % (four cases, ΔT 10–60 K) |
+| No Jensen gap | the emission equals the cell average `εσ[(1 − ℵ)SST⁴ + ℵT_sa⁴]`, and `εσT*⁴` gives the same flux (four cases, ΔT 10–60 K); open water exactly SST and SST⁴ (since 2026-12-10; before, the linear blend's gap matched `6εσT̄²ℵ(1 − ℵ)ΔT²` within 5 %) |
 | Dispatch | `nothing` (with a set concentration), `PrescribedSeaIce` (instance and a model, no time step dimension) and `ThermodynamicSeaIce` |
-| Order | `:boundary_layer` before `:radiation` in `PrimitiveWetModel` and `PrimitiveDryModel` (replaces the `> 0` check) |
+| Order | `:boundary_layer` before `:radiation` in `PrimitiveWetModel` and `PrimitiveDryModel` (replaces the `> 0` check); a swapped order throws at `initialize!` with `ThermodynamicSeaIce` and `PrescribedSeaIce`, not with `sea_ice = nothing` or without `:boundary_layer` |
 
 `numericalradiation.jl`: for `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation`, ice emits less than open water
 and land is unaffected (test SST 295 K everywhere, commented).
@@ -150,8 +159,8 @@ is outside the repository.
   - the largest at any point on any day is 10.8 W/m²;
   - the second-order formula reproduces it to within 0.03 W/m² on average.
 
-  It stays a known limitation. A flux-equivalent temperature, `((1 − ℵ)SST⁴ + ℵT_ice⁴)^¼`, would remove it. That
-  belongs with a sea ice model that has its own ice temperature.
+  It was first kept as a known limitation; since the review of 2026-12-10 the emission is averaged in T⁴
+  (flux-equivalent temperature), which removes it.
 - **Surface Richardson number over ice.** The model uses the SST, and the saturation humidity at the SST, for the
   ocean surface, also under ice. The alternative uses the ice surface temperature `min(SST, T_sa)` on the ice
   fraction ℵ:
@@ -225,14 +234,10 @@ A GPU testset was added afterwards too (see section 3).
 
 ## Known limitations
 
-- The emission is blended linearly in temperature. Because T⁴ is convex, εσT_eff⁴ underestimates the true
-  cell-average flux `ε σ [(1 − ℵ) SST⁴ + ℵ T_ice⁴]` by about `6 ε σ T̄² ℵ(1 − ℵ) ΔT²`, about 5ε W/m² for
-  ℵ = 0.5 and ΔT = 30 K. In the Earth run it is at most 1.7 W/m² in the monthly mean over the ice (testing,
-  section 2).
 - `T_sa` comes from a dry-adiabatic extrapolation. It is warm-biased in surface inversions, so the correction is
   conservative.
-- A custom `parameterizations` tuple without `:boundary_layer` before `:radiation` leaves the surface air
-  temperature unset (zero), so ice would emit almost nothing. This is documented, not checked.
+- `sea_ice = nothing` with a manually set concentration is not checked for the `:boundary_layer`-before-
+  `:radiation` order (there is no sea ice model to initialize).
 - The surface Richardson number over ice still uses the SST. In the Earth run that changes the wind stress by
   under 0.1 % and the sensible heat flux by at most 0.003 W/m² in the monthly mean (testing, section 2).
 - `ThermodynamicSeaIce` is not energy-conserving (#1414).

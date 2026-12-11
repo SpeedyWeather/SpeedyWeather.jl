@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Surface longwave emission over sea ice uses the surface air temperature (at most the sea surface temperature) instead of the water temperature underneath, in `OneBandLongwave`, `JeevanjeeRadiation`, `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` [#1406](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1406)
+- Surface longwave emission over sea ice uses the surface air temperature (at most the sea surface temperature) instead of the water temperature underneath, averaging the emission (T⁴) of water and ice, in `OneBandLongwave`, `JeevanjeeRadiation`, `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` [#1406](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1406)
 - Moving the grid variables back a time step (`copy_step_back!`) uses `copyto!` instead of broadcasting, which on GPU copied the source first on every time step. `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data, so broadcasting between two time steps of the same array on CPU no longer copies the source either. [#1465](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1465)
 - Fixed the memory of a compiled Reactant time loop growing with the number of time steps (out of memory for long runs without output): `VegetationClimatology` copies its fields into the variables only in `initialize!` [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1464)
 - Update benchmarks results for gpu-amd (LUMI, MI250X). [#1455](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1459)

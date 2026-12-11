@@ -261,28 +261,30 @@ clouds, the latter matches the observed clear-sky rather than the all-sky value 
 
 The ocean part of a grid point emits longwave radiation at the sea surface temperature ``T_{sst}`` over open
 water. Under sea ice that is the water below the ice, near freezing, however cold the air above it. So over
-sea ice with concentration ``ℵ`` the ocean emits at
+sea ice with concentration ``ℵ`` the ocean part emits the area-weighted mean of the open water and ice emission,
+``εσT_*^4``, with the flux-equivalent temperature
 
 ```math
-T_{ocean} = (1 - ℵ) T_{sst} + ℵ \min(T_{sst}, T_a)
+T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_{ice}^4, \quad T_{ice} = \min(T_{sst}, T_a)
 ```
 
 i.e. sea ice is assumed to have the surface air temperature ``T_a`` (the lowermost layer temperature lowered
-dry-adiabatically to the surface) but not to be warmer than the water underneath. Without sea ice,
-``T_{ocean} = T_{sst}`` exactly. The slab ocean loses the same upward longwave, so the surface exchange
-conserves energy.
+dry-adiabatically to the surface) but not to be warmer than the water underneath. Averaging the emission, not the
+temperature, matters because ``T^4`` is convex: emitting at the linear blend ``(1 - ℵ) T_{sst} + ℵ T_{ice}``
+would underestimate the emission by about ``6 ε σ \bar{T}^2 ℵ (1 - ℵ) (T_{sst} - T_{ice})^2``, e.g. about ``5ε``
+W/m² for ``ℵ = 0.5`` and a 30 K difference. Without sea ice, ``T_* = T_{sst}`` exactly. The slab ocean loses the
+same upward longwave, so the surface exchange conserves energy.
 
 All schemes that emit from the ocean surface (`OneBandLongwave`, `JeevanjeeRadiation`, and
-`AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` from NumericalRadiation.jl) get this temperature from
-`ocean_surface_emission_temperature`, which dispatches on the sea ice model `model.sea_ice`. `PrescribedSeaIce`,
-`ThermodynamicSeaIce` and `sea_ice = nothing` (with a manually set concentration, see [Sea ice models](@ref)) use
-the formula above, so a future sea ice model with an ice surface temperature of its own only needs a new method.
-``T_a`` is computed in the boundary layer, which runs before the radiation, so a custom `parameterizations`
-tuple with sea ice has to keep `:boundary_layer` before `:radiation`.
-
-Blending temperatures linearly underestimates the area-weighted emission ``εσ[(1 - ℵ) T_{sst}^4 + ℵ T_a^4]``
-because ``T^4`` is convex, by about ``6 ε σ \bar{T}^2 ℵ (1 - ℵ) (T_{sst} - T_a)^2``, e.g. about ``5ε`` W/m² for
-``ℵ = 0.5`` and a 30 K difference.
+`AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` from NumericalRadiation.jl) use this. `OneBandLongwave` and
+`JeevanjeeRadiation` compute the emission themselves and take ``T_*^4`` directly from
+`ocean_surface_emission_temperature⁴`; the NumericalRadiation.jl schemes take a surface temperature, ``T_*``, from
+`ocean_surface_emission_temperature`. Both come from `ocean_surface_emission`, which dispatches on the sea ice
+model `model.sea_ice`. `PrescribedSeaIce`, `ThermodynamicSeaIce` and `sea_ice = nothing` (with a manually set
+concentration, see [Sea ice models](@ref)) use the formula above, so a future sea ice model with an ice surface
+temperature of its own only needs a new method. ``T_a`` is computed in the boundary layer, which has to run
+before the radiation: initializing a sea ice model checks that `:boundary_layer` comes before `:radiation` in
+`model.parameterizations`.
 
 ## [Solar zenith angle, length of day and year](@id zenith)
 

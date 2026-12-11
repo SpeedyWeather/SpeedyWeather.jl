@@ -19,12 +19,32 @@ function variables(::AbstractDynamicSeaIce, model::AbstractModel)
     )
 end
 
+"""$(TYPEDSIGNATURES)
+Check that the surface air temperature, at which the radiation lets sea ice emit (see `ocean_surface_emission`), is
+computed before it is used: `:boundary_layer` has to come before `:radiation` in `model.parameterizations`, otherwise
+the radiation would read the surface air temperature of the previous time step (or zeros in the first). Called when
+the sea ice model is initialized. Models without one of the two parameterizations pass."""
+function check_surface_air_temperature_order(model::AbstractModel)
+    hasproperty(model, :parameterizations) || return nothing
+    boundary_layer_index = findfirst(==(:boundary_layer), model.parameterizations)
+    radiation_index = findfirst(==(:radiation), model.parameterizations)
+    (isnothing(boundary_layer_index) || isnothing(radiation_index)) && return nothing
+    boundary_layer_index < radiation_index || throw(
+        ArgumentError(
+            "With sea ice, :boundary_layer has to come before :radiation in model.parameterizations " *
+                "(the radiation uses the surface air temperature for the sea ice emission), got $(model.parameterizations)"
+        )
+    )
+    return nothing
+end
+
 export PrescribedSeaIce
 
 """Prescribed sea ice that declares the necessary allocations for the sea ice concentration,
 but all dynamics are expected to be externally set. Used for coupling to external sea ice models."""
 struct PrescribedSeaIce <: AbstractPrescribedSeaIce end
 PrescribedSeaIce(::SpectralGrid) = PrescribedSeaIce() # added constructor, just to be consistent with call signatures
+initialize!(::PrescribedSeaIce, model::AbstractModel) = check_surface_air_temperature_order(model)
 initialize!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 
@@ -49,7 +69,7 @@ ThermodynamicSeaIce(SG::SpectralGrid; kwargs...) = ThermodynamicSeaIce{SG.NF}(; 
 # immutable and adapted: a core component of the model, so the radiation can dispatch on it inside (GPU) kernels
 Adapt.@adapt_structure ThermodynamicSeaIce
 
-initialize!(::ThermodynamicSeaIce, ::AbstractModel) = nothing
+initialize!(::ThermodynamicSeaIce, model::AbstractModel) = check_surface_air_temperature_order(model)
 initialize!(vars::Variables, sea_ice_model::ThermodynamicSeaIce, model::PrimitiveEquation) = nothing
 
 function timestep!(vars::Variables, sea_ice_model::ThermodynamicSeaIce, model::PrimitiveEquation)

@@ -180,7 +180,7 @@ Lower-boundary state of column `ij`: land fraction, sea-surface (emitting temper
 land albedo and their blend, cosine of the solar zenith angle."""
 Base.@propagate_inbounds function ecckd_surface_state(ij, vars, rad::ClearSkyEcCKDRadiation, model)
     sst_all = SpeedyWeather.get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature,
-                                                model.time_stepping, rad)
+                                                SpeedyWeather.time_stepper(model.time_stepping, :ocean), rad)
     land_fraction = model.land_sea_mask.land_fraction[ij]
     sea_surface_temperature = SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst_all, rad, model)    # sea ice aware
     land_surface_temperature = vars.prognostic.land.soil_temperature[ij, 1]
