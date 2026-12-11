@@ -7,6 +7,59 @@ RingGrids.get_nlat(::Type{<:PolarToyGrid}, nlat_half::Integer) = 4
 RingGrids.eachring(::Type{<:PolarToyGrid}, nlat_half::Integer) = [(4(j - 1) + 1):(4j) for j in 1:4]
 RingGrids.get_londlatds(::Type{<:PolarToyGrid}, nlat_half::Integer) = (repeat([0.0, 90, 180, 270], 4), repeat([90.0, 30, -30, -90], inner = 4))
 
+# associated Legendre function P_l^m(x) (any normalization, only used as a shape), by upward recursion in l
+function legendre_plm(l, m, x)
+    pmm = 1.0
+    for i in 1:m
+        pmm *= (2i - 1) * sqrt(1 - x^2)
+    end
+    l == m && return pmm
+    pmm1 = x * (2m + 1) * pmm
+    for ll in (m + 2):l
+        pmm, pmm1 = pmm1, (x * (2ll - 1) * pmm1 - (ll + m - 1) * pmm) / (ll - m)
+    end
+    return pmm1
+end
+
+# area-weighted relative L2 error of the stencil's Laplacian (unit sphere, unit diffusivity) of the real spherical harmonic
+# Y_l^m = P_l^m(sin φ) cos(mλ) against the analytic -l(l+1) Y_l^m
+function laplacian_error(Grid, nlat_half, l, m)
+    grid = Grid(nlat_half)
+    columns, weights, area = diffusion_stencil(grid)       # dT = sum_m weights T[columns] is the Laplacian itself
+    londs, latds = RingGrids.get_londlatds(grid)
+    Y = [legendre_plm(l, m, sind(φ)) * cosd(m * λ) for (λ, φ) in zip(londs, latds)]
+    dY = vec(sum(weights .* Y[columns], dims = 2))
+    exact = -l * (l + 1) .* Y
+    return sqrt(sum(area .* abs2.(dY .- exact)) / sum(area .* abs2.(exact)))
+end
+
+@testset "diffusion_stencil Laplacian of spherical harmonics" begin
+    # (Grid, l, m, coarse nlat_half, fine nlat_half, tolerance coarse, tolerance fine), the tolerances are about 1.75 times
+    # the errors measured. HEALPixGrid is not tested for m=1, where the 4 points per ring next to the poles limit the accuracy
+    cases = (
+        (FullGaussianGrid, 2, 0, 12, 24, 0.0145, 0.004),
+        (FullGaussianGrid, 3, 2, 12, 24, 0.057, 0.027),
+        (FullGaussianGrid, 3, 1, 12, 24, 0.024, 0.007),
+        (FullGaussianGrid, 8, 5, 12, 24, 0.077, 0.02),
+        (OctahedralGaussianGrid, 2, 0, 12, 24, 0.0145, 0.004),
+        (OctahedralGaussianGrid, 3, 2, 12, 24, 0.053, 0.025),
+        (OctahedralGaussianGrid, 3, 1, 12, 24, 0.023, 0.0061),
+        (OctahedralGaussianGrid, 8, 5, 12, 24, 0.099, 0.035),
+        (HEALPixGrid, 2, 0, 12, 24, 0.02, 0.0051),
+        (HEALPixGrid, 3, 2, 12, 24, 0.052, 0.02),
+        (HEALPixGrid, 8, 5, 24, 48, 0.075, 0.02),
+    )
+    for (Grid, l, m, coarse, fine, tolerance_coarse, tolerance_fine) in cases
+        error_coarse = laplacian_error(Grid, coarse, l, m)
+        error_fine = laplacian_error(Grid, fine, l, m)
+        @testset "$Grid, l=$l, m=$m" begin
+            @test error_coarse < tolerance_coarse
+            @test error_fine < tolerance_fine
+            @test error_fine < 0.6 * error_coarse               # converges with resolution
+        end
+    end
+end
+
 @testset "diffusion_stencil" begin
     for Grid in (FullGaussianGrid, OctahedralGaussianGrid, HEALPixGrid)
         grid = Grid(8)
