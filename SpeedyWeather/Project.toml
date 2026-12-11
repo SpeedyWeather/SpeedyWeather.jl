@@ -90,6 +90,7 @@ Primes = "0.5"
 Printf = "1.10"
 ProgressMeter = "1.12"
 Random = "1.10"
+# Revert after https://github.com/EnzymeAD/Reactant.jl/issues/3936 is resolved
 Reactant = "0.2.305 - 0.2.312"
 ReactantCore = "0.1.16"
 RingGrids = "1.0"
