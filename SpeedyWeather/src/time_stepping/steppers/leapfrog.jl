@@ -52,10 +52,10 @@ tendency_steps(::AbstractLeapfrog) = 1
 # but in Barotropc/ShallowWater models the 2nd one doesn't exist on the grid and the 1st is considered to be the current step
 @inline which_prognostic_step(var::AbstractField, ::AbstractLeapfrog, ::SpeedyTransforms.AbstractSpectralTransform, ::TwoDModels) = 1
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractForcing) = 2
-@inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractDrag) = 2
 
-# the speed-limit drag is a forward step over 2Δt from the previous step, for which its relaxation factor is exact;
-# read from the current step it amplifies the leapfrog's computational mode
+@inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractDrag) = 1
+
+# the speed-limit drag is a relaxation that is exact with step 1 
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::SpeedLimitDrag) = 1
 
 # in Leapfrog use the current (=2nd) in the dynamical core
