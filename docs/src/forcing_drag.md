@@ -386,7 +386,8 @@ drag = SpongeDrag(spectral_grid, σ_sponge = 0.05, time_scale = Hour(6))   # + S
 model = PrimitiveWetModel(spectral_grid; drag)
 nothing # hide
 ```
-Use `drag = nothing` for the sponge only, or e.g. `drag = LinearDrag(spectral_grid)`.
+Use `drag = nothing` for the sponge only, or e.g. `drag = LinearDrag(spectral_grid)`. Use this drag 
+in high resolution simulations when stability due to high velocity jets becomes an issue. 
 
 ## Custom drag
 
