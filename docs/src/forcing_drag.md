@@ -367,6 +367,27 @@ components other than forcing works surprisingly similar. We briefly discuss
 how to add a custom drag to illustrate the differences but there are not really
 many.
 
+## Sponge layer
+
+The primitive equation models have a rigid lid at the top of the atmosphere, off which vertically
+propagating waves can reflect, and their uppermost layers can develop spurious jets in long or
+high-resolution simulations. A Rayleigh sponge damps the horizontal wind towards zero near the model top
+```math
+\frac{\partial (u, v)}{\partial t} = \ldots - r(\sigma) (u, v), \qquad
+r(\sigma) = \frac{1}{\tau} \sin^2\left(\frac{\pi}{2} \frac{\sigma_s - \sigma}{\sigma_s}\right) \quad \text{for } \sigma < \sigma_s
+```
+and ``r = 0`` below ``\sigma_s``. With the default `ImplicitRelaxation()` time integration the tendency is
+multiplied by ``1/(1 + \Delta t r)``, so the damping is stable for any ``\tau``. As a model has only one
+drag, `SpongeDrag` applies another drag in addition, the `SpeedLimitDrag` by default
+```@example sponge
+using SpeedyWeather
+spectral_grid = SpectralGrid(truncation = 31, nlayers = 16)
+drag = SpongeDrag(spectral_grid, σ_sponge = 0.05, time_scale = Hour(6))   # + SpeedLimitDrag
+model = PrimitiveWetModel(spectral_grid; drag)
+nothing # hide
+```
+Use `drag = nothing` for the sponge only, or e.g. `drag = LinearDrag(spectral_grid)`.
+
 ## Custom drag
 
 From the barotropic vorticity equation in [Custom forcing and drag](@ref) we omitted

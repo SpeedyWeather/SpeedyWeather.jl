@@ -144,3 +144,66 @@ end
         end
     end
 end
+
+@testset "SpongeDrag" begin
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 8)
+    time_scale = Hour(6)
+    σ_sponge = 0.2
+
+    @testset for drag in (SpongeDrag(spectral_grid; σ_sponge, time_scale), SpongeDrag(spectral_grid; σ_sponge, time_scale, drag = nothing))
+        model = PrimitiveDryModel(spectral_grid; drag)
+        simulation = initialize!(model)
+        (; variables, model) = simulation
+        time_stepping = model.time_stepping
+        Δt = SpeedyWeather.default_time_step(time_stepping)     # 2Δt of the leapfrog
+
+        # damping rate zero for σ ≥ σ_sponge, positive above, increasing towards the top, below 1/time_scale
+        σ = SpeedyWeather.sigma.(1:spectral_grid.nlayers, model.geometry.vertical_coordinates)
+        r = Array(drag.drag_coefs)
+        r_max = 1 / Second(time_scale).value
+        @test all(iszero, r[σ .>= σ_sponge])
+        @test all(>(0), r[σ .< σ_sponge])
+        @test issorted(r, rev = true)
+        @test all(r .<= r_max)
+
+        # the sponge reads the previous step, as the other drags
+        @test SpeedyWeather.which_prognostic_step(variables.grid.u, time_stepping, drag) == 1
+
+        # implicit damping of a uniform flow below the speed limit: -r/(1 + Δt*r)*(u, v)
+        u = SpeedyWeather.get_prognostic_step(variables.grid.u, time_stepping, drag)
+        v = SpeedyWeather.get_prognostic_step(variables.grid.v, time_stepping, drag)
+        Fu = SpeedyWeather.get_tendency_step(variables.tendencies.grid.u, time_stepping, drag)
+        Fv = SpeedyWeather.get_tendency_step(variables.tendencies.grid.v, time_stepping, drag)
+        u .= 30
+        v .= -20
+        Fu .= 0
+        Fv .= 0
+        SpeedyWeather.drag!(variables, drag, model)
+        Fu_array, Fv_array = Array(Fu.data), Array(Fv.data)
+        for k in 1:spectral_grid.nlayers
+            r_eff = r[k] / (1 + Δt * r[k])
+            @test all(Fu_array[:, k] .≈ -r_eff * 30)
+            @test all(Fv_array[:, k] .≈ r_eff * 20)
+        end
+
+        # the additional SpeedLimitDrag acts as on its own
+        if drag.drag isa SpeedLimitDrag
+            u .= 100
+            v .= 0
+            Fu .= 0
+            SpeedyWeather.drag!(variables, drag, model)
+            Fu_sponge = copy(Array(Fu.data))
+            Fu .= 0
+            SpeedyWeather.drag!(variables, drag.drag, model)
+            k = spectral_grid.nlayers       # no sponge in the lowest layer
+            @test Fu_sponge[:, k] ≈ Array(Fu.data)[:, k]
+            @test all(Fu_sponge[:, 1] .< Array(Fu.data)[:, 1])
+        end
+
+        # stable in a fresh simulation (the one above has the test flow in its variables)
+        model = PrimitiveDryModel(spectral_grid; drag)
+        simulation = initialize!(model)
+        run!(simulation, period = Day(15))
+        @test simulation.model.feedback.nans_detected == false
+    end
+end

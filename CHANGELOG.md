@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SpongeDrag`: Rayleigh sponge at the model top, damping the wind towards zero above `σ_sponge` (default 0.05) with a sin² ramp to `1/time_scale` (default 6 h) at σ = 0, integrated implicitly by default and combined with another drag (default `SpeedLimitDrag`) [#XXXX](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/XXXX)
 - All drag formulations consider the first Leapfrog time step now, increasing stability for millennia scale simulations [#1470](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1470)
 - Reactant capped at 0.2.312: since 0.2.313 reverse-mode gradients through `abs2` of complex numbers are NaN where the number is zero, which failed the Reactant differentiation tests [#1469](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1469)
 - Benchmarks: `--lo-res` runs only the low resolutions (up to T128, the matrix transform up to T86), so that the benchmarks run on a laptop GPU sharing its memory with the system (e.g. Apple M-series with `metal`) [#1468](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1468)
