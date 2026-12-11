@@ -24,19 +24,19 @@ end
 
 @testset "diffusion_stencil Laplacian of spherical harmonics" begin
     # (Grid, l, m, coarse nlat_half, fine nlat_half, tolerance coarse, tolerance fine), the tolerances are about 1.75 times
-    # the errors measured. HEALPixGrid is not tested for m=1, where the 4 points per ring next to the poles limit the accuracy
+    # the errors measured (cell edges follow the solid angles, which makes l=2, m=0 converge more slowly than with midpoint edges). HEALPixGrid is not tested for m=1, where the 4 points per ring next to the poles limit the accuracy
     cases = (
-        (FullGaussianGrid, 2, 0, 12, 24, 0.0145, 0.004),
+        (FullGaussianGrid, 2, 0, 12, 24, 0.0165, 0.007),
         (FullGaussianGrid, 3, 2, 12, 24, 0.057, 0.027),
-        (FullGaussianGrid, 3, 1, 12, 24, 0.024, 0.007),
+        (FullGaussianGrid, 3, 1, 12, 24, 0.025, 0.007),
         (FullGaussianGrid, 8, 5, 12, 24, 0.077, 0.02),
-        (OctahedralGaussianGrid, 2, 0, 12, 24, 0.0145, 0.004),
+        (OctahedralGaussianGrid, 2, 0, 12, 24, 0.0165, 0.007),
         (OctahedralGaussianGrid, 3, 2, 12, 24, 0.053, 0.025),
-        (OctahedralGaussianGrid, 3, 1, 12, 24, 0.023, 0.0061),
+        (OctahedralGaussianGrid, 3, 1, 12, 24, 0.025, 0.0066),
         (OctahedralGaussianGrid, 8, 5, 12, 24, 0.099, 0.035),
-        (HEALPixGrid, 2, 0, 12, 24, 0.02, 0.0051),
-        (HEALPixGrid, 3, 2, 12, 24, 0.052, 0.02),
-        (HEALPixGrid, 8, 5, 24, 48, 0.075, 0.02),
+        (HEALPixGrid, 2, 0, 12, 24, 0.032, 0.016),
+        (HEALPixGrid, 3, 2, 12, 24, 0.042, 0.0145),
+        (HEALPixGrid, 8, 5, 24, 48, 0.075, 0.019),
     )
     for (Grid, l, m, coarse, fine, tolerance_coarse, tolerance_fine) in cases
         error_coarse = laplacian_error(Grid, coarse, l, m)
@@ -62,6 +62,9 @@ end
             @test size(columns, 1) == length(area) == npoints
             @test all(area .> 0)
             @test sum(area) ≈ 4π * radius^2 rtol = 1.0e-10
+            # the cells have the area of the solid angles of RingGrids, the integral of the model's global means
+            solid_angles = vcat([fill(Ω, length(ring)) for (Ω, ring) in zip(get_solid_angles(grid), RingGrids.eachring(grid))]...)
+            @test area ≈ radius^2 .* solid_angles rtol = 1.0e-12
             scale = maximum(sum(abs, weights, dims = 2))
             @test all(abs.(sum(weights, dims = 2)) .< 1.0e-12 * scale)        # rows sum to zero
 
@@ -106,6 +109,18 @@ end
             # a Field as weight gives the same stencil
             field = Field(fraction, grid)
             @test diffusion_stencil(grid; weight = field, diffusivity, radius)[2] == weights
+        end
+    end
+
+    @testset "Area equals the solid angles on all ring grids" begin
+        for Grid in (
+                FullGaussianGrid, FullClenshawGrid, FullHEALPixGrid, FullOctaHEALPixGrid, OctahedralGaussianGrid,
+                OctahedralClenshawGrid, HEALPixGrid, OctaHEALPixGrid, OctaminimalGaussianGrid,
+            ), nlat_half in (8, 16)
+            grid = Grid(nlat_half)
+            _, _, area = diffusion_stencil(grid)
+            solid_angles = vcat([fill(Ω, length(ring)) for (Ω, ring) in zip(get_solid_angles(grid), RingGrids.eachring(grid))]...)
+            @test area ≈ solid_angles rtol = 1.0e-12
         end
     end
 

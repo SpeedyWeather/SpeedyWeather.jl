@@ -12,8 +12,11 @@ per area. Rows of `weights` sum to zero (a uniform field stays uniform) and
 do not enter the stencil of any other cell.
 
 The control volumes are "ring-boxes": every grid point owns the longitudes `λ ± Δλ/2` of its ring between two latitude
-edges, half way to the neighbouring rings (`±π/2` for the first and last ring). These boxes tile the sphere on every ring
-grid, they are not the cells of `get_vertices`. Faces between rings do not conform, a cell borders 1 to 3 cells of the next
+edges, which follow the quadrature weights: starting at `sin(φ) = 1` at the north pole, `sin(φ_edge)` decreases by the solid
+angle of the ring over `2π` per ring (`±π/2` for the first and last edge). The `area` of every cell therefore equals
+`radius^2 * get_solid_angles(grid)`, so conservation holds in the same integral that the model's global means use (and the
+cells of the HEALPix grids have equal area). An `ArgumentError` is thrown if these edges would not lie strictly between the
+rings. These boxes tile the sphere on every ring grid, they are not the cells of `get_vertices`. Faces between rings do not conform, a cell borders 1 to 3 cells of the next
 ring. The shared face is split into segments at all cell edges of both rings, so every segment lies within one cell per side.
 The flux across a segment is `diffusivity * (T_south - T_north) / Δφ` per unit length, where both `T`s are the values of
 their ring linearly interpolated in longitude to the midpoint of the segment (a combination of 2 cells per side), and `Δφ` is
@@ -21,7 +24,9 @@ the latitude difference of the two rings. The flux is credited to the cell that 
 two-point flux between the cell centres is not used: on reduced grids (octahedral, HEALPix) the line between the centres is not
 normal to the segment, and the two-point flux does not converge with resolution (for the octahedral grid and the harmonic of
 degree 3 the error grows from 9% to 25% for `nlat_half` = 12 to 96), whereas the interpolated flux converges at about second
-order (3.0%, 1.4%, 0.69%, 0.35% at `nlat_half` = 12, 24, 48, 96). The limitation is zonal wavenumber 1 on the HEALPix and
+order for this harmonic (3.0%, 1.4%, 0.68%, 0.34% at `nlat_half` = 12, 24, 48, 96). As the latitude edges are not half way
+between the rings, the flux between two rings is centred only to first order in latitude: the zonally symmetric harmonic of
+degree 2 converges at first order (0.94%, 0.39%, 0.18%, 0.09%). The limitation is zonal wavenumber 1 on the HEALPix and
 OctaHEALPix grids, with an error of about 26% concentrated in the two rings next to each pole, which have only 4 or 8
 points.
 
@@ -38,7 +43,16 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
     all(abs.(lats) .< π / 2 - 1.0e-9) || throw(ArgumentError("diffusion_stencil does not support grids with rings at the poles"))
     nlons = [length(ring) for ring in rings]
     lon0 = [deg2rad(londs[first(ring)]) for ring in rings]          # longitude of 1st point per ring
-    lat_edges = [π / 2; (lats[1:(end - 1)] .+ lats[2:end]) ./ 2; -π / 2]
+
+    # latitude edges of the ring-boxes from the solid angles: sin(φ_edge) decreases by (solid angle of the ring) / 2π per ring
+    # from 1 at the north pole, so that the area of every cell equals get_solid_angles (times radius²)
+    ring_solid_angle = get_solid_angles(Grid, nlat_half) .* nlons
+    sin_edges = 1 .- [0; cumsum(ring_solid_angle)] ./ 2π
+    abs(sin_edges[end] + 1) < 1.0e-8 || throw(ArgumentError("solid angles of $Grid do not sum to 4π"))
+    sin_edges[end] = -1                                             # no gap at the south pole from round-off
+    lat_edges = asin.(clamp.(sin_edges, -1, 1))
+    all(diff(lat_edges) .< 0) && all(lat_edges[1:(end - 1)] .> lats .> lat_edges[2:end]) ||
+        throw(ArgumentError("latitude edges from the solid angles of $Grid do not interlace with its rings"))
 
     fraction = weight_fraction(weight, npoints)                    # fraction of each cell taking part
     rates = [Dict{Int, Float64}() for _ in 1:npoints]                # rates[a][b]: coefficient of T_b in dQ_a/dt, in unit-sphere
@@ -57,7 +71,7 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
 
     for j in 1:nlat
         Δλ = 2π / nlons[j]
-        area[rings[j]] .= Δλ * (sin(lat_edges[j]) - sin(lat_edges[j + 1])) * radius^2
+        area[rings[j]] .= Δλ * (sin_edges[j] - sin_edges[j + 1]) * radius^2
 
         # zonal faces between neighbouring cells in the ring, face length Δφ, distance cos(φ) Δλ
         c0 = (lat_edges[j] - lat_edges[j + 1]) / (cos(lats[j]) * Δλ)
