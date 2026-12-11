@@ -140,7 +140,9 @@ stencil to the architecture of the model, so it runs on GPUs too) and rebuilt by
 and there is no flux through coastlines: every face between two cells is weighted by the smaller of their
 ocean fractions. The transport continues under sea ice, but there the coupled system does not conserve heat:
 [`ThermodynamicSeaIce`](@ref) has no energy budget, so heat converging under the ice melts it and
-heat diverging grows it while the sea surface temperature is held at freezing. Between rings the temperature
+heat diverging grows it while the sea surface temperature is held at freezing. The cells are ring-boxes whose latitude edges follow the quadrature
+weights, so their areas equal `RingGrids.get_solid_angles` (times the squared radius): heat is conserved in the same
+integral that the model's global means use. Between rings the temperature
 is interpolated in longitude to the segments of the shared face, which keeps the discretization of the Laplacian
 accurate for fields that vary with longitude. The flux is ``\rho c\, K \nabla T`` with the depth-integrated
 diffusivity `diffusivity_depth` ``K = D H`` [m³/s] (default 1.25e6, which is the 25000 m²/s for a 50 m layer of [Codron2012](@citet))

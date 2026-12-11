@@ -22,12 +22,13 @@ coupled system though as [`ThermodynamicSeaIce`](@ref) has no energy budget: hea
 the ice melts it, heat diverging grows it, with the sea surface temperature held at freezing.
 
 The control volumes are ring-boxes, not the `get_vertices` cells: each grid point owns its longitude interval within its
-ring and the latitudes half way to the neighbouring rings. On reduced grids a cell borders up to 3 cells of the
+ring and the latitudes between two edges that follow the quadrature weights, so that the cell areas equal
+`RingGrids.get_solid_angles` (conservation holds in the same integral the model's global means use). On reduced grids a cell borders up to 3 cells of the
 next ring, so the shared face is split into segments at all cell edges of both rings. The flux across a segment uses the
 temperature of each ring linearly interpolated in longitude to the segment's midpoint, then differenced across the rings
 (up to 2 cells per side per segment). It is not a two-point flux between cell centres, which does not converge on
 octahedral and HEALPix grids as the line between the centres is not normal to the face. The interpolated flux converges at
-about second order (see `RingGrids.diffusion_stencil`). Limitation: on the HEALPix and OctaHEALPix grids zonal
+about second order for smooth fields (see `RingGrids.diffusion_stencil`). Limitation: on the HEALPix and OctaHEALPix grids zonal
 wavenumber 1 has an error of about 26%, concentrated in the two rings next to each pole (4 or 8 points per ring).
 To be used like
 
