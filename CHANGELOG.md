@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reactant capped at 0.2.312: since 0.2.313 reverse-mode gradients through `abs2` of complex numbers are NaN where the number is zero, which failed the Reactant differentiation tests [#1469](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1469)
 - Benchmarks: `--lo-res` runs only the low resolutions (up to T128, the matrix transform up to T86), so that the benchmarks run on a laptop GPU sharing its memory with the system (e.g. Apple M-series with `metal`) [#1468](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1468)
 - Moving the grid variables back a time step (`copy_step_back!`) uses `copyto!` instead of broadcasting, which on GPU copied the source first on every time step. `Field` and `LowerTriangularArray` forward `Base.mightalias` to their data, so broadcasting between two time steps of the same array on CPU no longer copies the source either. [#1465](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1465)
 - Fixed the memory of a compiled Reactant time loop growing with the number of time steps (out of memory for long runs without output): `VegetationClimatology` copies its fields into the variables only in `initialize!` [#1464](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1464)
