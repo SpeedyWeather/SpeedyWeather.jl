@@ -1,3 +1,5 @@
+using AssociatedLegendrePolynomials: Plm
+
 # toy grid with 4 points per ring and rings at latitudes 90, 30, -30, -90 degrees
 struct PolarToyGrid <: AbstractGrid{CPU}
     nlat_half::Int
@@ -7,20 +9,6 @@ RingGrids.get_nlat(::Type{<:PolarToyGrid}, nlat_half::Integer) = 4
 RingGrids.eachring(::Type{<:PolarToyGrid}, nlat_half::Integer) = [(4(j - 1) + 1):(4j) for j in 1:4]
 RingGrids.get_londlatds(::Type{<:PolarToyGrid}, nlat_half::Integer) = (repeat([0.0, 90, 180, 270], 4), repeat([90.0, 30, -30, -90], inner = 4))
 
-# associated Legendre function P_l^m(x) (any normalization, only used as a shape), by upward recursion in l
-function legendre_plm(l, m, x)
-    pmm = 1.0
-    for i in 1:m
-        pmm *= (2i - 1) * sqrt(1 - x^2)
-    end
-    l == m && return pmm
-    pmm1 = x * (2m + 1) * pmm
-    for ll in (m + 2):l
-        pmm, pmm1 = pmm1, (x * (2ll - 1) * pmm1 - (ll + m - 1) * pmm) / (ll - m)
-    end
-    return pmm1
-end
-
 # area-weighted relative L2 error of the stencil's Laplacian (unit sphere, unit diffusivity) of the real spherical harmonic
 # Y_l^m = P_l^m(sin φ) cos(mλ) against the analytic -l(l+1) Y_l^m
 # Test uses ∫_cell ∇²T dA = ∮_boundary (∂T/∂n) ds; LHS: spectral, RHS: FVM
@@ -28,7 +16,7 @@ function laplacian_error(Grid, nlat_half, l, m)
     grid = Grid(nlat_half)
     columns, weights, area = diffusion_stencil(grid)       # dT = sum_m weights T[columns] is the Laplacian itself
     londs, latds = RingGrids.get_londlatds(grid)
-    Y = [legendre_plm(l, m, sind(φ)) * cosd(m * λ) for (λ, φ) in zip(londs, latds)]
+    Y = [Plm(l, m, sind(φ)) * cosd(m * λ) for (λ, φ) in zip(londs, latds)]
     dY = vec(sum(weights .* Y[columns], dims = 2))
     exact = -l * (l + 1) .* Y
     return sqrt(sum(area .* abs2.(dY .- exact)) / sum(area .* abs2.(exact)))

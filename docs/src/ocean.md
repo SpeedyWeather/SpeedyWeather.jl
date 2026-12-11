@@ -143,7 +143,7 @@ ocean fractions. The transport continues under sea ice, but there the coupled sy
 heat diverging grows it while the sea surface temperature is held at freezing. Between rings the temperature
 is interpolated in longitude to the segments of the shared face, which keeps the discretization of the Laplacian
 accurate for fields that vary with longitude. The flux is ``\rho c\, K \nabla T`` with the depth-integrated
-diffusivity `diffusivity_depth` ``K = D H`` [m³/s] (default 1.25e6, which is Codron's, 2012, 25000 m²/s for a 50 m layer)
+diffusivity `diffusivity_depth` ``K = D H`` [m³/s] (default 1.25e6, which is the 25000 m²/s for a 50 m layer of [Codron2012](@citet))
 so that the transport does not depend on the mixed-layer depth ``H`` and the diffusivity is ``D = K/H``. Alternatively
 set `diffusivity` [m²/s] directly. The scheme is explicit in time, `initialize!` chooses the number of substeps per ocean time step
 such that the stability number is below 0.5 (`substeps`), which matters for shallow oceans where ``D`` is large.
