@@ -47,43 +47,43 @@ A pull request labelled `benchmark-performance` is benchmarked against main with
 
 ## Overview: PrimitiveWet resolution across architectures
 
-Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, one column per architecture. Each (T, L) configuration is reported for both the standard Legendre transform and Fourier transform (LT+FT) and the single matrix transform (MT). Empty cells mean the architecture has not yet been benchmarked or that suite was skipped. Comparison figures across architectures are available on the documentation's `Benchmarks` page.
+Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, one column per architecture. Each (T, L) configuration is reported for both the standard Legendre transform and Fourier transform (LT+FT) and the single matrix transform (MT). Empty cells mean the architecture has not yet been benchmarked or that suite or resolution was skipped (e.g. with `--lo-res`). Comparison figures across architectures are available on the documentation's `Benchmarks` page.
 
-| T | L | Transform | cpu-arm | cpu-x86 | gpu-nvidia | gpu-amd | reactant-cpu | reactant-nvidia-gpu |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 32 | 8 | LT+FFT | 1308 | 796 | 7272 | 2517 | 1210 | 33256 |
-| 32 | 8 | MT | 772 | 841 | 7428 | 2474 | 1203 | 20266 |
-| 43 | 8 | LT+FFT | 559 | 343 | 5549 | 1860 | 584 | 18188 |
-| 43 | 8 | MT | 253 | 306 | 5582 | 1898 | 464 | 16349 |
-| 64 | 8 | LT+FFT | 152 | 100 | 3274 | 1270 | 195 | 9456 |
-| 64 | 8 | MT | 52 | 65 | 3270 | 1305 | 120 | 7843 |
-| 86 | 8 | LT+FFT | 58 | 40 | 1269 | 822 | 87 | 6127 |
-| 86 | 8 | MT | 14 | 21 | 1268 | 794 | 39 | 2947 |
-| 86 | 16 | LT+FFT | 29 | 21 | 798 | 515 | 52 | 3426 |
-| 86 | 16 | MT | 8.8 | 12 | 799 | 522 | 25 | 1852 |
-| 86 | 24 | LT+FFT | 20 | 14 | 696 | 328 | 27 | 2391 |
-| 86 | 24 | MT | 6.1 | 9.0 | 696 | 327 | 16 | 1354 |
-| 128 | 8 | LT+FFT | 14 | 11 | 427 | 113 | 29 | 2260 |
-| 128 | 8 | MT | 1.2 | — | 240 | 118 | — | 680 |
-| 128 | 16 | LT+FFT | 7.6 | 5.5 | 362 | 102 | 15 | 1406 |
-| 128 | 16 | MT | 1.2 | — | 146 | 70 | — | 568 |
-| 128 | 24 | LT+FFT | 5.5 | 3.6 | 315 | 94 | 7.7 | 934 |
-| 128 | 24 | MT | 1.0 | — | 128 | 53 | — | 486 |
-| 171 | 8 | LT+FFT | 5.7 | 4.1 | 216 | 57 | 10 | 1083 |
-| 171 | 8 | MT | — | — | 54 | 32 | — | 158 |
-| 171 | 16 | LT+FFT | 3.1 | 2.1 | 178 | 51 | 5.5 | 613 |
-| 171 | 16 | MT | — | — | 36 | 18 | — | 99 |
-| 171 | 24 | LT+FFT | 1.9 | 1.4 | 152 | 46 | 2.7 | 390 |
-| 171 | 24 | MT | — | — | 32 | 15 | — | 79 |
-| 256 | 8 | LT+FFT | 1.4 | 1.0 | 78 | 20 | 2.6 | 361 |
-| 256 | 16 | LT+FFT | 0.8 | 0.5 | 60 | 16 | 1.5 | 198 |
-| 256 | 24 | LT+FFT | 0.5 | 0.3 | 49 | 13 | 0.8 | 125 |
-| 342 | 8 | LT+FFT | — | — | 36 | 8.8 | — | 121 |
-| 342 | 16 | LT+FFT | — | — | 26 | 6.5 | — | 67 |
-| 342 | 24 | LT+FFT | — | — | 21 | 5.0 | — | 42 |
-| 512 | 8 | LT+FFT | — | — | 11 | 2.6 | — | 34 |
-| 512 | 16 | LT+FFT | — | — | 7.6 | 1.7 | — | 18 |
-| 512 | 24 | LT+FFT | — | — | 5.7 | 1.2 | — | 12 |
+| T | L | Transform | cpu-arm | cpu-x86 | gpu-nvidia | gpu-amd | gpu-apple | reactant-cpu | reactant-nvidia-gpu |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 32 | 8 | LT+FT | 1118 | 719 | 6927 | 2517 | 1335 | 867 | 32066 |
+| 32 | 8 | MT | 774 | 474 | 7917 | 2474 | 912 | 862 | 20596 |
+| 43 | 8 | LT+FT | 487 | 312 | 4160 | 1860 | 508 | 493 | 17300 |
+| 43 | 8 | MT | 265 | 148 | 6266 | 1898 | 449 | 399 | 16207 |
+| 64 | 8 | LT+FT | 129 | 92 | 1846 | 1270 | 66 | 181 | 8695 |
+| 64 | 8 | MT | 50 | 28 | 3271 | 1305 | 82 | 128 | 7762 |
+| 86 | 8 | LT+FT | 51 | 38 | 1021 | 822 | 40 | 84 | 5620 |
+| 86 | 8 | MT | 14 | 7.3 | 1267 | 794 | 21 | 47 | 2937 |
+| 86 | 16 | LT+FT | 29 | 20 | 907 | 515 | 38 | 67 | 3062 |
+| 86 | 16 | MT | 8.0 | 4.8 | 798 | 522 | 14 | 38 | 1840 |
+| 86 | 24 | LT+FT | 18 | 12 | 810 | 328 | 31 | 43 | 2173 |
+| 86 | 24 | MT | 5.9 | 3.4 | 696 | 327 | 13 | 28 | 1350 |
+| 128 | 8 | LT+FT | 14 | 10 | 435 | 113 | 18 | 28 | 2048 |
+| 128 | 8 | MT | — | — | 240 | 118 | — | — | 673 |
+| 128 | 16 | LT+FT | 8.0 | 5.3 | 379 | 102 | 15 | 22 | 1225 |
+| 128 | 16 | MT | — | — | 147 | 70 | — | — | 562 |
+| 128 | 24 | LT+FT | 5.2 | 3.3 | 332 | 94 | 13 | 15 | 817 |
+| 128 | 24 | MT | — | — | 129 | 53 | — | — | 483 |
+| 171 | 8 | LT+FT | 5.4 | 3.9 | 226 | 57 | — | 11 | 999 |
+| 171 | 8 | MT | — | — | 54 | 32 | — | — | 157 |
+| 171 | 16 | LT+FT | 3.0 | 2.0 | 193 | 51 | — | 9.8 | 574 |
+| 171 | 16 | MT | — | — | 37 | 18 | — | — | 98 |
+| 171 | 24 | LT+FT | 1.9 | 1.4 | 168 | 46 | — | 6.5 | 364 |
+| 171 | 24 | MT | — | — | 32 | 15 | — | — | 79 |
+| 256 | 8 | LT+FT | 1.4 | 1.0 | 90 | 20 | — | 3.5 | 335 |
+| 256 | 16 | LT+FT | 0.8 | 0.5 | 75 | 16 | — | 2.6 | 185 |
+| 256 | 24 | LT+FT | 0.5 | 0.3 | 65 | 13 | — | 1.8 | 117 |
+| 342 | 8 | LT+FT | — | — | 45 | 8.8 | — | — | 115 |
+| 342 | 16 | LT+FT | — | — | 37 | 6.5 | — | — | 64 |
+| 342 | 24 | LT+FT | — | — | 32 | 5.0 | — | — | 40 |
+| 512 | 8 | LT+FT | — | — | 17 | 2.6 | — | — | 34 |
+| 512 | 16 | LT+FT | — | — | 13 | 1.7 | — | — | 18 |
+| 512 | 24 | LT+FT | — | — | 11 | 1.2 | — | — | 11 |
 
 ## Architecture: `cpu-arm`
 
@@ -713,6 +713,157 @@ Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet res
 | temperature_tendency! | 0.000 ns| 0 bytes| 0 |
 | humidity_tendency! | 0.000 ns| 0 bytes| 0 |
 | bernoulli_potential! | 0.000 ns| 0 bytes| 0 |
+
+## Architecture: `gpu-apple`
+
+Created for SpeedyWeather.jl v0.26.0-DEV on Fri, 11 Dec 2026 01:34:37.
+
+### Machine details
+
+```julia
+julia> versioninfo()
+Julia Version 1.12.7
+Commit 6d172b025e4 (2026-08-15 08:05 UTC)
+Build Info:
+  Official https://julialang.org release
+Platform Info:
+  OS: macOS (arm64-apple-darwin25.5.0)
+  CPU: 8 × Apple M3
+  WORD_SIZE: 64
+  LLVM: libLLVM-18.1.7 (ORCJIT, apple-m3)
+  GC: Built with stock GC
+Threads: 1 default, 1 interactive, 1 GC (on 4 virtual cores)
+```
+
+```julia
+julia> Metal.versioninfo()
+macOS 15.7.4, Darwin 24.6.0
+
+Toolchain:
+- Julia: 1.12.7
+- LLVM: 18.1.7
+- Metal: 3.2 (MSL), 2.7 (AIR), 1.2.8 (metallib)
+
+Julia packages:
+- Metal.jl: 1.11.1
+- GPUArrays: 11.5.16
+- GPUCompiler: 2.10.0
+- KernelAbstractions: 0.9.48
+- ObjectiveC: 6.0.1
+- LLVM: 9.13.2
+- LLVMDowngrader_jll: 0.11.0+0
+
+Kernel cache:
+- binary archives: enabled
+  (2446 hits, 637 misses this session)
+
+1 device:
+- Apple M3 (10 GPU cores, 179.562 MiB allocated; Apple9, Metal3 family)
+```
+
+
+Settings: 10 timed runs per configuration (`--repeats 10`), the PrimitiveWet resolution sweep 2× longer (`--length 2`), only the low resolutions up to T128 and the matrix transform up to T86 (`--lo-res`).
+
+### Models, default setups
+
+| Model | truncation | L | Physics | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| BarotropicModel | 32 | 1 | false | 1800 | 226 | 10 | 74% | 221.74 KB |
+| ShallowWaterModel | 32 | 1 | false | 2400 | 197 | 10 | 59% | 224.59 KB |
+| PrimitiveDryModel | 32 | 8 | true | 2400 | 613 | 10 | 45% | 369.27 KB |
+| PrimitiveWetModel | 32 | 8 | true | 2400 | 707 | 10 | 50% | 375.17 KB |
+
+### Shallow water model, resolution
+
+| Model | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ShallowWaterModel | 32 | 1 | 48 | 2400 | 194 | 10 | 10% | 224.59 KB |
+| ShallowWaterModel | 43 | 1 | 64 | 1800 | 109 | 10 | 11% | 374.61 KB |
+| ShallowWaterModel | 64 | 1 | 96 | 1200 | 50 | 10 | 14% | 797.52 KB |
+| ShallowWaterModel | 86 | 1 | 128 | 900 | 27 | 10 | 6% | 1.38 MB |
+| ShallowWaterModel | 128 | 1 | 192 | 600 | 11 | 10 | 32% | 3.05 MB |
+
+### Primitive wet model, resolution
+
+| Model | truncation | L | Rings | Transform | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 32 | 8 | 48 | default | 2400 | 1335 | 10 | 5% | 375.17 KB |
+| PrimitiveWetModel | 43 | 8 | 64 | default | 1800 | 508 | 10 | 27% | 626.43 KB |
+| PrimitiveWetModel | 64 | 8 | 96 | default | 1200 | 66 | 10 | 20% | 1.34 MB |
+| PrimitiveWetModel | 86 | 8 | 128 | default | 900 | 40 | 10 | 43% | 2.33 MB |
+| PrimitiveWetModel | 128 | 8 | 192 | default | 600 | 18 | 10 | 87% | 5.14 MB |
+| PrimitiveWetModel | 86 | 16 | 128 | default | 900 | 38 | 10 | 257% | 3.38 MB |
+| PrimitiveWetModel | 128 | 16 | 192 | default | 600 | 15 | 10 | 88% | 7.50 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | default | 900 | 31 | 10 | 193% | 4.42 MB |
+| PrimitiveWetModel | 128 | 24 | 192 | default | 600 | 13 | 10 | 74% | 9.86 MB |
+| PrimitiveWetModel | 32 | 8 | 48 | matrix | 2400 | 912 | 10 | 7% | 351.47 KB |
+| PrimitiveWetModel | 43 | 8 | 64 | matrix | 1800 | 449 | 10 | 1% | 595.69 KB |
+| PrimitiveWetModel | 64 | 8 | 96 | matrix | 1200 | 82 | 10 | 1% | 1.29 MB |
+| PrimitiveWetModel | 86 | 8 | 128 | matrix | 900 | 21 | 10 | 2% | 2.27 MB |
+| PrimitiveWetModel | 86 | 16 | 128 | matrix | 900 | 14 | 10 | 2% | 3.32 MB |
+| PrimitiveWetModel | 86 | 24 | 128 | matrix | 900 | 13 | 10 | 2% | 4.37 MB |
+
+### Primitive Equation, Float32 vs Float64
+
+| Model | NF | truncation | L | Rings | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | Float32 | 32 | 8 | 48 | 2400 | 761 | 10 | 3% | 375.17 KB |
+| PrimitiveWetModel | Float64 | 32 | 8 | 0 | 0 | not supported (Float64) | — | — | 0 bytes |
+
+### Grids
+
+| Model | truncation | L | Grid | Rings | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 64 | 8 | FullGaussianGrid | 96 | 1200 | 79 | 10 | 17% | 1.34 MB |
+| PrimitiveWetModel | 64 | 8 | FullClenshawGrid | 127 | 1200 | 54 | 10 | 12% | 2.31 MB |
+| PrimitiveWetModel | 64 | 8 | OctahedralGaussianGrid | 96 | 1200 | 71 | 10 | 3% | 1.34 MB |
+| PrimitiveWetModel | 64 | 8 | OctahedralClenshawGrid | 127 | 1200 | 41 | 10 | 56% | 2.31 MB |
+| PrimitiveWetModel | 64 | 8 | HEALPixGrid | 127 | 1200 | 38 | 10 | 14% | 2.31 MB |
+| PrimitiveWetModel | 64 | 8 | OctaHEALPixGrid | 127 | 1200 | 34 | 10 | 8% | 2.31 MB |
+
+### Number of vertical layers
+
+| Model | truncation | L | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 32 | 4 | 2400 | 773 | 10 | 85% | 301.44 KB |
+| PrimitiveWetModel | 32 | 8 | 2400 | 769 | 10 | 4% | 375.17 KB |
+| PrimitiveWetModel | 32 | 12 | 2400 | 496 | 10 | 82% | 448.90 KB |
+| PrimitiveWetModel | 32 | 16 | 2400 | 283 | 10 | 19% | 522.63 KB |
+
+### PrimitiveDryModel: Physics or dynamics only
+
+| Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveDryModel | 32 | 8 | true | true | 2400 | 793 | 10 | 13% | 369.27 KB |
+| PrimitiveDryModel | 32 | 8 | true | false | 2400 | 843 | 10 | 4% | 369.27 KB |
+| PrimitiveDryModel | 32 | 8 | false | true | 2400 | 305 | 10 | 2% | 369.27 KB |
+
+### PrimitiveWetModel: Physics or dynamics only
+
+| Model | truncation | L | Dynamics | Physics | Δt | SYPD | Runs | Spread | Memory|
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PrimitiveWetModel | 32 | 8 | true | true | 2400 | 758 | 10 | 3% | 375.17 KB |
+| PrimitiveWetModel | 32 | 8 | true | false | 2400 | 764 | 10 | 8% | 375.17 KB |
+| PrimitiveWetModel | 32 | 8 | false | true | 2400 | 281 | 10 | 7% | 375.17 KB |
+
+### Individual dynamics functions
+
+
+#### PrimitiveWetModel | Float32 | T32 L8 | OctahedralGaussianGrid | 48 Rings
+
+| Function | Time | Memory | Allocations |
+| --- | --- | --- | --- |
+| pressure_gradient_flux! | 128.708 μs| 9.66 KiB| 58 |
+| geopotential! | 120.792 μs| 9.19 KiB| 92 |
+| vertical_integration! | 188.542 μs| 22.25 KiB| 294 |
+| surface_pressure_tendency! | N/A| N/A| N/A |
+| vertical_velocity! | 193.375 μs| 13.94 KiB| 137 |
+| linear_pressure_gradient! | 105.250 μs| 4.41 KiB| 49 |
+| vertical_advection! | 236.125 μs| 22.66 KiB| 211 |
+| vordiv_tendencies! | N/A| N/A| N/A |
+| temperature_tendency! | N/A| N/A| N/A |
+| humidity_tendency! | N/A| N/A| N/A |
+| bernoulli_potential! | N/A| N/A| N/A |
 
 ## Architecture: `reactant-cpu`
 
