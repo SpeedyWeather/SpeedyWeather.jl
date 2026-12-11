@@ -1,5 +1,6 @@
 [deps]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+AssociatedLegendrePolynomials = "2119f1ac-fb78-50f5-8cc0-dda848ebdb19"
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 GeoMakie = "db073c08-6b98-4ee5-b6a4-5efafb3259c6"
 JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"

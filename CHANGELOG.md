@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Optional horizontal heat transport for the `SlabOcean` mixed layer: new `heat_transport` component, `NoOceanHeatTransport()` (default, unchanged results) or `OceanHeatDiffusion(spectral_grid)`, a conservative finite-volume diffusion of heat on ring grids with ocean-fraction weighted faces (no flux through coasts), longitude-interpolated faces between rings, a depth-integrated diffusivity (Codron's, independent of the mixed-layer depth) and automatic substepping, runs on GPU, a single kernel when one substep suffices; the stencil builder is the general `RingGrids.diffusion_stencil` [#1445](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1445)
 - `SpongeDrag`: Rayleigh sponge at the model top, damping the wind towards zero above `σ_sponge` (default 0.05) with a sin² ramp to `1/time_scale` (default 6 h) at σ = 0, integrated implicitly by default and combined with another drag (default `SpeedLimitDrag`) [#1471](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1471)
 - All drag formulations consider the first Leapfrog time step now, increasing stability for millennia scale simulations [#1470](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1470)
 - Reactant capped at 0.2.312: since 0.2.313 reverse-mode gradients through `abs2` of complex numbers are NaN where the number is zero, which failed the Reactant differentiation tests [#1469](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1469)
