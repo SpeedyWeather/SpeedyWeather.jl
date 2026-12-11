@@ -19,12 +19,32 @@ function variables(::AbstractDynamicSeaIce, model::AbstractModel)
     )
 end
 
+"""$(TYPEDSIGNATURES)
+Check that the surface air temperature, which the radiation uses for the sea ice emission (see `ocean_surface_emission`),
+is computed before it is used: `:boundary_layer` has to come before `:radiation` in `model.parameterizations`,
+otherwise the radiation would read the surface air temperature of the previous time step (or zeros in the first).
+Called when the sea ice model is initialized. Models without one of the two parameterizations pass."""
+function check_surface_air_temperature_order(model::AbstractModel)
+    hasproperty(model, :parameterizations) || return nothing
+    boundary_layer_index = findfirst(==(:boundary_layer), model.parameterizations)
+    radiation_index = findfirst(==(:radiation), model.parameterizations)
+    (isnothing(boundary_layer_index) || isnothing(radiation_index)) && return nothing
+    boundary_layer_index < radiation_index || throw(
+        ArgumentError(
+            "With sea ice, :boundary_layer has to come before :radiation in model.parameterizations " *
+                "(the radiation uses the surface air temperature for the sea ice emission), got $(model.parameterizations)"
+        )
+    )
+    return nothing
+end
+
 export PrescribedSeaIce
 
 """Prescribed sea ice that declares the necessary allocations for the sea ice concentration,
 but all dynamics are expected to be externally set. Used for coupling to external sea ice models."""
 struct PrescribedSeaIce <: AbstractPrescribedSeaIce end
 PrescribedSeaIce(::SpectralGrid) = PrescribedSeaIce() # added constructor, just to be consistent with call signatures
+initialize!(::PrescribedSeaIce, model::AbstractModel) = check_surface_air_temperature_order(model)
 initialize!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 
@@ -36,7 +56,7 @@ The sea ice concentration ℵ and the ice thickness `h` follow from `V`: the thi
 ice, with `V = ℵ h(ℵ)`, see `sea_ice_concentration`. Beyond full cover (`V > h_pack`) the ice thickens. Heat is
 conducted through the ice (zero-layer Semtner, 1976), `F_c = k (T_f - T_i) / h`, with an ice surface temperature
 `T_i` diagnosed from the ice surface energy balance in the longwave radiation, see
-`ocean_surface_emission_temperature`. Freezing, bottom melt and top melt all change `V` by the energy they use,
+`ocean_surface_emission`. Freezing, bottom melt and top melt all change `V` by the energy they use,
 so that the ocean heat content minus the latent heat stored in sea ice is conserved. Fields are $(TYPEDFIELDS)"""
 @parameterized @kwdef struct ThermodynamicSeaIce{NF} <: AbstractDynamicSeaIce
     "[OPTION] Freezing temperature of sea water [K]"
@@ -70,7 +90,7 @@ end
 # immutable and adapted: a core component of the model, so the radiation can dispatch on it inside (GPU) kernels
 Adapt.@adapt_structure ThermodynamicSeaIce
 ThermodynamicSeaIce(SG::SpectralGrid; kwargs...) = ThermodynamicSeaIce{SG.NF}(; kwargs...)
-initialize!(::ThermodynamicSeaIce, ::AbstractModel) = nothing
+initialize!(::ThermodynamicSeaIce, model::AbstractModel) = check_surface_air_temperature_order(model)
 
 function variables(::ThermodynamicSeaIce, model::AbstractModel)
     nsteps = get_nsteps(model.time_stepping, :ocean)
@@ -235,18 +255,19 @@ Heat capacity per area [J/m²/K] of the ocean with which `sea_ice` freezes and m
 ocean_heat_capacity(ocean, sea_ice::ThermodynamicSeaIce) =
     hasproperty(ocean, :heat_capacity_mixed_layer) ? ocean.heat_capacity_mixed_layer : sea_ice.prescribed_ocean_heat_capacity
 
-# SEA ICE IN THE LONGWAVE RADIATION, see `ocean_surface_emission_temperature` in longwave_radiation.jl
+# SEA ICE IN THE LONGWAVE RADIATION, see `ocean_surface_emission` in longwave_radiation.jl
 needs_surface_longwave_down(::ThermodynamicSeaIce) = true
 
 """$(TYPEDSIGNATURES)
 `ThermodynamicSeaIce`: the ocean part of grid point `ij` is split into sea ice (concentration ℵ) and open water.
 The ice surface temperature `T_i` is solved from the ice surface energy balance (see `sea_ice_surface_balance`)
 with the absorbed shortwave (ice albedo), the downward longwave and the heat conducted through the ice of thickness
-`h(V)`. Stores `T_i`, the conductive flux and the top melt (both per ocean area) and returns the flux-equivalent
-temperature `T* = ((1 - ℵ) sst⁴ + ℵ T_i⁴)^(1/4)`, so that `emissivity * σ * T*⁴` is exactly the emission of the
-open water and the ice together. Without ice (ℵ = 0) this is exactly `sst`. Note: unlike the other methods, this one
-also writes these sea ice diagnostics, which the slab ocean and the sea ice time step use."""
-@propagate_inbounds function ocean_surface_emission_temperature(
+`h(V)`. Stores `T_i`, the conductive flux and the top melt (both per ocean area) and returns the sea surface
+temperature, ℵ and `T*⁴ = (1 - ℵ) sst⁴ + ℵ T_i⁴`, so that `emissivity * σ * T*⁴` is exactly the emission of the
+open water and the ice together (`ocean_surface_emission_temperature⁴`, or the flux-equivalent temperature `T*`
+from `ocean_surface_emission_temperature`). Note: unlike the other methods, this one also writes these sea ice
+diagnostics, which the slab ocean and the sea ice time step use, so each radiation scheme calls it once per column."""
+@propagate_inbounds function ocean_surface_emission(
         ij, vars, sst, surface_longwave_down, emissivity, sea_ice::ThermodynamicSeaIce, scheme, model
     )
     progn_ocean = vars.prognostic.ocean
@@ -276,7 +297,7 @@ also writes these sea ice diagnostics, which the slab ocean and the sea ice time
     params_ocean.sea_ice_conductive_flux[ij] = ifelse(ℵ > 0, ℵ * F_c, zero(NF))     # cools the ocean
     params_ocean.sea_ice_top_melt[ij] = ifelse(ℵ > 0, ℵ * surplus, zero(NF))        # melts ice at the top
 
-    # flux-equivalent emission temperature of open water and ice, exactly the SST without ice
-    T⁴ = (1 - ℵ) * sea_surface_temperature^4 + ℵ * T_i^4
-    return ifelse(ℵ > 0, sqrt(sqrt(T⁴)), sea_surface_temperature)
+    # mean emission of open water and ice: the fourth power of the flux-equivalent temperature
+    temperature⁴ = (1 - ℵ) * sea_surface_temperature^4 + ℵ * T_i^4
+    return (; sea_surface_temperature, sea_ice_concentration = ℵ, temperature⁴)
 end

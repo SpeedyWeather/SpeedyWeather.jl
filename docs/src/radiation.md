@@ -233,7 +233,7 @@ longwave = OneBandLongwave(spectral_grid, transmissivity = FriersonLongwaveTrans
 
 ### Humidity- and CO₂-dependent transmissivity
 
-The default `ByrneOGormanLongwaveTransmissivity` follows [Byrne and O'Gorman, 2013](https://doi.org/10.1175/JCLI-D-12-00262.1)
+The default `ByrneOGormanLongwaveTransmissivity` follows [ByrneOGorman2013](@citet)
 (as also used in Isca). The optical depth of layer ``k`` is
 
 ```math
@@ -261,36 +261,38 @@ clouds, the latter matches the observed clear-sky rather than the all-sky value 
 
 The ocean part of a grid point emits longwave radiation at the sea surface temperature ``T_{sst}`` over open
 water. Under sea ice that is the water below the ice, near freezing, however cold the air above it. So over
-sea ice with concentration ``ℵ`` the ocean emits at
+sea ice with concentration ``ℵ`` the ocean part emits the area-weighted mean of the open water and ice emission,
+``εσT_*^4``, with the flux-equivalent temperature
 
 ```math
-T_{ocean} = (1 - ℵ) T_{sst} + ℵ \min(T_{sst}, T_a)
+T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_{ice}^4, \quad T_{ice} = \min(T_{sst}, T_a)
 ```
 
 i.e. sea ice is assumed to have the surface air temperature ``T_a`` (the lowermost layer temperature lowered
-dry-adiabatically to the surface) but not to be warmer than the water underneath. Without sea ice,
-``T_{ocean} = T_{sst}`` exactly. The slab ocean loses the same upward longwave, so the surface exchange
-conserves energy.
+dry-adiabatically to the surface) but not to be warmer than the water underneath. Averaging the emission, not the
+temperature, matters because ``T^4`` is convex: emitting at the linear blend ``(1 - ℵ) T_{sst} + ℵ T_{ice}``
+would underestimate the emission by about ``6 ε σ \bar{T}^2 ℵ (1 - ℵ) (T_{sst} - T_{ice})^2``, e.g. about ``5ε``
+W/m² for ``ℵ = 0.5`` and a 30 K difference. Without sea ice, ``T_* = T_{sst}`` exactly. The slab ocean loses the
+same upward longwave, so the surface exchange conserves energy.
 
 All schemes that emit from the ocean surface (`OneBandLongwave`, `JeevanjeeRadiation`, and
-`AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` from NumericalRadiation.jl) get this temperature from
-`ocean_surface_emission_temperature`, which dispatches on the sea ice model `model.sea_ice`. `PrescribedSeaIce`
-and `sea_ice = nothing` (with a manually set concentration, see [Sea ice models](@ref)) use the formula above.
-``T_a`` is computed in the boundary layer, which runs before the radiation, so a custom `parameterizations`
-tuple with sea ice has to keep `:boundary_layer` before `:radiation`. Blending temperatures linearly
-underestimates the area-weighted emission ``εσ[(1 - ℵ) T_{sst}^4 + ℵ T_a^4]`` because ``T^4`` is convex, by
-about ``6 ε σ \bar{T}^2 ℵ (1 - ℵ) (T_{sst} - T_a)^2``, e.g. about ``5ε`` W/m² for ``ℵ = 0.5`` and a 30 K difference.
+`AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` from NumericalRadiation.jl) use this. `OneBandLongwave` and
+`JeevanjeeRadiation` compute the emission themselves and take ``T_*^4`` directly from
+`ocean_surface_emission_temperature⁴`; the NumericalRadiation.jl schemes take a surface temperature, ``T_*``, from
+`ocean_surface_emission_temperature`. Both come from `ocean_surface_emission`, which dispatches on the sea ice
+model `model.sea_ice`. `PrescribedSeaIce` and `sea_ice = nothing` (with a manually set concentration, see
+[Sea ice models](@ref)) use the formula above. ``T_a`` is computed in the boundary layer, which has to run before
+the radiation: initializing a sea ice model checks that `:boundary_layer` comes before `:radiation` in
+`model.parameterizations`.
 
 `ThermodynamicSeaIce` has an ice surface temperature ``T_i`` of its own, from the ice surface energy balance
 (see [Sea ice models](@ref)), which needs the downward longwave at the surface: `OneBandLongwave` and
 `JeevanjeeRadiation` use that of the same time step, `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` that of
-the previous one. The ocean then emits at the flux-equivalent temperature
+the previous one. The emission is averaged in the same way, with ``T_{ice} = T_i``:
 
 ```math
-T_{ocean} = \left((1 - ℵ) T_{sst}^4 + ℵ T_i^4\right)^{1/4}
+T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_i^4
 ```
-
-so that ``εσT_{ocean}^4`` is exactly the emission of the open water and the ice together, with no blending error.
 
 ## [Solar zenith angle, length of day and year](@id zenith)
 
@@ -388,6 +390,57 @@ tilt of the rotation axis with respect to the orbit, which sets the amplitude of
 the seasonal cycle, and `equinox`, the time of the spring equinox, which sets its
 phase (only the month and day matter, not the year). `solar_constant` [W/m²]
 scales the total incoming radiation.
+
+### Eccentric orbits
+
+By default the orbit is elliptical, `planet.orbit = KeplerOrbit()`, with present-day
+Earth's eccentricity and longitude of perihelion. A circular orbit, `CircularOrbit()`,
+keeps the Sun–planet distance constant and takes the solar declination from the zenith's
+`solar_declination`, as before this option existed. An elliptical orbit is set with a `KeplerOrbit`
+
+```@example radiation
+orbit = KeplerOrbit(spectral_grid, eccentricity=0.0167, longitude_of_perihelion=282.9)
+planet = Earth(spectral_grid; orbit)
+```
+
+`eccentricity` is the orbit's eccentricity e (0 ≤ e < 1) and `longitude_of_perihelion` [˚]
+the true solar longitude at perihelion, measured from the vernal equinox, which
+sets where perihelion falls in the year (precession). `KeplerOrbit` can represent any
+elliptical orbit, but its defaults are present-day Earth (as above), with perihelion in
+early January. Note that `KeplerOrbit()` is almost identical to `CircularOrbit()` in the
+solar declination but not in insolation, see below. Following the PMIP protocol,
+the vernal equinox stays fixed at `planet.equinox`, so precession moves perihelion
+through the calendar.
+
+Once per time step, before the zenith angle, the solar zenith computes the orbit position
+from `orbit_time`: Kepler's equation for the eccentric anomaly E, the true anomaly and solar
+longitude λ, the solar declination sin(δ) = sin(tilt)·sin(λ) and the distance factor
+(a/r)² = 1/(1 - e cos E)². The orbit defines the variables it needs: a `KeplerOrbit` stores
+the distance factor as the scalar `solar_distance_factor` in `vars.parameterizations`, a
+`CircularOrbit` stores nothing. The shortwave schemes multiply `solar_constant` by
+`solar_distance_factor(vars)`, which is 1 when no such variable exists, so the incoming
+radiation varies by a factor ((1+e)/(1-e))² between aphelion and perihelion,
+about 7% (±46 W/m²) for Earth. Averaged over an orbit, the factor is 1/√(1 - e²), so an
+eccentric orbit also receives slightly more energy in the annual mean.
+
+A `KeplerOrbit` computes the solar declination itself, so the solar zenith's
+`solar_declination` is not used (a warning is shown at initialization if it isn't the
+default `SinSolarDeclination`). The equation of time (`SolarTimeCorrection`) is still that
+of present-day Earth, not derived from the orbit, so for strongly eccentric orbits the
+daily cycle (sunrise and sunset times) is slightly off.
+
+The Last Interglacial orbit about 127,000 years ago (PMIP4's `lig127k`), with a
+larger eccentricity and perihelion just after the northern summer solstice, is
+
+```@example radiation
+orbit = KeplerOrbit(spectral_grid, eccentricity=0.0394, longitude_of_perihelion=95.4)
+planet = Earth(spectral_grid; axial_tilt=24.04, orbit)
+```
+
+!!! note "Calendar effect"
+    With a fixed vernal equinox, eccentric orbits change the length of the seasons
+    (Kepler's second law), so calendar-month means sample slightly different parts of
+    the orbit than for a circular orbit. This "calendar effect" is not corrected for.
 
 ## Shortwave radiation
 

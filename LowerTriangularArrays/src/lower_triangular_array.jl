@@ -13,7 +13,7 @@ struct LowerTriangularArray{T, N, ArrayType <: AbstractArray{T, N}, S <: Abstrac
     dims::Dims          # empty type just to declare what dimensions the
 
     function LowerTriangularArray(data, spectrum, dims = ArrayDimensions.LM())
-        data_matches_spectrum(data, spectrum) || throw(DimensionMismatch(data, spectrum))
+        data_matches_spectrum(data, spectrum) || throw_dimension_mismatch(data, spectrum)
         data_matches_dims(data, dims) || throw(DimensionMismatch(data, dims))
         return new{eltype(data), ndims(data), typeof(data), typeof(spectrum), typeof(dims)}(data, spectrum, dims)
     end
@@ -25,11 +25,17 @@ data_matches_spectrum(data::AbstractArray, spectrum::AbstractSpectrum) =
 
 function Base.DimensionMismatch(data::AbstractArray, spectrum::AbstractSpectrum)
     nz = nonzeros(spectrum)
-    S = nonparametric_type(spectrum)
+    S = nameof(typeof(spectrum))
     return DimensionMismatch("$(summary(data)) cannot be used to create a LowerTriangularArray with $nz non-zeros in a $(spectrum.lmax)x$(spectrum.mmax) $S")
 end
 
 data_matches_dims(data::AbstractArray, dims::AbstractArrayDimensions) = ndims(data) >= ndims(dims)
+
+# Outlined and never returning, so that the constructor stays small enough to be inlined, e.g. into `lta_view`.
+# Building the error message inline made the constructor a separate call, which returns the new array through
+# a stack slot that Enzyme considers inactive: `fill!(lta_view(L, :), 0)` was then skipped in the reverse pass
+# (the shadow of L not zeroed), which gave wrong gradients, e.g. for SpeedyWeather's tendency reset.
+@noinline throw_dimension_mismatch(data, spectrum) = throw(DimensionMismatch(data, spectrum))
 
 """2D `LowerTriangularArray` of type `T`"""
 const LowerTriangularMatrix = LowerTriangularArray{T, 1} where {T}
@@ -150,6 +156,10 @@ function Base.show(io::IO, ::MIME"text/plain", L::LowerTriangularArray)
 end
 
 @inline Base.dataids(L::LowerTriangularArray) = Base.dataids(L.data)
+
+# compare the data directly so that Base's finer checks apply, e.g. views of the same parent with
+# disjoint indices (such as two time steps) don't alias and broadcasting between them doesn't copy
+@inline Base.mightalias(A::LowerTriangularArray, B::LowerTriangularArray) = Base.mightalias(A.data, B.data)
 
 # CREATE INSTANCES (ZEROS, ONES, UNDEF)
 for f in (:zeros, :ones, :rand, :randn)
@@ -790,31 +800,6 @@ as only the non-zero elements in `L` are assigned with x."""
 function Base.fill!(L::LowerTriangularArray, x)
     fill!(L.data, x)
     return L
-end
-
-"""
-$(TYPEDSIGNATURES)
-Zeros the largest degree (last row, l = lmax) of a LowerTriangularArray `L`.
-This sets all elements where l = lmax to zero
-"""
-function zero_last_degree!(L::LowerTriangularArray)
-    (; lmax, l_indices) = L.spectrum
-    arch = architecture(L)
-
-    launch!(
-        arch, SpectralWorkOrder, size(L),
-        zero_last_degree_kernel!,
-        L, l_indices, lmax
-    )
-
-    return nothing
-end
-
-@kernel inbounds = true function zero_last_degree_kernel!(data, l_indices, lmax)
-    I = @index(Global, Cartesian)
-    l = l_indices[I[1]]
-
-    data[I] = ifelse(l == lmax, zero(eltype(data)), data[I])
 end
 
 Base.:(==)(L1::LowerTriangularArray, L2::LowerTriangularArray) =

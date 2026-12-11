@@ -47,12 +47,14 @@ warning on CPU, too slow).
 
 The flag `--SPEEDY` additionally runs a suite (`:benchmark900`) of the PrimitiveWet
 model over the resolutions of the main benchmark (`:benchmark201`, default
-transform) in a configuration closer to the original SPEEDY.f90: seasonal
-prescribed climatologies of sea surface temperature, land surface temperature and
-soil moisture instead of the slab ocean and the land bucket model, constant
-instead of learned surface roughness lengths, and a constant wind slowdown (0.95)
-and gusts (5 m/s) as in SPEEDY.f90 instead of the learned wind slowdown and
-Beljaars gusts (`speedy_components` in `benchmark_suite.jl`). Its section and its
+transform) in a configuration closer to the original SPEEDY.f90, with every model
+component set explicitly so that changed model defaults do not change it
+(`speedy_components` in `benchmark_suite.jl`): seasonal prescribed climatologies of
+sea surface temperature, land surface temperature and soil moisture, daily-mean
+insolation, SPEEDY.f90's ocean, sea-ice and snow albedos, constant surface roughness
+lengths, a constant wind slowdown (0.95) and gusts (5 m/s), and SPEEDY.f90's
+hyperdiffusion and time step; schemes without a SPEEDY.f90 equivalent are listed in
+`SPEEDY_CONFIGURATION`. Its section and its
 numbers (the `speedy` field of the record) are part of the architecture's results,
 like those of `--reverse`. On every architecture, including Reactant.
 
@@ -63,7 +65,7 @@ flag added in an earlier run. Flags and options can be combined in any order, e.
 
 Debug mode (`--debug`) is a quick check whether the performance has regressed: instead
 of all suites it only runs a short PrimitiveWet resolution sweep with the default
-transform (LT+FFT): T32, T43, T64, T86 and T128 with 8 layers, and T32 and T128 with 16
+transform (LT+FT): T32, T43, T64, T86 and T128 with 8 layers, and T32 and T128 with 16
 layers (`DEBUG_TRUNCATIONS`, `DEBUG_NLAYERS`), under the key of the resolution sweep
 (`:benchmark201`). It prints the results and leaves the `README.md` and
 `assets/benchmark_results.json` untouched. With `--output FILE` the results are
@@ -156,7 +158,7 @@ const ARGUMENT_SETTINGS = ArgParseSettings(
     action = :store_true
     dest_name = "hi_res"
     "--SPEEDY", "--speedy"
-    help = "also run the PrimitiveWet resolution sweep in a SPEEDY.f90-like configuration (prescribed seasonal climatologies, constant surface roughness, wind slowdown and gusts)"
+    help = "also run the PrimitiveWet resolution sweep in a SPEEDY.f90-like configuration (prescribed seasonal climatologies, daily-mean insolation, SPEEDY.f90's albedos, constant surface roughness, wind slowdown and gusts)"
     action = :store_true
     dest_name = "speedy"
     "--debug"
@@ -180,8 +182,8 @@ const RUN_SPEEDY = ARGUMENTS["speedy"]
 const DEBUG_MODE = ARGUMENTS["debug"]
 const DEBUG_TRUNCATIONS = [32, 43, 64, 86, 128, 32, 128]
 const DEBUG_NLAYERS = [8, 8, 8, 8, 8, 16, 16]
-# for the messages, "PrimitiveWet LT+FFT at L8: T32, …, T128; L16: T32, T128"
-const DEBUG_SUMMARY = "PrimitiveWet LT+FFT at " * join(
+# for the messages, "PrimitiveWet LT+FT at L8: T32, …, T128; L16: T32, T128"
+const DEBUG_SUMMARY = "PrimitiveWet LT+FT at " * join(
     ("L$nlayers: T" * join(DEBUG_TRUNCATIONS[DEBUG_NLAYERS .== nlayers], ", T") for nlayers in unique(DEBUG_NLAYERS)), "; "
 )
 const OUTPUT_PATH = isnothing(ARGUMENTS["output"]) ? nothing : abspath(CALLER_DIRECTORY, ARGUMENTS["output"])
@@ -559,7 +561,7 @@ function write_preamble(md)
     write(md, "`--reverse` (Reactant only, e.g. `manual_benchmarking.jl reactant-nvidia-gpu --reverse`) additionally runs the ")
     write(md, "reverse-mode benchmarks, which take hours. `--hi-res` (GPU and TPU only) adds T342 and T512 to the PrimitiveWet resolution sweep. ")
     write(md, "`--SPEEDY` additionally runs the PrimitiveWet model over the resolutions of the resolution sweep in a configuration closer to SPEEDY.f90 (seasonal prescribed climatologies of ")
-    write(md, "sea surface temperature, land surface temperature and soil moisture, constant surface roughness, wind slowdown and gusts).\n\n")
+    write(md, "sea surface temperature, land surface temperature and soil moisture, daily-mean insolation, SPEEDY.f90's albedos, constant surface roughness, wind slowdown and gusts).\n\n")
     write(md, "Each run replaces its own architecture's section in this `README.md` (including suites added by flags in an earlier run); ")
     write(md, "results for other architectures are preserved via `benchmark_results.json`.\n\n")
     write(md, "A pull request labelled `benchmark-performance` is benchmarked against main with the same debug mode on every push, and the comparison is posted as a comment.\n\n")
@@ -568,13 +570,13 @@ end
 
 # Map the stored transform symbol ("default"/"matrix") to the short label used
 # in user-facing tables and figures.
-transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FFT"
+transform_short_label(s) = String(s) == "matrix" ? "MT" : "LT+FT"
 
 function write_overview(md, all_results, labels)
     write(md, "## Overview: PrimitiveWet resolution across architectures\n\n")
     write(md, "Simulated years per wallclock day (SYPD) for the `PrimitiveWetModel` resolution sweep, ")
     write(md, "one column per architecture. Each (T, L) configuration is reported for both the standard ")
-    write(md, "Legendre transform and fast Fourier transform (LT+FFT) and the single matrix transform (MT). ")
+    write(md, "Legendre transform and Fourier transform (LT+FT) and the single matrix transform (MT). ")
     write(md, "Empty cells mean the architecture has not yet been benchmarked or that suite was skipped. ")
     write(md, "Comparison figures across architectures are available on the documentation's `Benchmarks` page.\n\n")
 
@@ -591,7 +593,7 @@ function write_overview(md, all_results, labels)
             r in rows || push!(rows, r)
         end
     end
-    # LT+FFT (default) before MT (matrix) within the same (T, L) group.
+    # LT+FT (default) before MT (matrix) within the same (T, L) group.
     sort!(rows; by = r -> (r[1], r[2], r[3] == "default" ? 0 : 1))
 
     header = "| T | L | Transform | " * join(labels, " | ") * " |"

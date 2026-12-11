@@ -180,7 +180,7 @@ Lower-boundary state of column `ij`: land fraction, sea-surface (emitting temper
 land albedo and their blend, cosine of the solar zenith angle."""
 Base.@propagate_inbounds function ecckd_surface_state(ij, vars, rad::ClearSkyEcCKDRadiation, model)
     sst_all = SpeedyWeather.get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature,
-                                                model.time_stepping, rad)
+                                                SpeedyWeather.time_stepper(model.time_stepping, :ocean), rad)
     land_fraction = model.land_sea_mask.land_fraction[ij]
     # sea ice aware, with the previous step's surface downward longwave (the upward emission is computed first)
     sea_surface_temperature = SpeedyWeather.ocean_surface_emission_temperature(
@@ -325,7 +325,7 @@ Base.@propagate_inbounds function ecckd_shortwave!(ij, vars, fluxes, shortwave, 
                                          view(W.sw_stack_albedo, ij, 1:(nlayers + 1)),
                                          view(W.sw_source, ij, 1:(nlayers + 1)))
         boundary = ShortwaveBoundaryConditions(
-            toa_shortwave_down = model.planet.solar_constant * cos_zenith,
+            toa_shortwave_down = model.planet.solar_constant * SpeedyWeather.solar_distance_factor(vars) * cos_zenith,
             surface_albedo = albedo)
         radiative_fluxes!(fluxes, CloudlessShortwave(), shortwave, atmosphere, boundary, scratch)
     else

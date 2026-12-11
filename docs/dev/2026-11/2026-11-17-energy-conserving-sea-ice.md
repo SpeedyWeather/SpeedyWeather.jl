@@ -128,6 +128,13 @@ Base revision: 0de00d4365636eaf6367bbee3aeef1891a61d8c8 (#1406 after the review 
   longwave and the emissivity; `sea_ice = nothing` and `PrescribedSeaIce` keep #1406's blend.
 - 2026-11-17: the Jeevanjee ice surface temperature (below) stays an open question for the maintainers, instead of
   adding a sensible-heat term to the ice surface balance now.
+- 2026-12-10: #1406's second review (Maximilian Gelbrecht) merged in: all sea ice models now average the emission
+  in T⁴ (also `PrescribedSeaIce` and `sea_ice = nothing`, so no Jensen gap anywhere). The `ThermodynamicSeaIce`
+  method is now `ocean_surface_emission`, returning the SST, ℵ and `T*⁴`; `OneBandLongwave` and `JeevanjeeRadiation`
+  use `T*⁴` directly (`ocean_surface_emission_temperature⁴`), the NumericalRadiation.jl schemes `T*` from
+  `ocean_surface_emission_temperature`. Initializing a sea ice model checks `:boundary_layer` before `:radiation`.
+  Procedure agreed with the maintainers: approve #1406 and #1415, merge #1415 into #1406, then tune the complete
+  model before main.
 
 ## Problem description
 

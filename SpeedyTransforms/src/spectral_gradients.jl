@@ -11,9 +11,10 @@ Type for dispatching on kernel operations in spectral gradient calculations.
 struct KernelOP{mode, flipsign, add} end
 
 # `mode`, `flipsign` and `add` are type parameters, so the branches below are compile-time constants
-@inline function (::KernelOP{mode, flipsign, add})(o, a, b, c) where {mode, flipsign, add}
+@inline function (::KernelOP{mode, flipsign, add})(o, a, b, c, inv_radius) where {mode, flipsign, add}
     base = mode ? (a + b - c) : (a - b + c)     # curl : divergence
     val = flipsign ? -base : base
+    val = isnothing(inv_radius) ? val : val * inv_radius
     return add ? o + val : val
 end
 
@@ -86,23 +87,20 @@ function _divergence!(
         u::LowerTriangularArray,
         v::LowerTriangularArray,
         S::AbstractSpectralTransform;
-        radius = DEFAULT_RADIUS,
+        radius = nothing,
     )
     (; grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2) = S.gradients
 
     @boundscheck ismatching(S, div) || throw(DimensionMismatch(S, div))
 
-    launch!(architecture(div), SpectralWorkOrder, size(div), _divergence_kernel!, kernel, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, size(div, 1))
-
-    # radius scaling if not unit sphere
-    if radius != 1
-        div .*= inv(convert(real(eltype(div)), radius))
-    end
+    # Scale the new contribution before accumulating it. The unit-sphere kernel needs no multiply.
+    inv_radius = isnothing(radius) ? nothing : inv(convert(real(eltype(div)), radius))
+    launch!(architecture(div), SpectralWorkOrder, size(div), _divergence_kernel!, kernel, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, size(div, 1), inv_radius)
 
     return div
 end
 
-@kernel inbounds = true function _divergence_kernel!(kernel_func::KernelOP{mode, flipsign, add}, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, lmmax) where {mode, flipsign, add}
+@kernel inbounds = true function _divergence_kernel!(kernel_func::KernelOP{mode, flipsign, add}, div, u, v, grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2, lmmax, inv_radius) where {mode, flipsign, add}
 
     I = @index(Global, Cartesian)
     lm = I[1]
@@ -122,7 +120,7 @@ end
     ∂v∂θ1 = grad_y_vordiv1[lm] * v[previous_lm(lm, lmmax), k]
     ∂v∂θ1 = ifelse(first_element, zero(∂v∂θ1), ∂v∂θ1)
     ∂v∂θ2 = grad_y_vordiv2[lm] * v[next_lm(lm, lmmax), k]
-    div_lm = kernel_func(div[I], ∂u∂λ, ∂v∂θ1, ∂v∂θ2)
+    div_lm = kernel_func(div[I], ∂u∂λ, ∂v∂θ1, ∂v∂θ2, inv_radius)
     div[I] = ifelse(last_element, zero(div_lm), div_lm)
 end
 
@@ -397,27 +395,27 @@ function ∇²!(
         add::Bool = false,                  # add to output array or overwrite
         flipsign::Bool = false,             # -∇² or ∇²
         inverse::Bool = false,              # ∇⁻² or ∇²
-        radius = DEFAULT_RADIUS,            # scale with radius if provided, otherwise unit sphere
+        radius = nothing,                   # scale with radius if provided, otherwise unit sphere
     )
     @boundscheck ismatching(S, ∇²alms) || throw(DimensionMismatch(S, ∇²alms))
 
     # use eigenvalues⁻¹/eigenvalues for ∇⁻²/∇² based but name both eigenvalues
     eigenvalues = inverse ? S.eigenvalues⁻¹ : S.eigenvalues
 
-    # same approach as for _divergence! to ensure GPU capability and Enzyme compatibility 
-    if flipsign
-        add ? _∇²!(LaplaceOP{true, true}(), ∇²alms, alms, eigenvalues) :
-            _∇²!(LaplaceOP{true, false}(), ∇²alms, alms, eigenvalues)
-    else
-        add ? _∇²!(LaplaceOP{false, true}(), ∇²alms, alms, eigenvalues) :
-            _∇²!(LaplaceOP{false, false}(), ∇²alms, alms, eigenvalues)
+    # Scale the new contribution by 1/radius² (∇²) or radius² (∇⁻²) before accumulating it,
+    # so that add=true leaves the existing output unscaled. The unit-sphere kernel needs no multiply.
+    R_plusminus_squared = isnothing(radius) ? nothing : begin
+        R = convert(real(eltype(∇²alms)), radius)
+        inverse ? R^2 : inv(R^2)
     end
 
-    # /radius² or *radius² scaling if not unit sphere
-    if radius != 1
-        radius = convert(real(eltype(∇²alms)), radius)
-        R_plusminus_squared = inverse ? radius^2 : inv(radius^2)
-        ∇²alms .*= R_plusminus_squared
+    # same approach as for _divergence! to ensure GPU capability and Enzyme compatibility
+    if flipsign
+        add ? _∇²!(LaplaceOP{true, true}(), ∇²alms, alms, eigenvalues, R_plusminus_squared) :
+            _∇²!(LaplaceOP{true, false}(), ∇²alms, alms, eigenvalues, R_plusminus_squared)
+    else
+        add ? _∇²!(LaplaceOP{false, true}(), ∇²alms, alms, eigenvalues, R_plusminus_squared) :
+            _∇²!(LaplaceOP{false, false}(), ∇²alms, alms, eigenvalues, R_plusminus_squared)
     end
 
     return ∇²alms
@@ -433,26 +431,27 @@ like [`KernelOP`](@ref) for divergence/curl.
 struct LaplaceOP{flipsign, add} end
 
 # `flipsign` and `add` are type parameters, so the branches below are compile-time constants
-@inline function (::LaplaceOP{flipsign, add})(o, val) where {flipsign, add}
+@inline function (::LaplaceOP{flipsign, add})(o, val, scale) where {flipsign, add}
     val = flipsign ? -val : val
+    val = isnothing(scale) ? val : val * scale
     return add ? o + val : val
 end
 
-@inline function _∇²!(kernel_func::LaplaceOP, ∇²alms, alms, eigenvalues)
+@inline function _∇²!(kernel_func::LaplaceOP, ∇²alms, alms, eigenvalues, scale)
     return launch!(
         architecture(∇²alms), SpectralWorkOrder, size(∇²alms), ∇²_kernel!,
-        kernel_func, ∇²alms, alms, eigenvalues, alms.spectrum.l_indices,
+        kernel_func, ∇²alms, alms, eigenvalues, alms.spectrum.l_indices, scale,
     )
 end
 
-@kernel function ∇²_kernel!(kernel_func::LaplaceOP, ∇²alms, alms, eigenvalues, l_indices)
+@kernel function ∇²_kernel!(kernel_func::LaplaceOP, ∇²alms, alms, eigenvalues, l_indices, scale)
 
     I = @index(Global, Cartesian) # I[1] == lm, I[2] == k
     # we use cartesian index instead of NTuple here
     # because this works for 2D and 3D matrices
     l = l_indices[I[1]]
 
-    ∇²alms[I] = kernel_func(∇²alms[I], alms[I] * eigenvalues[l])
+    ∇²alms[I] = kernel_func(∇²alms[I], alms[I] * eigenvalues[l], scale)
 end
 
 """

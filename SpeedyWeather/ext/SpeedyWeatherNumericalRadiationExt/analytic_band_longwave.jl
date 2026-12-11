@@ -45,7 +45,7 @@ Base.@propagate_inbounds function SpeedyWeather.parameterization!(ij, variables,
     q_all    = SpeedyWeather.get_prognostic_step(variables.grid.humidity, time_stepping, scheme)
     dTdt_all = SpeedyWeather.get_tendency_step(variables.tendencies.grid.temperature, time_stepping, scheme)
     sst_all  = SpeedyWeather.get_prognostic_step(variables.prognostic.ocean.sea_surface_temperature,
-                                                 time_stepping, scheme)
+                                                 SpeedyWeather.time_stepper(time_stepping, :ocean), scheme)
 
     T    = @view T_all[ij, :]
     q    = @view q_all[ij, :]

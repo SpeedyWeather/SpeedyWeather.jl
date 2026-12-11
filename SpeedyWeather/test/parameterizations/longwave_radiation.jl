@@ -144,7 +144,7 @@ end
         @test surface_longwave_up(0, 243) ≈ ϵ * σ * 271^4       # open water emits at the sea surface temperature
         @test surface_longwave_up(1, 243) ≈ ϵ * σ * 243^4       # sea ice at the (colder) surface air temperature
         @test surface_longwave_up(1, 280) ≈ ϵ * σ * 271^4       # but never warmer than the water underneath
-        @test surface_longwave_up(0.5, 243) ≈ ϵ * σ * (271 / 2 + 243 / 2)^4
+        @test surface_longwave_up(0.5, 243) ≈ ϵ * σ * (271^4 / 2 + 243^4 / 2)     # mean of the water and ice emission
 
         # no ice: exactly the open-water emission, for any surface air temperature
         @test surface_longwave_up(0, 200) == ϵ * σ * 271^4
@@ -192,13 +192,22 @@ end
         @test total_ice ≈ lf .* land_ice .+ (1 .- lf) .* ocean_ice
         @test total_open ≈ lf .* land_open .+ (1 .- lf) .* ocean_open
 
-        # Jensen gap (known limitation): the linear blend underestimates the cell-average flux
-        # εσ[(1-ℵ)SST⁴ + ℵTa⁴] by ≈ 6εσT̄²ℵ(1-ℵ)ΔT² (second order, T̄ the mean of SST and Ta)
+        # no Jensen gap: the emission is the area-weighted mean of the water and ice emission, εσ[(1-ℵ)SST⁴ + ℵTa⁴],
+        # not the emission at the mean temperature, and the flux-equivalent temperature T* gives the same flux
         for (ℵ, Ta) in ((0.5, 241), (0.5, 211), (0.3, 261), (0.8, 231))
-            gap = ϵ * σ * ((1 - ℵ) * 271^4 + ℵ * Ta^4) - surface_longwave_up(ℵ, Ta)
-            @test gap >= 0
-            @test gap ≈ 6 * ϵ * σ * ((271 + Ta) / 2)^2 * ℵ * (1 - ℵ) * (271 - Ta)^2 rtol = 0.05
+            mean_emission = ϵ * σ * ((1 - ℵ) * 271^4 + ℵ * Ta^4)
+            @test surface_longwave_up(ℵ, Ta) ≈ mean_emission rtol = 1.0e-5
+            @test ϵ * σ * T_eff(ℵ, Ta, 271)^4 ≈ mean_emission rtol = 1.0e-5
+            @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) ≈
+                T_eff(ℵ, Ta, 271)^4 rtol = 1.0e-5
         end
+
+        # open water: exactly the sea surface temperature (no fourth root round-off) and its fourth power
+        sst .= 271.3
+        vars.prognostic.ocean.sea_ice_concentration .= 0
+        vars.parameterizations.surface_air_temperature .= 243
+        @test SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst[ij]
+        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst[ij]^4
     end
 
     # the sea ice model of a model, or nothing for models without one
@@ -217,9 +226,9 @@ end
     vars.parameterizations.surface_air_temperature .= 243
     lw = model.radiation.longwave
     @test model.sea_ice isa ThermodynamicSeaIce
-    @test SpeedyWeather.ocean_surface_emission_temperature(1, vars, sst, 0, 1, PrescribedSeaIce(), lw, model) ≈ 243
+    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, 0, 1, PrescribedSeaIce(), lw, model).temperature⁴ ≈ 243^4
     # sea_ice = nothing with a manually set concentration also blends
-    @test SpeedyWeather.ocean_surface_emission_temperature(1, vars, sst, 0, 1, nothing, lw, model) ≈ 243
+    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, 0, 1, nothing, lw, model).temperature⁴ ≈ 243^4
 
     # PrescribedSeaIce: the concentration has no time step dimension
     model = PrimitiveWetModel(spectral_grid; sea_ice = PrescribedSeaIce())
@@ -235,6 +244,14 @@ end
     @test findfirst(==(:boundary_layer), model.parameterizations) < findfirst(==(:radiation), model.parameterizations)
     dry_model = PrimitiveDryModel(spectral_grid)
     @test findfirst(==(:boundary_layer), dry_model.parameterizations) < findfirst(==(:radiation), dry_model.parameterizations)
+
+    # ... and this order is checked when the sea ice model is initialized
+    swapped = (:radiation, :boundary_layer)
+    for sea_ice in (ThermodynamicSeaIce(spectral_grid), PrescribedSeaIce())
+        @test_throws ArgumentError initialize!(PrimitiveWetModel(spectral_grid; sea_ice, parameterizations = swapped))
+        @test initialize!(PrimitiveWetModel(spectral_grid; sea_ice, parameterizations = (:radiation,))) isa Simulation
+    end
+    @test initialize!(PrimitiveWetModel(spectral_grid; sea_ice = nothing, parameterizations = swapped)) isa Simulation
 end
 
 @testset "Surface longwave emission over ThermodynamicSeaIce" begin
