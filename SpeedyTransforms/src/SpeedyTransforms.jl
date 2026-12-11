@@ -12,6 +12,7 @@ import AbstractFFTs
 import FFTW
 import GenericFFT
 import LinearAlgebra
+import NNlib
 import Primes
 
 # GPU
@@ -71,6 +72,7 @@ include("fourier.jl")
 include("gpu_graphs_common.jl")
 include("legendre.jl")
 include("legendre_ka.jl")
+include("legendre_bands.jl")
 include("spectral_gradients.jl")
 include("spectral_truncation.jl")
 include("power_spectrum.jl")

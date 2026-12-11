@@ -430,14 +430,121 @@ end
 end
 
 @testset "Fourier transform as truncated DFT only on Reactant" begin
-    # the DFT (`fourier_dft = true`) is only implemented in SpeedyTransformsReactantExt (tested there,
-    # against FFTW): FFTs on the CPU by default, no DFT matrices, an error if requested
+    # the Fourier transform as truncated DFT (in `dft_bands` bands of rings) is only implemented in
+    # SpeedyTransformsReactantExt (tested there, against FFTW): FFTs on the CPU, no DFT matrices and no
+    # bands of rings, an error if requested
     spectrum = Spectrum(truncation = 32)
-    @test SpeedyTransforms.default_fourier_dft(SpeedyTransforms.CPU(), spectrum) == false
     S = SpectralTransform(spectrum)
-    @test S.fourier_dft == false
+    @test SpeedyTransforms.default_dft_bands(SpeedyTransforms.CPU(), spectrum, S.grid) == 0
+    @test isnothing(S.dft_bands)
     @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
-    @test_throws ArgumentError SpectralTransform(spectrum; fourier_dft = true)
+    @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = 1)
+
+    # the number of bands that Reactant uses by default grows with the truncation
+    (; DEFAULT_BANDS, DEFAULT_BANDS_ABOVE, default_bands) = SpeedyTransforms
+    @test default_bands(spectrum) == 1
+    for (truncation, bands) in DEFAULT_BANDS
+        @test default_bands(Spectrum(; truncation)) == bands
+    end
+    @test default_bands(Spectrum(truncation = last(DEFAULT_BANDS).first + 1)) == DEFAULT_BANDS_ABOVE
+end
+
+# The Legendre transform in bands of consecutive orders, one batched matrix product per band and direction
+# (legendre_bands.jl). The bands, their matrices and index maps are shared by all architectures, the kernels
+# around the products run on the CPU here; on GPUs they are tested in SpeedyWeather/test/GPU, the traced
+# array operations of Reactant in SpeedyWeather/test/reactant.
+@testset "Legendre transform in bands of orders" begin
+    truncation = 21
+    spectrum = Spectrum(; truncation)
+    (; lmax, mmax) = spectrum
+    nharmonics = LowerTriangularArrays.nonzeros(spectrum)
+
+    # no bands by default on the CPU
+    @test SpeedyTransforms.default_legendre_bands(SpeedyTransforms.CPU(), spectrum) == 0
+    @test isnothing(SpectralTransform(spectrum).legendre_bands)
+    @test_throws ArgumentError SpectralTransform(spectrum; legendre_bands = -1)
+
+    @testset "Structure of the bands, $Grid" for Grid in (OctahedralGaussianGrid, HEALPixGrid)
+        grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
+        (; nlat_half) = grid
+        nlayers = 2
+        S = SpectralTransform(spectrum, grid; legendre_bands = 4, nlayers)
+        (; bands, polynomials, workspace) = S.legendre_bands
+        @test length(bands) == 4
+        @test reduce(vcat, [collect(band.orders) for band in bands]) == 1:mmax         # every order once
+        # only the degrees l >= m of the lowest order of a band (per parity), the rings from the first that has it
+        @test all(band -> band.ndegrees == (lmax - first(band.orders) + 2) ÷ 2, bands)
+        @test all(band -> band.rings == findfirst(>=(first(band.orders) - 1), S.mmax_truncation):nlat_half, bands)
+        @test [length(P) for P in polynomials] == [length(band.rings) * band.ndegrees * length(band.orders) * 2 for band in bands]
+
+        # every harmonic once in the operands of the bands, the rest is padding
+        harmonics = workspace.operand_rows[:, 1]
+        @test sort(filter(>(0), harmonics)) == 1:nharmonics
+        @test length(harmonics) == sum(band -> 2 * band.ndegrees * length(band.orders), bands)
+        # scratch memory of the products for the real and imaginary parts of all layers
+        @test length(workspace.operands) == 2nlayers * length(harmonics)
+        @test length(workspace.results) == 2nlayers * sum(band -> 2 * length(band.rings) * length(band.orders), bands)
+
+        # the polynomials are only kept in the matrices of the bands
+        @test size(S.legendre_polynomials.data, 2) == 0
+        @test occursin("in 4 bands of orders", sprint(show, S))
+
+        # more bands than orders: one order per band
+        @test length(SpectralTransform(spectrum, grid; legendre_bands = 1000).legendre_bands.bands) == mmax
+    end
+
+    # the same transform as without bands, also on a grid with a ring on the Equator (HEALPix) and for
+    # fewer layers than the transform was created for
+    @testset "Against the transform without bands, $Grid, $NF" for (Grid, NF) in
+        ((FullGaussianGrid, Float64), (OctahedralGaussianGrid, Float32), (OctahedralGaussianGrid, Float64), (HEALPixGrid, Float64))
+        grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
+        nlayers = 3
+        rtol = 100 * eps(NF)
+        S_reference = SpectralTransform(spectrum, grid; NF, nlayers)
+
+        for legendre_bands in (1, 3, 1000)
+            S = SpectralTransform(spectrum, grid; NF, nlayers, legendre_bands)
+            (; operands, results) = S.legendre_bands.workspace
+
+            for K in (nlayers, nlayers - 1)
+                coeffs = rand(Complex{NF}, spectrum, K)
+                for unscale_coslat in (false, true)
+                    # scratch memory of the products that is read before it is written would show up as NaN
+                    fill!(operands, NaN), fill!(results, NaN)
+                    @test transform(coeffs, S; unscale_coslat) ≈ transform(coeffs, S_reference; unscale_coslat) rtol = rtol
+                end
+                field = rand(NF, grid, K)
+                fill!(operands, NaN), fill!(results, NaN)
+                @test transform(field, S) ≈ transform(field, S_reference) rtol = rtol
+            end
+
+            # a single layer as vectors
+            coeffs, field = rand(Complex{NF}, spectrum), rand(NF, grid)
+            @test transform(coeffs, S) ≈ transform(coeffs, S_reference) rtol = rtol
+            @test transform(field, S) ≈ transform(field, S_reference) rtol = rtol
+        end
+
+        # a ring closer to the Equator can have fewer orders than one closer to the pole (the shortcuts that
+        # depend on the cosine of latitude): the matrix of a band is zero where a ring doesn't have an order
+        if Grid == HEALPixGrid
+            LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
+            S_shortcut_reference = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut)
+            S_shortcut = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut, legendre_bands = 3)
+            @test !issorted(S_shortcut.mmax_truncation)
+            coeffs, field = rand(Complex{NF}, spectrum, nlayers), rand(NF, grid, nlayers)
+            @test transform(coeffs, S_shortcut) ≈ transform(coeffs, S_shortcut_reference) rtol = rtol
+            @test transform(field, S_shortcut) ≈ transform(field, S_shortcut_reference) rtol = rtol
+        end
+
+        # accumulating onto the coefficients, as the adjoint of the transform does
+        S = SpectralTransform(spectrum, grid; NF, nlayers, legendre_bands = 3)
+        f_north, f_south = rand(Complex{NF}, size(S.scratch_memory.north)), rand(Complex{NF}, size(S.scratch_memory.south))
+        coeffs, coeffs_reference = (rand(Complex{NF}, spectrum, nlayers) for _ in 1:2)
+        coeffs_reference .= coeffs
+        SpeedyTransforms._legendre!(coeffs, f_north, f_south, S.scratch_memory.column, S; add = true)
+        SpeedyTransforms._legendre!(coeffs_reference, f_north, f_south, S_reference.scratch_memory.column, S_reference; add = true)
+        @test coeffs ≈ coeffs_reference rtol = rtol
+    end
 end
 
 @testset "Clear Fourier graph cache" begin

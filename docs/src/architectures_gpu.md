@@ -72,6 +72,35 @@ cached; after many re-initializations the cache is full (`SpeedyTransforms.MAX_G
 direction and transform size) and transforms on new buffers run without graphs, which is correct but
 slower. `SpeedyTransforms.clear_fourier_graph_cache!()` empties the cache.
 
+## Legendre transform in bands of orders on GPUs
+
+The Legendre transform of the `SpectralTransform` runs on GPUs as one kernel per direction, with one
+thread per latitude ring, order and layer. With the keyword `legendre_bands` it is instead a few batched
+matrix multiplications of the GPU's BLAS library (cuBLAS, rocBLAS or Metal Performance Shaders, called
+through `NNlib.batched_mul!`), one per band of consecutive orders, see
+[Legendre transform in bands of orders](@ref legendre_bands). A matrix multiplication reads the Legendre
+polynomials once for all layers, which makes the Legendre transform several times faster at high
+resolution: on an Nvidia H100 a transform there and back of 73 layers takes 5.6 instead of 7.0 ms at T256,
+15 instead of 28 ms at T512 and 44 instead of 150 ms at T1024. A `PrimitiveWetModel` with 8 layers then
+runs at 89 instead of 78 simulated years per day at T256 and at 17 instead of 11 at T512, with 24 layers
+at 65 instead of 49 and at 11 instead of 5.7.
+
+As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
+
+- On **CUDA** and **Metal** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16
+  above).
+- On **AMDGPU** the bands are implemented but have not been measured, so the kernels without bands stay the
+  default. Pass `legendre_bands` to try them.
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands
+model = PrimitiveWetModel(spectral_grid; spectral_transform)
+```
+
+The bands need scratch memory for the operands and results of the matrix multiplications, proportional
+to the number of layers (271 MB at T512 for 73 layers), and less memory for the Legendre polynomials than
+the kernels without bands (213 instead of 405 MB at T512).
+
 ## Architectures Utilities 
 
 In order to easily transfer our structures between CPU (e.g. for plotting and output) and GPU,
@@ -131,18 +160,18 @@ run!(simulation, period = Day(10))
 ```
 
 With `ReactantDevice` the models use the `SpectralTransform` by default. On Reactant it doesn't use
-FFT plans or scratch memory; both of its stages are matrix multiplies that XLA compiles together with
+FFTs or scratch memory; both of its stages are matrix multiplies that XLA compiles together with
 the rest of the time step:
 
-- The Fourier transform is a truncated discrete Fourier transform (`fourier_dft = true`, the default up
-  to truncation 512, `SpeedyTransforms.DFT_MAX_TRUNCATION`). It computes only the orders that the
-  Legendre transform uses, as one matrix multiply per direction batched over all latitude rings. Its
-  matrices need memory that grows with the cube of the truncation: 1.4 MB at T32, 617 MB at T256 in
-  Float32. With `fourier_dft = false` (the default above truncation 256) it uses one FFT per group of
-  latitude rings of equal length instead. XLA can't put FFTs into its CUDA graphs, though, which splits
-  a compiled time step on GPUs into many separately launched kernels.
-- The Legendre transform is one matrix multiply per direction, batched over the spherical harmonic
-  order.
+- The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
+  Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
+  similar length (see [Truncated discrete Fourier transform on Reactant](@ref)). Its matrices need
+  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.0 GB at T1024
+  in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
+  on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
+  into many separately launched kernels, one FFT per latitude on a reduced grid.
+- The Legendre transform is a matrix multiply per direction too, batched over the spherical harmonic
+  order, in bands of consecutive orders.
 
 `run!` compiles the time loop with Reactant into programs that run many time steps at once
 (a traced loop, see `SpeedyWeather.time_steps!`), as calling a compiled function from Julia costs
@@ -163,57 +192,20 @@ those on the CPU are in `SpeedyWeather/test/reactant/`, on CUDA GPUs our GPU tes
 ### Precision of matrix products on GPUs
 
 On NVIDIA GPUs with TF32 support (Ampere and newer, e.g. A40, A100, H100) XLA runs Float32 matrix
-products in TF32 by default, which rounds the inputs to a 10-bit mantissa: relative errors of about
+products in TF32 by default, which rounds the inputs to 11 significant bits: relative errors of about
 1e-4 per product instead of about 1e-7 in Float32. This concerns the matrix products of the
-`MatrixSpectralTransform`, the Legendre transform of the `SpectralTransform` (and its Fourier
-transform as truncated DFT, see above) and those that XLA
-creates from loops in raised kernels (e.g. the vertical
-matrix-vector products of the semi-implicit time stepping).
+`MatrixSpectralTransform`, those of the `SpectralTransform` (its Legendre transform and its Fourier
+transform as truncated DFT, see above) and those that XLA creates from loops in raised kernels (e.g. the
+vertical matrix-vector products of the semi-implicit time stepping).
 
-The model runs stably with TF32 but the results deviate considerably from those in Float32 (e.g.
-on the CPU or with CUDA.jl). For a `PrimitiveWetModel` (T31, 8 layers, `MatrixSpectralTransform`) on
-an NVIDIA A40 the maximum relative differences to the CPU after 10 time steps are
+A model runs stably with TF32 transforms but its results deviate from those in Float32 (e.g.
+on the CPU or with CUDA.jl).
 
-| Variable         | TF32 (default) | `HIGHEST` (see below) |
-| ---------------- | -------------- | --------------------- |
-| vorticity        | 1.4e-2         | 8.0e-5                |
-| divergence       | 3.9e-2         | 2.6e-4                |
-| temperature      | 5.0e-4         | 1.8e-6                |
-| humidity         | 8.4e-3         | 1.9e-5                |
-| surface pressure | 4.7e-6         | 2.7e-8                |
-
-and after the first time step the divergence even differs by 48% with TF32. So use Float32
-precision whenever the results should agree with Float32 results, e.g. for comparisons, tests or
-gradients (see [Differentiating with Reactant](@ref)). Whether TF32 is acceptable for your
-application, e.g. for long climate simulations, we haven't evaluated.
-
-For Float32 precision wrap everything that compiles, i.e. `initialize!` and `run!`, in
-`Reactant.with_config(dot_general_precision = Reactant.PrecisionConfig.HIGHEST)`:
-
-```julia
-using Reactant, CUDA
-using SpeedyWeather
-
-spectral_grid = SpectralGrid(architecture = SpeedyWeather.ReactantDevice(), nlayers = 8)
-model = PrimitiveWetModel(spectral_grid)
-
-simulation = Reactant.with_config(dot_general_precision = Reactant.PrecisionConfig.HIGHEST) do
-    simulation = initialize!(model)
-    run!(simulation, period = Day(10))
-    simulation
-end
-```
-
-With the default `SpectralTransform` this makes a `PrimitiveWetModel` time step (8 layers) on an H100
-up to 16% slower up to T128 and 35% slower at T256 (with the `MatrixSpectralTransform` 6% at T32 to
-2.3x at T128, which gave the `HIGHEST` column in the table above). In the transform alone, Float32 instead
-of TF32 reduces the error from 2e-4 to 4e-4 to about 1e-7 to 9e-7, the level of the Float32 transform on
-the CPU. It applies to the matrix products that Reactant creates itself, e.g. those
-of the spectral transform, not (yet) to those that XLA creates from loops in raised kernels. To have
-those in Float32 too, also set the environment variables `XLA_FLAGS=--xla_gpu_enable_triton_gemm=false`
-(XLA's Triton GEMMs ignore the next setting) and `NVIDIA_TF32_OVERRIDE=0` (for cuBLAS) before starting
-Julia. In our tests this didn't change the results of the model noticeably, but it made the time step
-1.6x (T63) to 2.3x (T31) slower than with TF32.
+**The matrix products of the `SpectralTransform` are therefore in Float32 by default**, independent of
+the default of the device, see [Truncated discrete Fourier transform on Reactant](@ref). Nothing needs
+to be set for a model with the default transform. With `SpectralTransform(spectral_grid; full_precision
+= false)` they are in the default precision of the device, which makes a time step of the
+`PrimitiveWetModel` on an H100 10% (T128, 8 layers) to 14% (T512, 24 layers) faster.
 
 ## Benchmarks
 
