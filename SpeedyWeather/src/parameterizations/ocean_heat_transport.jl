@@ -19,9 +19,17 @@ discretization on ring grids, precomputed at `initialize!` with `RingGrids.diffu
 there is no flux through coastlines (every face is weighted by the smaller ocean fraction
 of its two cells). The transport continues under sea ice, there the heat it conserves is not conserved by the
 coupled system though as [`ThermodynamicSeaIce`](@ref) has no energy budget: heat converging under
-the ice melts it, heat diverging grows it, with the sea surface temperature held at freezing. Between neighbouring rings the temperature
-of both rings is linearly interpolated in longitude to the midpoints of the segments of the
-shared face. To be used like
+the ice melts it, heat diverging grows it, with the sea surface temperature held at freezing.
+
+The control volumes are ring-boxes, not the `get_vertices` cells: each grid point owns its longitude interval within its
+ring and the latitudes half way to the neighbouring rings. On reduced grids a cell borders up to 3 cells of the
+next ring, so the shared face is split into segments at all cell edges of both rings. The flux across a segment uses the
+temperature of each ring linearly interpolated in longitude to the segment's midpoint, then differenced across the rings
+(up to 2 cells per side per segment). It is not a two-point flux between cell centres, which does not converge on
+octahedral and HEALPix grids as the line between the centres is not normal to the face. The interpolated flux converges at
+about second order (see `RingGrids.diffusion_stencil`). Limitation: on the HEALPix and OctaHEALPix grids zonal
+wavenumber 1 has an error of about 26%, concentrated in the two rings next to each pole (4 or 8 points per ring).
+To be used like
 
     ocean = SlabOcean(spectral_grid, heat_transport = OceanHeatDiffusion(spectral_grid))
 

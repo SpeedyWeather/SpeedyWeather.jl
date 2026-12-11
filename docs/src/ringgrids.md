@@ -664,6 +664,16 @@ It returns `columns`, `weights` and the cell `area`, such that the diffusion ten
 (flattened to a vector) is `dT[i] = sum_m weights[i, m] * T[columns[i, m]]`. The optional keyword `weight`
 is the fraction of every cell that takes part (e.g. an ocean fraction), `diffusivity` [m²/s] and `radius` [m] scale the stencil.
 Faces are weighted by the smaller fraction of their two cells so that nothing flows through cells with weight zero.
+
+The control volumes are "ring-boxes", not the cells of `get_vertices`: every grid point owns its longitude interval within
+its ring and the latitudes half way to the neighbouring rings, which tiles the sphere on every ring grid. Faces between
+rings do not conform (a cell borders 1 to 3 cells of the next ring), so a face is split into segments at all cell edges
+of both rings. The flux across a segment uses the values of each ring linearly interpolated in longitude to the midpoint
+of the segment (up to 2 cells per side), differenced across the rings. A two-point flux between cell centres is not used
+because on reduced grids (octahedral, HEALPix) the line between centres is not normal to the segment and the error does
+not converge with resolution (octahedral, degree 3: 9% to 25% for `nlat_half` = 12 to 96), whereas the interpolated flux
+converges at about second order (3.0%, 1.4%, 0.69%, 0.35%). Limitation: on the HEALPix and OctaHEALPix grids zonal
+wavenumber 1 has an error of about 26% in the two rings next to each pole, which have only 4 or 8 points.
 The stencil is built on the CPU, use `on_architecture` to move the arrays to a GPU.
 
 ```@example ringgrids
