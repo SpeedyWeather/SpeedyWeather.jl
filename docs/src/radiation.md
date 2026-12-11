@@ -153,7 +153,8 @@ using optical depth ``\tau`` as vertical coordinate. Longwave emittance is
 ``\sigma T^4`` following Stefan-Boltzmann with emittance of 1. Boundary conditions
 are ``U = \sigma T_s^4`` at the surface, i.e. the surface emitting with its surface
 temperature ``T_s`` (sea surface temperature, skin or soil temperature); and
-``D = 0`` at the top (no longwave radiation from space). Instead of optical depth
+``D = 0`` at the top (no longwave radiation from space). Over sea ice the surface temperature of the
+ocean is modified, see [Surface longwave emission over sea ice](@ref). Instead of optical depth
 we solve these equations using the transmissivity ``t = \exp(-\tau)``.
 
 ```math
@@ -255,6 +256,43 @@ long integrations and a global energy budget close to observations ([Wild et al.
 a global mean sea surface temperature of about 291.5 K, 397 W/m² of surface longwave emission
 and 314 W/m² of downward longwave radiation at the surface. Because the longwave radiation does not include
 clouds, the latter matches the observed clear-sky rather than the all-sky value (342 W/m²).
+
+## Surface longwave emission over sea ice
+
+The ocean part of a grid point emits longwave radiation at the sea surface temperature ``T_{sst}`` over open
+water. Under sea ice that is the water below the ice, near freezing, however cold the air above it. So over
+sea ice with concentration ``ℵ`` the ocean part emits the area-weighted mean of the open water and ice emission,
+``εσT_*^4``, with the flux-equivalent temperature
+
+```math
+T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_{ice}^4, \quad T_{ice} = \min(T_{sst}, T_a)
+```
+
+i.e. sea ice is assumed to have the surface air temperature ``T_a`` (the lowermost layer temperature lowered
+dry-adiabatically to the surface) but not to be warmer than the water underneath. Averaging the emission, not the
+temperature, matters because ``T^4`` is convex: emitting at the linear blend ``(1 - ℵ) T_{sst} + ℵ T_{ice}``
+would underestimate the emission by about ``6 ε σ \bar{T}^2 ℵ (1 - ℵ) (T_{sst} - T_{ice})^2``, e.g. about ``5ε``
+W/m² for ``ℵ = 0.5`` and a 30 K difference. Without sea ice, ``T_* = T_{sst}`` exactly. The slab ocean loses the
+same upward longwave, so the surface exchange conserves energy.
+
+All schemes that emit from the ocean surface (`OneBandLongwave`, `JeevanjeeRadiation`, and
+`AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` from NumericalRadiation.jl) use this. `OneBandLongwave` and
+`JeevanjeeRadiation` compute the emission themselves and take ``T_*^4`` directly from
+`ocean_surface_emission_temperature⁴`; the NumericalRadiation.jl schemes take a surface temperature, ``T_*``, from
+`ocean_surface_emission_temperature`. Both come from `ocean_surface_emission`, which dispatches on the sea ice
+model `model.sea_ice`. `PrescribedSeaIce` and `sea_ice = nothing` (with a manually set concentration, see
+[Sea ice models](@ref)) use the formula above. ``T_a`` is computed in the boundary layer, which has to run before
+the radiation: initializing a sea ice model checks that `:boundary_layer` comes before `:radiation` in
+`model.parameterizations`.
+
+`ThermodynamicSeaIce` has an ice surface temperature ``T_i`` of its own, from the ice surface energy balance
+(see [Sea ice models](@ref)), which needs the downward longwave at the surface: `OneBandLongwave` and
+`JeevanjeeRadiation` use that of the same time step, `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` that of
+the previous one. The emission is averaged in the same way, with ``T_{ice} = T_i``:
+
+```math
+T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_i^4
+```
 
 ## [Solar zenith angle, length of day and year](@id zenith)
 
