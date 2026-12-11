@@ -201,6 +201,101 @@ end
     Fv[ij, k] -= scale * vij
 end
 
+export SpongeDrag
+
+"""Rayleigh sponge layer at the model top damping the horizontal wind towards zero,
+optionally combined with another drag (by default `SpeedLimitDrag`, the default drag
+of the primitive equation models) as the model has only one drag component.
+The damping rate increases from zero at `σ_sponge` to `1/time_scale` at the model top `σ = 0`
+with a sin² ramp in σ, see `initialize!(::SpongeDrag, ::PrimitiveEquation)`. The sponge absorbs
+vertically propagating waves before they reflect off the model lid and damps spurious
+jets in the uppermost layers that otherwise can grow in long or high-resolution simulations.
+$(TYPEDFIELDS)"""
+@parameterized @kwdef struct SpongeDrag{NF, VectorType, D, FI <: AbstractRelaxationIntegration} <: AbstractDrag
+    "[OPTION] Sigma level above which (σ < σ_sponge) the sponge acts [1]"
+    @param σ_sponge::NF = 0.05 (bounds = 0 .. 1,)
+
+    "[OPTION] Damping time scale at the model top σ = 0"
+    time_scale::Second = Hour(6)
+
+    "[OPTION] Time integration of the damping. `ImplicitRelaxation()` is unconditionally stable"
+    time_integration::FI = ImplicitRelaxation()
+
+    "[OPTION] Drag applied in addition to the sponge, e.g. `SpeedLimitDrag`, or `nothing`"
+    @component drag::D
+
+    "[DERIVED] Damping rate [1/s] per layer"
+    drag_coefs::VectorType
+end
+
+"""
+$(TYPEDSIGNATURES)
+Generator function using `nlayers` from `SG::SpectralGrid`, combined with `drag`
+(default `SpeedLimitDrag`, `nothing` for the sponge only)."""
+function SpongeDrag(
+        SG::SpectralGrid;
+        drag = SpeedLimitDrag(SG),
+        time_integration = ImplicitRelaxation(),
+        kwargs...
+    )
+    drag_coefs = zeros(SG.NF, SG.nlayers)
+    return SpongeDrag{SG.NF, SG.VectorType, typeof(drag), typeof(time_integration)}(;
+        drag, time_integration, drag_coefs, kwargs...
+    )
+end
+
+"""
+$(TYPEDSIGNATURES)
+Precomputes the damping rates `r = sin²(π/2 * (σ_sponge - σ)/σ_sponge)/time_scale` for
+layers with σ < σ_sponge (zero below) of the `SpongeDrag` and initializes the additional drag."""
+function initialize!(drag::SpongeDrag, model::PrimitiveEquation)
+    initialize!(drag.drag, model)
+    (; σ_sponge, time_scale, drag_coefs) = drag
+    (; nlayers) = model.geometry
+    coord = model.geometry.vertical_coordinates
+    r = 1 / Second(time_scale).value
+    σ = sigma.(1:nlayers, coord)
+    drag_coefs .= r .* sinpi.(max.(0, (σ_sponge .- σ) ./ σ_sponge) ./ 2) .^ 2
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+Sponge drag `(Fu, Fv) = -r*φ(Δt*r)*(u, v)` with damping rate `r` per layer and the factor `φ`
+of `drag.time_integration` (`φ = 1/(1 + Δt*r)` for `ImplicitRelaxation`) with `Δt` the time step
+(2Δt for leapfrog, the drag being evaluated at the previous time step), plus the additional drag."""
+function drag!(
+        vars::Variables,
+        drag::SpongeDrag,
+        model::AbstractModel,
+    )
+    drag!(vars, drag.drag, model)
+
+    u = get_prognostic_step(vars.grid.u, model.time_stepping, drag)
+    v = get_prognostic_step(vars.grid.v, model.time_stepping, drag)
+    Fu = get_tendency_step(vars.tendencies.grid.u, model.time_stepping, drag)
+    Fv = get_tendency_step(vars.tendencies.grid.v, model.time_stepping, drag)
+
+    Δt = default_time_step(model.time_stepping)     # 2Δt for leapfrog
+    launch!(
+        architecture(Fu), RingGridWorkOrder, size(Fu), sponge_drag_kernel!,
+        Fu, Fv, u, v, drag.drag_coefs, drag.time_integration, Δt
+    )
+    return nothing
+end
+
+@kernel inbounds = true function sponge_drag_kernel!(
+        Fu, Fv, u, v, drag_coefs, time_integration, Δt
+    )
+    ij, k = @index(Global, NTuple)
+    r = drag_coefs[k]
+    r_eff = r * relaxation(time_integration, Δt * r)
+
+    # -= as the tendencies already contain forcing
+    Fu[ij, k] -= r_eff * u[ij, k]
+    Fv[ij, k] -= r_eff * v[ij, k]
+end
+
 export LinearVorticityDrag
 @parameterized @kwdef struct LinearVorticityDrag{NF} <: AbstractDrag
     "[OPTION] drag coefficient [1/s]"
