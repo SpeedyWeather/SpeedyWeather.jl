@@ -54,6 +54,10 @@ tendency_steps(::AbstractLeapfrog) = 1
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractForcing) = 2
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractDrag) = 2
 
+# the speed-limit drag is a forward step over 2Δt from the previous step, for which its relaxation factor is exact;
+# read from the current step it amplifies the leapfrog's computational mode (docs/dev/2026-12/2026-12-10-long-integration-blowup.md)
+@inline which_prognostic_step(var, ::AbstractLeapfrog, ::SpeedLimitDrag) = 1
+
 # in Leapfrog use the current (=2nd) in the dynamical core
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractDynamicalCoreComponent) = 2
 
