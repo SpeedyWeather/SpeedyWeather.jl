@@ -122,6 +122,59 @@ end
         end
     end
 
+    # finite-volume diffusion integrated in time vs the exact spectral solution of the diffusion equation on an aquaplanet
+    # tolerances are about 1.7 times the errors measured: (Grid, truncation, anomaly error, error of the change)
+    for (Grid, truncation, tolerance, tolerance_change) in ((OctahedralGaussianGrid, 31, 1.5e-3, 1.4e-2), (FullGaussianGrid, 31, 1.0e-3, 9.5e-3))
+        @testset "Integration against the spectral solution, $Grid T$truncation" begin
+            simulation = heat_diffusion_simulation(; truncation, Grid, diffusivity_depth = 1.0e7)     # D = 200000 m²/s for 50 m, for few steps
+            (; model) = simulation
+            set!(model, land_sea_mask = 0)                                  # aquaplanet, set! rebuilds the stencil
+            diffusion = model.ocean.heat_transport
+            (; spectral_grid) = model
+            κ = diffusion.diffusivity_used                                  # D = diffusivity_depth / mixed_layer_depth [m²/s]
+            R = model.geometry.radius[]
+            @test κ ≈ 2.0e5
+
+            # smooth SST: constant plus low-order polynomials in x, y, z (degrees 1, 2, 3 and 6, so up to l = 6)
+            londs, latds = RingGrids.get_londlatds(spectral_grid.grid)
+            x = cosd.(latds) .* cosd.(londs)
+            y = cosd.(latds) .* sind.(londs)
+            z = sind.(latds)
+            T0 = @. 285 + z + x * y + x * z^2 + 20 * (x * y * z)^2
+            sst0 = Field(T0, spectral_grid.grid)
+
+            # exact solution: every coefficient decays by exp(-κ l(l+1) t / R²)
+            S = SpectralTransform(spectral_grid)
+            coeffs = transform(sst0, S)
+            decay_rate = [κ * (l - 1) * l / R^2 for (l, m) in eachharmonic(coeffs)]     # l is 1-based
+            Δt = ocean_time_step(model)
+            nsteps = 1000
+            t = nsteps * Δt
+            coeffs_t = coeffs .* exp.(-decay_rate .* t)
+            exact = Array(transform(coeffs_t, S).data)
+
+            # finite volume: the function the model calls every ocean step, explicit Euler steps of the ocean
+            T = copy(T0)
+            for _ in 1:nsteps
+                T .+= Δt .* heat_transport_tendency(simulation, T).data
+            end
+
+            area = diffusion.area
+            mean(f) = sum(area .* f) / sum(area)
+            anomaly0 = T0 .- mean(T0)
+            l2(f) = sqrt(sum(area .* abs2.(f)))                              # area-weighted L2 norm
+            anomaly(f) = f .- mean(f)
+            decay = l2(anomaly(exact)) / l2(anomaly0)
+            relative_error = l2(anomaly(T) - anomaly(exact)) / l2(anomaly(exact))
+            change_error = l2(T - exact) / l2(exact - T0)                   # error relative to what the diffusion did
+            @info "Integration vs spectral" Grid t_days = t / 86400 substeps = diffusion.substeps decay relative_error change_error mean_drift = mean(T) - mean(T0)
+            @test decay < 0.97                                              # the diffusion changed the field
+            @test relative_error < tolerance
+            @test change_error < tolerance_change
+            @test abs(mean(T) - mean(T0)) < 1.0e-12 * mean(T0)              # area-weighted mean conserved to round-off
+        end
+    end
+
     @testset "Stability number and substeps" begin
         for truncation in (32, 43)
             simulation = heat_diffusion_simulation(; truncation)
