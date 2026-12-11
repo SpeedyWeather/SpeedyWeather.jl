@@ -53,9 +53,11 @@ tendency_steps(::AbstractLeapfrog) = 1
 @inline which_prognostic_step(var::AbstractField, ::AbstractLeapfrog, ::SpeedyTransforms.AbstractSpectralTransform, ::TwoDModels) = 1
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractForcing) = 2
 
+# drags are evaluated at the previous step, a forward step over 2Δt (at the current step
+# a damping term excites the leapfrog's computational mode)
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::AbstractDrag) = 1
 
-# the speed-limit drag is a relaxation that is exact with step 1 
+# the speed-limit drag is a relaxation that is exact with step 1
 @inline which_prognostic_step(var, ::AbstractLeapfrog, ::SpeedLimitDrag) = 1
 
 # in Leapfrog use the current (=2nd) in the dynamical core
