@@ -23,6 +23,7 @@ end
 
 # area-weighted relative L2 error of the stencil's Laplacian (unit sphere, unit diffusivity) of the real spherical harmonic
 # Y_l^m = P_l^m(sin φ) cos(mλ) against the analytic -l(l+1) Y_l^m
+# Test uses ∫_cell ∇²T dA = ∮_boundary (∂T/∂n) ds; LHS: spectral, RHS: FVM
 function laplacian_error(Grid, nlat_half, l, m)
     grid = Grid(nlat_half)
     columns, weights, area = diffusion_stencil(grid)       # dT = sum_m weights T[columns] is the Laplacian itself
