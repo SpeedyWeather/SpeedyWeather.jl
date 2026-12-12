@@ -217,10 +217,11 @@ end
     dvars = adsim.dvars
     @test sum(to_vec(dvars.prognostic)[1]) != 0
 
-
-    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(dvars)[1], rtol = 0.05) # we have to go really quite high with the tolerances here
-    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(dvars)[1])) < 0.002 # so we check a few extra statistics
-    @test maximum(to_vec(fd_vjp[1].prognostic.vorticity)[1] - to_vec(dvars.prognostic.vorticity)[1]) < 0.05
+    # The Float32 finite differences deviate from the AD by at most 4.3e-5 (norm, relative), 1.3e-5 (mean abs)
+    # and 2.4e-5 (max vorticity) over 10 spin-up states, the tolerances are ~30x that
+    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(dvars)[1], rtol = 1.3e-3)
+    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(dvars)[1])) < 4.0e-4
+    @test maximum(to_vec(fd_vjp[1].prognostic.vorticity)[1] - to_vec(dvars.prognostic.vorticity)[1]) < 7.0e-4
 
     # test that we can differentiate with Const(Model) only wrt to the state.
     # Reverse mode ACCUMULATES into the shadow, and `adsim.dvars` already holds the gradient from
@@ -239,9 +240,9 @@ end
     )
 
     d_vars = adsim_const.dvars
-    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(d_vars)[1], rtol = 0.05) # we have to go really quite high with the tolerances here
-    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(d_vars)[1])) < 0.002 # so we check a few extra statistics
-    @test maximum(to_vec(fd_vjp[1].prognostic.vorticity)[1] - to_vec(d_vars.prognostic.vorticity)[1]) < 0.05
+    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(d_vars)[1], rtol = 1.3e-3)
+    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(d_vars)[1])) < 4.0e-4
+    @test maximum(to_vec(fd_vjp[1].prognostic.vorticity)[1] - to_vec(d_vars.prognostic.vorticity)[1]) < 7.0e-4
 end
 
 @testset "Differentiability: Barotropic model parameters" begin
@@ -285,8 +286,8 @@ end
 
 #
 # Same full time step, but with the (default) NCycleLorenz time stepper instead of Leapfrog.
-# Here we only check that Enzyme differentiates without error and yields a finite, nonzero
-# gradient (plus a loose finite-difference sanity statistic).
+# Checks that Enzyme differentiates without error and yields a finite, nonzero gradient
+# that agrees with finite differences.
 #
 @testset "Differentiability: time_step! on Barotropic model with NCycleLorenz" begin
     spectral_grid = SpectralGrid(truncation = 10, nlayers = 1)
@@ -322,6 +323,8 @@ end
         vars_fd,
     )
 
-    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(dvars)[1], rtol = 0.05)
-    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(dvars)[1])) < 0.01
+    # The Float32 finite differences deviate from the AD by at most 1.7e-4 (norm, relative) and 2.8e-5
+    # (mean abs) over 10 spin-up states, the tolerances are ~30x that
+    @test isapprox(to_vec(fd_vjp[1])[1], to_vec(dvars)[1], rtol = 5.0e-3)
+    @test mean(abs.(to_vec(fd_vjp[1])[1] - to_vec(dvars)[1])) < 8.0e-4
 end
