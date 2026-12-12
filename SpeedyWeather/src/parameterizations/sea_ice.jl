@@ -159,14 +159,16 @@ melts ice at the top when `T_i` is capped. Four Newton steps converge also for t
     # f(T) = ϵσT⁴ + G(T - T_f) - A is convex and increasing for T > 0, Newton converges from any T > 0
     T = T_start
     for _ in 1:4
-        f = ϵσ * T^4 + conductance * (T - T_freeze) - absorbed_radiation
-        dfdT = 4ϵσ * T^3 + conductance      # > 0, as the conductance > 0
+        T² = T * T                          # powers from squares, as ^4 is expensive on GPUs
+        f = ϵσ * T² * T² + conductance * (T - T_freeze) - absorbed_radiation
+        dfdT = 4ϵσ * T² * T + conductance   # > 0, as the conductance > 0
         T -= f / dfdT
     end
     T = min(T, T_melt)                      # the ice surface cannot be warmer than melting
     F_c = conductance * (T_freeze - T)                # conducted from the ice base (ocean) to the ice surface
     # energy left at the surface to melt ice at T = T_melt, not negative (the Newton residual stays with the ocean)
-    surplus = max(absorbed_radiation + F_c - ϵσ * T^4, zero(T))
+    T² = T * T
+    surplus = max(absorbed_radiation + F_c - ϵσ * T² * T², zero(T))
     return T, F_c, surplus
 end
 
@@ -298,6 +300,8 @@ diagnostics, which the slab ocean and the sea ice time step use, so each radiati
     params_ocean.sea_ice_top_melt[ij] = ifelse(ℵ > 0, ℵ * surplus, zero(NF))        # melts ice at the top
 
     # mean emission of open water and ice: the fourth power of the flux-equivalent temperature
-    temperature⁴ = (1 - ℵ) * sea_surface_temperature^4 + ℵ * T_i^4
+    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature    # ^4 is expensive on GPUs
+    T_i² = T_i * T_i
+    temperature⁴ = (1 - ℵ) * sea_surface_temperature² * sea_surface_temperature² + ℵ * T_i² * T_i²
     return (; sea_surface_temperature, sea_ice_concentration = ℵ, temperature⁴)
 end
