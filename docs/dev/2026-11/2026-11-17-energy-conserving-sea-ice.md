@@ -512,6 +512,22 @@ since those fluxes stay insulated and go to the open water, so under warm air th
 radiation. Adding a sensible-heat term to the ice surface balance would fix this but changes the signed-off design.
 `JeevanjeeRadiation`'s default climate in this setup is far from Earth's on main too (air 34 °C over a 4 °C ocean).
 
+## Review follow-up: fused `filter!` and prescribed-SST growth
+
+From @Ghostowl657's review (Numerical 2 and 4):
+
+- `filter!` is one kernel instead of about ten whole-array broadcasts with three temporary arrays. Over an
+  interactive ocean it gives bit-identical volume, SST and concentration to the broadcast version (50 random
+  states, CPU and GPU). `filter!` alone: 98-137 µs per call before and 9-11 µs after on an RTX 4050 at T32 (about
+  5 % of a GPU time step), 25-74 µs before and 30 µs after on the CPU, where the allocation drops from 25.5 to
+  0.2 kB per call.
+- Over a prescribed SST the heat deficit sets a minimum ice volume (at most `pack_ice_thickness`) instead of adding
+  to the volume every time step, so the ice no longer grows faster with a shorter time step.
+- Not taken (Numerical 1, the Float32 basal-melt leak of about 0.004 W/m²): melting only what the rounded SST
+  change pays for quantises the melt to whole Float32 steps of the SST (one step is 3e-5 K near freezing). At the
+  default 20 min ocean step no ice melts below about 0.3 K above freezing, and above that the melt is off by up to
+  74 % per step (0.5 K: 1.74 times, 1 K: 0.87 times the formula), so the basal melt test (`rtol = 1e-3`) fails.
+
 ## Future work
 
 - An ice-skin surface Richardson number (and humidity) over sea ice.

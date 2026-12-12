@@ -140,10 +140,16 @@ end
     @test vars.prognostic.ocean.sea_ice_volume.data[ocean, :] ≈
         fill(model.sea_ice.prescribed_ocean_heat_capacity / ρL, count(ocean), 1) rtol = 1.0e-5
 
-    # the prescribed SST stays below freezing: the ice grows to full cover but never thicker (bounded, as main's clamp)
+    # the prescribed SST stays below freezing: the deficit sets a minimum volume that does not accumulate,
+    # so the ice does not depend on the number (or length) of time steps
+    V_first = copy(vars.prognostic.ocean.sea_ice_volume.data)
     for _ in 1:100
         filter!(vars, model.sea_ice, model)
     end
+    @test vars.prognostic.ocean.sea_ice_volume.data == V_first
+    # a larger deficit gives full cover, but never thicker ice than that
+    sst.data .= T_f - 10
+    filter!(vars, model.sea_ice, model)
     @test all(vars.prognostic.ocean.sea_ice_volume.data[ocean, :] .≈ model.sea_ice.pack_ice_thickness)
     @test all(vars.prognostic.ocean.sea_ice_concentration.data[ocean, :] .≈ 1)
     # thicker ice (e.g. from an earlier interactive run) is kept, not thinned

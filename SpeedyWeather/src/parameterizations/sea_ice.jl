@@ -209,46 +209,70 @@ function Base.filter!(vars::Variables, sea_ice::ThermodynamicSeaIce, model::Prim
     V = vars.prognostic.ocean.sea_ice_volume.data
     ℵ = vars.prognostic.ocean.sea_ice_concentration.data
     NF = eltype(V)
-    ocean = model.land_sea_mask.land_fraction.data .< 1     # at least partially ocean
+    land_fraction = model.land_sea_mask.land_fraction.data
 
-    if haskey(vars.prognostic.ocean, :sea_surface_temperature)
-        sst = vars.prognostic.ocean.sea_surface_temperature.data
-        Δt = time_step(model.time_stepping, :ocean, vars.prognostic.clock)
-        ρL = sea_ice.density * sea_ice.latent_heat_fusion   # [J/m³] latent heat stored per ice volume
-        T_f = sea_ice.freezing_temperature
-        γ = sea_ice.basal_melt_coefficient
+    # only an interactive ocean (with an SST tendency) pays and receives the latent heat
+    has_sst = haskey(vars.prognostic.ocean, :sea_surface_temperature)
+    interactive = has_sst && haskey(vars.tendencies.ocean, :sea_surface_temperature)
+    sst = has_sst ? vars.prognostic.ocean.sea_surface_temperature.data : V    # V as a placeholder, not used without SST
+    heat_capacity = interactive ? ocean_heat_capacity(model.ocean, sea_ice) : sea_ice.prescribed_ocean_heat_capacity
 
-        # only an interactive ocean (with an SST tendency) pays and receives the latent heat
-        interactive = haskey(vars.tendencies.ocean, :sea_surface_temperature)
-        heat_capacity = convert(NF, interactive ? ocean_heat_capacity(model.ocean, sea_ice) : sea_ice.prescribed_ocean_heat_capacity)
-        sst_change = NF(interactive)                        # 1 to change the SST, 0 to keep it
+    params = (;
+        has_sst,
+        interactive,
+        heat_capacity = convert(NF, heat_capacity),
+        Δt = convert(NF, time_step(model.time_stepping, :ocean, vars.prognostic.clock)),
+        ρL = convert(NF, sea_ice.density * sea_ice.latent_heat_fusion),     # [J/m³] latent heat stored per ice volume
+        T_f = convert(NF, sea_ice.freezing_temperature),
+        γ = convert(NF, sea_ice.basal_melt_coefficient),
+        h_thin = convert(NF, sea_ice.thin_ice_thickness),
+        h_pack = convert(NF, sea_ice.pack_ice_thickness),
+    )
 
-        # 1. top melt beyond the ice present (V < 0): that heat warms the ocean instead
-        sst .+= ifelse.(ocean, sst_change .* ρL .* max.(.-V, zero(NF)) ./ heat_capacity, zero(NF))
-        V .= max.(V, zero(NF))
+    # one kernel over all grid points and time levels (the .data arrays include the leapfrog's steps)
+    launch!(architecture(V), LinearWorkOrder, (length(V),), sea_ice_filter_kernel!, V, ℵ, sst, land_fraction, length(land_fraction), params)
+    return nothing
+end
+
+@kernel inbounds = true function sea_ice_filter_kernel!(V, ℵ, sst, land_fraction, npoints, params)
+    k = @index(Global, Linear)
+    (; has_sst, interactive, heat_capacity, Δt, ρL, T_f, γ, h_thin, h_pack) = params
+    v = V[k]
+    z = zero(v)
+
+    if has_sst && land_fraction[mod1(k, npoints)] < 1   # at least partially ocean
+        T = sst[k]
+
+        # 1. top melt beyond the ice present (v < 0): that heat warms an interactive ocean instead
+        if interactive
+            T += ρL * max(-v, z) / heat_capacity
+        end
+        v = max(v, z)
 
         # 2. freezing: the ocean's heat deficit below freezing becomes ice
-        heat_deficit = ifelse.(ocean, heat_capacity .* max.(T_f .- sst, zero(NF)), zero(NF))     # [J/m²]
+        heat_deficit = heat_capacity * max(T_f - T, z)     # [J/m²]
         if interactive
             # the ocean pays for the ice and returns to freezing, no upper bound (the ice thickens)
-            V .+= heat_deficit ./ ρL
-            sst .+= heat_deficit ./ heat_capacity
+            v += heat_deficit / ρL
+            T += heat_deficit / heat_capacity
         else
-            # a prescribed SST stays below freezing, so the same deficit would freeze again every step:
-            # grow ice towards full cover (as main's concentration clamp) but never thicken it beyond
-            V .= max.(V, min.(V .+ heat_deficit ./ ρL, sea_ice.pack_ice_thickness))
+            # a prescribed SST stays below freezing: the deficit sets a minimum volume, it does not accumulate
+            # every time step (which would make the growth rate depend on the time step), at most to full cover
+            v = max(v, min(heat_deficit / ρL, h_pack))
         end
 
         # 3. bottom melt: a basal flux above freezing melts ice, limited to the ice present, the ocean pays for it
-        ΔV = ifelse.(ocean, min.(γ .* max.(sst .- T_f, zero(NF)) .* Δt ./ ρL, V), zero(NF))
-        V .-= ΔV
-        sst .-= sst_change .* ρL .* ΔV ./ heat_capacity
+        ΔV = min(γ * max(T - T_f, z) * Δt / ρL, v)
+        v -= ΔV
+        if interactive
+            T -= ρL * ΔV / heat_capacity
+        end
+        sst[k] = T
     end
 
-    (; thin_ice_thickness, pack_ice_thickness) = sea_ice
-    V .= max.(V, zero(NF))
-    ℵ .= sea_ice_concentration.(V, thin_ice_thickness, pack_ice_thickness)
-    return nothing
+    v = max(v, z)
+    V[k] = v
+    ℵ[k] = sea_ice_concentration(v, h_thin, h_pack)
 end
 
 """$(TYPEDSIGNATURES)
