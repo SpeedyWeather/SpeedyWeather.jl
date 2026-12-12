@@ -523,10 +523,16 @@ From @Ghostowl657's review (Numerical 2 and 4):
   0.2 kB per call.
 - Over a prescribed SST the heat deficit sets a minimum ice volume (at most `pack_ice_thickness`) instead of adding
   to the volume every time step, so the ice no longer grows faster with a shorter time step.
-- Not taken (Numerical 1, the Float32 basal-melt leak of about 0.004 W/m²): melting only what the rounded SST
-  change pays for quantises the melt to whole Float32 steps of the SST (one step is 3e-5 K near freezing). At the
-  default 20 min ocean step no ice melts below about 0.3 K above freezing, and above that the melt is off by up to
-  74 % per step (0.5 K: 1.74 times, 1 K: 0.87 times the formula), so the basal melt test (`rtol = 1e-3`) fails.
+- Numerical 1, the Float32 leak: near freezing the bottom melt's payment is below one step of the SST
+  (3e-5 K) and rounded away while the ice still melted. The suggested fix (melt only what the rounded SST change
+  pays for) quantises the melt to whole SST steps: at the 20 min ocean step no ice melts below about 0.3 K above
+  freezing, and above that the melt is off by up to 74 % per step, so it was not taken. Instead the SST change
+  that the SST cannot take yet is carried over to the next step in a new prognostic variable
+  `sea_ice_sst_residual` (at most one SST step), and the SST is charged for the change of the ice volume as stored
+  (also Float32, a 2e-6 m melt on 2.5 m of ice rounds too). Energy change inside `filter!` over a 2-year default
+  run (T32, CPU), in W/m² of planet: +5.9e-3 without the carry (the old rounding), -2.7e-5 with the carry alone,
+  +8e-9 with both. The melt follows the basal flux unchanged. `filter!` alone on the GPU is 16 µs per call with
+  the extra array.
 
 ## Future work
 

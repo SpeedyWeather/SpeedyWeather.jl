@@ -102,6 +102,9 @@ function variables(::ThermodynamicSeaIce, model::AbstractModel)
         TendencyVariable(:sea_ice_volume, OceanXYT(tg), namespace = :ocean, desc = "Tendency of sea ice volume", units = "m/s"),
         # the concentration follows from the volume (no tendency, so not time stepped), read by albedo, fluxes, radiation
         PrognosticVariable(:sea_ice_concentration, OceanXYT(pg), namespace = :ocean, desc = "Sea ice concentration", units = "1"),
+        # the SST change from freezing and melting that the SST's precision could not take yet, carried to the next
+        # step so that no latent heat is lost to rounding (no tendency, so not time stepped)
+        PrognosticVariable(:sea_ice_sst_residual, OceanXYT(pg), namespace = :ocean, desc = "SST change from sea ice freezing and melting not yet applied", units = "K"),
         # diagnosed in the longwave radiation from the ice surface energy balance
         ParameterizationVariable(:sea_ice_surface_temperature, Grid2D(), namespace = :ocean, desc = "Sea ice surface temperature", units = "K"),
         ParameterizationVariable(:sea_ice_conductive_flux, Grid2D(), namespace = :ocean, desc = "Heat conducted from the ocean through the sea ice, per ocean area", units = "W/m^2"),
@@ -215,6 +218,7 @@ function Base.filter!(vars::Variables, sea_ice::ThermodynamicSeaIce, model::Prim
     has_sst = haskey(vars.prognostic.ocean, :sea_surface_temperature)
     interactive = has_sst && haskey(vars.tendencies.ocean, :sea_surface_temperature)
     sst = has_sst ? vars.prognostic.ocean.sea_surface_temperature.data : V    # V as a placeholder, not used without SST
+    residual = vars.prognostic.ocean.sea_ice_sst_residual.data
     heat_capacity = interactive ? ocean_heat_capacity(model.ocean, sea_ice) : sea_ice.prescribed_ocean_heat_capacity
 
     params = (;
@@ -230,22 +234,26 @@ function Base.filter!(vars::Variables, sea_ice::ThermodynamicSeaIce, model::Prim
     )
 
     # one kernel over all grid points and time levels (the .data arrays include the leapfrog's steps)
-    launch!(architecture(V), LinearWorkOrder, (length(V),), sea_ice_filter_kernel!, V, ℵ, sst, land_fraction, length(land_fraction), params)
+    launch!(architecture(V), LinearWorkOrder, (length(V),), sea_ice_filter_kernel!, V, ℵ, sst, residual, land_fraction, length(land_fraction), params)
     return nothing
 end
 
-@kernel inbounds = true function sea_ice_filter_kernel!(V, ℵ, sst, land_fraction, npoints, params)
+@kernel inbounds = true function sea_ice_filter_kernel!(V, ℵ, sst, residual, land_fraction, npoints, params)
     k = @index(Global, Linear)
     (; has_sst, interactive, heat_capacity, Δt, ρL, T_f, γ, h_thin, h_pack) = params
     v = V[k]
     z = zero(v)
 
     if has_sst && land_fraction[mod1(k, npoints)] < 1   # at least partially ocean
-        T = sst[k]
+        T₀ = sst[k]
+        T = T₀
+        ΔT = z      # the SST change [K] summed separately, its small terms would round away in T
 
         # 1. top melt beyond the ice present (v < 0): that heat warms an interactive ocean instead
         if interactive
-            T += ρL * max(-v, z) / heat_capacity
+            warming = ρL * max(-v, z) / heat_capacity
+            T += warming
+            ΔT += warming
         end
         v = max(v, z)
 
@@ -253,8 +261,10 @@ end
         heat_deficit = heat_capacity * max(T_f - T, z)     # [J/m²]
         if interactive
             # the ocean pays for the ice and returns to freezing, no upper bound (the ice thickens)
+            v_old = v
             v += heat_deficit / ρL
             T += heat_deficit / heat_capacity
+            ΔT += ρL * (v - v_old) / heat_capacity    # for the ice as stored, also rounded (Float32)
         else
             # a prescribed SST stays below freezing: the deficit sets a minimum volume, it does not accumulate
             # every time step (which would make the growth rate depend on the time step), at most to full cover
@@ -263,11 +273,19 @@ end
 
         # 3. bottom melt: a basal flux above freezing melts ice, limited to the ice present, the ocean pays for it
         ΔV = min(γ * max(T - T_f, z) * Δt / ρL, v)
+        v_old = v
         v -= ΔV
+
         if interactive
-            T -= ρL * ΔV / heat_capacity
+            # the ocean pays for the ice as melted (also rounded, Float32). Near freezing that payment is below one
+            # step of the SST (Float32: 3e-5 K) and would round away while the ice still melts, so the part the SST
+            # cannot take yet is carried over
+            ΔT -= ρL * (v_old - v) / heat_capacity
+            owed = residual[k] + ΔT
+            T_new = T₀ + owed
+            residual[k] = owed - (T_new - T₀)
+            sst[k] = T_new
         end
-        sst[k] = T
     end
 
     v = max(v, z)

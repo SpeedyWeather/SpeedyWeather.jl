@@ -111,10 +111,15 @@ with ``C`` the heat capacity per area of the slab ocean's mixed layer
    ``ΔV = \min(γ \max(SST - T_f, 0) Δt/(ρ_i L_f), V)``, paid for by the ocean, ``SST \leftarrow SST - ρ_i L_f ΔV/C``.
 
 Then ``ℵ = ℵ(V)``. Hence the ocean heat content minus the latent heat stored in sea ice, ``C \cdot SST - ρ_i L_f V``,
-changes only by the surface fluxes, in every season. The default ``γ = 6.1~\text{W/m}^2\text{/K}`` matches the
+changes only by the surface fluxes, in every season. Near freezing the bottom melt's change of the SST can be smaller
+than one step of the SST's number format (about ``3 \cdot 10^{-5}`` K in Float32) and would round away while the ice
+still melts. The part of the SST change that cannot be applied yet is therefore carried over to the next time step in
+`variables.prognostic.ocean.sea_ice_sst_residual` (at most one such step), so that no latent heat is lost to
+rounding. The default ``γ = 6.1~\text{W/m}^2\text{/K}`` matches the
 previous melt rate of ``10^{-7}`` per second and Kelvin for thin ice. Over a prescribed (not interactive) ocean
-the ice grows with a nominal mixed layer of 50 m (`prescribed_ocean_heat_capacity`) and the sea surface temperature is
-not changed.
+the sea surface temperature is not changed, and its heat deficit below freezing with a nominal mixed layer of 50 m
+(`prescribed_ocean_heat_capacity`) sets a minimum ice volume (at most `pack_ice_thickness`), so that the ice does
+not grow faster with a shorter time step.
 
 Air-sea fluxes ``F`` of heat and humidity are reduced following a simple sea ice concentration-dependent
 scaling

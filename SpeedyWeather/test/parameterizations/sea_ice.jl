@@ -70,7 +70,9 @@ end
     C = model.ocean.heat_capacity_mixed_layer
     ρL = sea_ice.density * sea_ice.latent_heat_fusion
     T_f = sea_ice.freezing_temperature
-    energy() = Float64.(C .* sst.data .- ρL .* V.data)[ocean, :]   # ocean heat minus latent heat in ice
+    residual = vars.prognostic.ocean.sea_ice_sst_residual    # SST change not yet applied
+    # ocean heat (including the SST change carried over) minus latent heat in ice
+    energy() = (C .* (Float64.(sst.data) .+ Float64.(residual.data)) .- ρL .* Float64.(V.data))[ocean, :]
 
     # freezing from open water, 1 K below freezing: as main's freeze rate (0.5 per K) at first freeze-up
     sst.data .= T_f - 1
@@ -116,6 +118,23 @@ end
     @test energy() ≈ E0 rtol = 1.0e-6
     @test all(V.data[ocean, :] .== 0)
     @test all(ℵ.data[ocean, :] .== 0)
+
+    # Float32 near freezing: the payment for the melt is below one step of the SST, the SST change is carried over
+    # so the ice does not melt for free, and the melt still follows the basal flux
+    residual.data .= 0
+    sst.data .= T_f + 0.01f0
+    V.data .= 1
+    E0 = energy()
+    nsteps = 200
+    for _ in 1:nsteps
+        filter!(vars, sea_ice, model)
+    end
+    @test energy() ≈ E0 rtol = 1.0e-9                   # without carrying, a leak of about 1e-6 relative here
+    @test all(sst.data[ocean, :] .< T_f + 0.01f0)        # the SST was charged
+    melt = sea_ice.basal_melt_coefficient * 0.01 * Δt / ρL
+    @test 1 .- V.data[ocean, :] ≈ fill(nsteps * melt, count(ocean), size(V, 2)) rtol = 0.01
+    @test all(abs.(residual.data[ocean, :]) .<= eps(T_f))  # at most one step of the SST is owed at any time
+    residual.data .= 0
 
     # no change above freezing without ice, nor at freezing with ice
     sst.data .= T_f + 1
