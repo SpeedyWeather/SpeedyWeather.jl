@@ -89,6 +89,61 @@ Adapt.@adapt_structure JeevanjeeRadiation
 JeevanjeeRadiation(SG::SpectralGrid; kwargs...) = JeevanjeeRadiation{SG.NF}(; kwargs...)
 initialize!(::JeevanjeeRadiation, ::PrimitiveEquation) = nothing
 
+# the sea ice model, or nothing for models without one
+get_sea_ice(model) = hasproperty(model, :sea_ice) ? model.sea_ice : nothing
+
+"""$(TYPEDSIGNATURES)
+Fourth power `T*⁴` [K⁴] of the flux-equivalent temperature at which the ocean part of grid point `ij` emits
+longwave radiation: the area-weighted mean of the fourth powers of the open water (sea surface temperature `sst`)
+and the sea ice (concentration ℵ) temperature, `T*⁴ = (1 - ℵ) * sst⁴ + ℵ * T_ice⁴`, so that `emissivity * σ * T*⁴`
+is exactly the mean emission of water and ice. Over open water (ℵ = 0) this is exactly `sst⁴`. `scheme` is the
+radiation component that reads the prognostic step. For schemes that compute the emission themselves, which saves
+the fourth root of `ocean_surface_emission_temperature`."""
+@propagate_inbounds function ocean_surface_emission_temperature⁴(ij, vars, sst, scheme, model)
+    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) =
+        ocean_surface_emission(ij, vars, sst, get_sea_ice(model), scheme, model)
+    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature    # ^4 is expensive on GPUs
+    return ifelse(sea_ice_concentration > 0, temperature⁴, sea_surface_temperature² * sea_surface_temperature²)
+end
+
+"""$(TYPEDSIGNATURES)
+Flux-equivalent temperature `T* = ((1 - ℵ) * sst⁴ + ℵ * T_ice⁴)^(1/4)` [K] at which the ocean part of grid point `ij`
+emits longwave radiation, see `ocean_surface_emission_temperature⁴`. Over open water (ℵ = 0) this is exactly the sea
+surface temperature `sst`. For schemes that take a surface temperature rather than an emission."""
+@propagate_inbounds function ocean_surface_emission_temperature(ij, vars, sst, scheme, model)
+    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) =
+        ocean_surface_emission(ij, vars, sst, get_sea_ice(model), scheme, model)
+    return ifelse(sea_ice_concentration > 0, sqrt(sqrt(temperature⁴)), sea_surface_temperature)
+end
+
+"""$(TYPEDSIGNATURES)
+Sea surface temperature, sea ice concentration ℵ and `T*⁴ = (1 - ℵ) * sst⁴ + ℵ * T_ice⁴` [K⁴] of the ocean part of grid
+point `ij`, dispatched on the sea ice model (`model.sea_ice`), so that a sea ice model with an ice surface temperature
+of its own only needs a new method here. Sea ice without an ice surface temperature of its own (`PrescribedSeaIce`,
+`ThermodynamicSeaIce`, or `sea_ice = nothing` with a manually set concentration) is assumed to have the surface air
+temperature but not to be warmer than the water underneath, `T_ice = min(sst, surface_air_temperature)`. Without a
+sea ice concentration ℵ = 0. The surface air temperature is computed in the `:boundary_layer` (`SurfaceCondition`),
+which has to run before `:radiation` (see `model.parameterizations`, checked by `check_surface_air_temperature_order`
+when the sea ice model is initialized), so it is from the same time step."""
+@propagate_inbounds function ocean_surface_emission(ij, vars, sst, ::Union{Nothing, AbstractSeaIce}, scheme, model)
+    progn_ocean = vars.prognostic.ocean
+    ts = time_stepper(model.time_stepping, :ocean)
+    sea_surface_temperature = sst[ij]
+    sea_ice_concentration = haskey(progn_ocean, :sea_ice_concentration) ?
+        get_prognostic_step(progn_ocean.sea_ice_concentration, ts, scheme)[ij] : zero(sea_surface_temperature)
+    surface_air_temperature = haskey(vars.parameterizations, :surface_air_temperature) ?
+        vars.parameterizations.surface_air_temperature[ij] : sea_surface_temperature
+    # sea ice emits at the surface air temperature, but never warmer than the water underneath
+    sea_ice_temperature = min(sea_surface_temperature, surface_air_temperature)
+    # fourth powers as squares of squares, as ^4 is expensive on GPUs
+    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature
+    sea_surface_temperature⁴ = sea_surface_temperature² * sea_surface_temperature²
+    sea_ice_temperature² = sea_ice_temperature * sea_ice_temperature
+    sea_ice_temperature⁴ = sea_ice_temperature² * sea_ice_temperature²
+    temperature⁴ = (1 - sea_ice_concentration) * sea_surface_temperature⁴ + sea_ice_concentration * sea_ice_temperature⁴
+    return (; sea_surface_temperature, sea_ice_concentration, temperature⁴)
+end
+
 # function barrier
 @propagate_inbounds function parameterization!(ij, vars, longwave::JeevanjeeRadiation, model)
 
@@ -113,7 +168,7 @@ initialize!(::JeevanjeeRadiation, ::PrimitiveEquation) = nothing
     # extension to Jeevanjee: Include temperature flux (Stefan-Boltzmann)
     # between surface and lowermost air temperature
     # but zero flux if land/sea not available
-    Fₖ_ocean = ϵ_ocean * σ * sst[ij]^4                                  # [W/m²]
+    Fₖ_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, longwave, model)  # [W/m²], sea ice aware
     vars.parameterizations.ocean.surface_longwave_up[ij] = Fₖ_ocean     # for ocean model forcing
 
     Fₖ_land = ϵ_land * σ * lst[ij, 1]^4                                 # [W/m²]
@@ -252,7 +307,7 @@ initialize!(::OneBandLongwaveRadiativeTransfer, ::PrimitiveEquation) = nothing
     # TODO use skin temperature?
     lst = get_prognostic_step(vars.prognostic.land.soil_temperature, time_stepper(model.time_stepping, :land), longwave)            
 
-    U_ocean = ϵ_ocean * σ * sst[ij]^4                                   # [W/m²]
+    U_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, longwave, model)  # [W/m²], sea ice aware
     vars.parameterizations.ocean.surface_longwave_up[ij] = U_ocean      # for ocean model forcing
 
     U_land = ϵ_land * σ * lst[ij, 1]^4                                  # [W/m²], 1 for top layer
