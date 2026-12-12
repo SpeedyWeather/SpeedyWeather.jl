@@ -31,7 +31,11 @@ Random.seed!(123)
     @test all(isfinite.(dvec))
     @test any(abs.(dvec) .> 0)
 
-    vars2, dvars2 = ADseed(adsim, :tendencies)
+    # The finite differences are evaluated in Float64 at the same state to increase accuracy, the AD above stays Float32.
+    spectral_grid64 = SpectralGrid(truncation = 10, nlayers = 1, NF = Float64)
+    model64 = BarotropicModel(; spectral_grid = spectral_grid64, time_stepping = Leapfrog(spectral_grid64))
+    adsim64 = float64_twin(adsim, model64)
+    vars2, dvars2 = ADseed(adsim64, :tendencies)
 
     function dynamics_tendencies(vars, model)
         vars_new = deepcopy(vars)
@@ -39,10 +43,10 @@ Random.seed!(123)
         return vars_new
     end
 
-    @info "Running finite differences"
-    fd_vjp = @time FiniteDifferences.j′vp(central_fdm(15, 1), x -> dynamics_tendencies(x, model), dvars2, vars2)
+    @info "Running finite differences (Float64)"
+    fd_vjp = @time FiniteDifferences.j′vp(central_fdm(15, 1), x -> dynamics_tendencies(x, model64), dvars2, vars2)
 
-    @test all(isapprox.(to_vec(fd_vjp[1].grid)[1], to_vec(dvars.grid)[1], rtol = 1.0e-1, atol = 1.0e-1))
+    @test all(isapprox.(to_vec(fd_vjp[1].grid)[1], to_vec(dvars.grid)[1], rtol = 1.0e-4, atol = 1.0e-4))
 end
 
 #

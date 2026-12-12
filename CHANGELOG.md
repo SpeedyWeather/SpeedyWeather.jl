@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Extended differentiability tests: the Barotropic `dynamics_tendencies!` AD test compares the Float32 AD with finite differences evaluated in Float64 at the same state, as Float32 finite differences were limited by round-off to the size of the tolerance [#NNNN](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/NNNN)
 - `SpongeDrag`: Rayleigh sponge at the model top, damping the wind towards zero above `σ_sponge` (default 0.05) with a sin² ramp to `1/time_scale` (default 6 h) at σ = 0, integrated implicitly by default and combined with another drag (default `SpeedLimitDrag`) [#1471](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1471)
 - All drag formulations consider the first Leapfrog time step now, increasing stability for millennia scale simulations [#1470](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1470)
 - Reactant capped at 0.2.312: since 0.2.313 reverse-mode gradients through `abs2` of complex numbers are NaN where the number is zero, which failed the Reactant differentiation tests [#1469](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1469)
