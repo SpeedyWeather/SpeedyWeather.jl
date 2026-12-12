@@ -104,7 +104,8 @@ emission themselves, which saves the fourth root of `ocean_surface_emission_temp
     (; sea_surface_temperature, sea_ice_concentration, temperature⁴) = ocean_surface_emission(
         ij, vars, sst, surface_longwave_down, emissivity, get_sea_ice(model), scheme, model
     )
-    return ifelse(sea_ice_concentration > 0, temperature⁴, sea_surface_temperature^4)
+    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature    # ^4 is expensive on GPUs
+    return ifelse(sea_ice_concentration > 0, temperature⁴, sea_surface_temperature² * sea_surface_temperature²)
 end
 
 """$(TYPEDSIGNATURES)
@@ -145,7 +146,12 @@ when the sea ice model is initialized), so it is from the same time step."""
         vars.parameterizations.surface_air_temperature[ij] : sea_surface_temperature
     # sea ice emits at the surface air temperature, but never warmer than the water underneath
     sea_ice_temperature = min(sea_surface_temperature, surface_air_temperature)
-    temperature⁴ = (1 - sea_ice_concentration) * sea_surface_temperature^4 + sea_ice_concentration * sea_ice_temperature^4
+    # fourth powers as squares of squares, as ^4 is expensive on GPUs
+    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature
+    sea_surface_temperature⁴ = sea_surface_temperature² * sea_surface_temperature²
+    sea_ice_temperature² = sea_ice_temperature * sea_ice_temperature
+    sea_ice_temperature⁴ = sea_ice_temperature² * sea_ice_temperature²
+    temperature⁴ = (1 - sea_ice_concentration) * sea_surface_temperature⁴ + sea_ice_concentration * sea_ice_temperature⁴
     return (; sea_surface_temperature, sea_ice_concentration, temperature⁴)
 end
 

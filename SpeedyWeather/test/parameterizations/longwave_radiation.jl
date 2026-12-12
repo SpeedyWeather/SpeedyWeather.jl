@@ -207,7 +207,10 @@ end
         vars.prognostic.ocean.sea_ice_concentration .= 0
         vars.parameterizations.surface_air_temperature .= 243
         @test SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst[ij]
-        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst[ij]^4
+        # (computed as a square of squares, which can differ from ^4 in the last bit)
+        sst² = sst[ij] * sst[ij]
+        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst² * sst²
+        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) ≈ sst[ij]^4
     end
 
     # the sea ice model of a model, or nothing for models without one
@@ -284,7 +287,9 @@ end
         T_f = sea_ice.freezing_temperature
 
         U, T_i, D = emission(0)
-        @test U == ϵσ * 271.35f0^4                                      # no ice: exactly the open water emission
+        sst² = 271.35f0 * 271.35f0                                      # fourth power as a square of squares, as in the code
+        @test U == ϵσ * (sst² * sst²)                                   # no ice: exactly the open water emission
+        @test U ≈ ϵσ * 271.35f0^4
 
         U, T_i, D = emission(1)
         @test T_i < T_f                                                 # cold ice surface

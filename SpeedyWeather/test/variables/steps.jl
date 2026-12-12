@@ -230,6 +230,11 @@ end
     @test which_prognostic_step(var, leapfrog, parameterization) == 1
     @test get_prognostic_step(var, leapfrog, parameterization) == get_step(var, 1)
 
+    # and the drags the previous (1st) step too, a forward step over 2Δt
+    @test which_prognostic_step(var, leapfrog, LinearDrag(spectral_grid)) == 1
+    @test which_prognostic_step(var, leapfrog, model.drag) == 1     # SpeedLimitDrag by default
+    @test get_prognostic_step(var, leapfrog, model.drag) == get_step(var, 1)
+
     # tendencies have only one step in Leapfrog
     tendency = rand(spectral_grid.SpectralVariableXYT, spectral_grid.spectrum, 1)
     @test which_tendency_step(tendency, leapfrog, transform) == 1
