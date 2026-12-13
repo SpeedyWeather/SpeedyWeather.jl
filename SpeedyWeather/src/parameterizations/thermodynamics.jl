@@ -154,12 +154,17 @@ end
     return clamp((T - T_ice) / (T₀ - T_ice), 0, 1)^2
 end
 
+# Each phase is evaluated only over the range where it has weight: the liquid term at T ≥ T_ice,
+# the ice term at T ≤ T₀. Elsewhere its weight is zero, but evaluating it there can overflow, e.g.
+# the liquid term below b_liquid (32.19 K) where `exp` returns Inf in single precision, and
+# 0 * Inf = NaN. Clamping keeps the formulation branch-free and leaves eₛ unchanged wherever a
+# phase contributes.
 @inline function saturation_vapor_pressure(svp::IFSMixedPhase, T, atmosphere)
-    (; e₀, T₀, a_liquid, b_liquid, a_ice, b_ice) = svp
+    (; e₀, T₀, T_ice, a_liquid, b_liquid, a_ice, b_ice) = svp
     T = convert_number_format(typeof(T₀), T)
     α = liquid_fraction(svp, T)
-    e_liquid = tetens(e₀, T₀, a_liquid, b_liquid, T)
-    e_ice = tetens(e₀, T₀, a_ice, b_ice, T)
+    e_liquid = tetens(e₀, T₀, a_liquid, b_liquid, max(T, T_ice))
+    e_ice = tetens(e₀, T₀, a_ice, b_ice, min(T, T₀))
     return α * e_liquid + (1 - α) * e_ice
 end
 
@@ -169,10 +174,11 @@ end
     α = liquid_fraction(svp, T)
     mixed = (T > T_ice) & (T < T₀)
     dα_dT = ifelse(mixed, 2 * (T - T_ice) / (T₀ - T_ice)^2, zero(T))
-    e_liquid = tetens(e₀, T₀, a_liquid, b_liquid, T)
-    e_ice = tetens(e₀, T₀, a_ice, b_ice, T)
-    de_liquid = grad_tetens(e₀, T₀, a_liquid, b_liquid, T)
-    de_ice = grad_tetens(e₀, T₀, a_ice, b_ice, T)
+    T_liquid, T_ice_phase = max(T, T_ice), min(T, T₀)     # see saturation_vapor_pressure
+    e_liquid = tetens(e₀, T₀, a_liquid, b_liquid, T_liquid)
+    e_ice = tetens(e₀, T₀, a_ice, b_ice, T_ice_phase)
+    de_liquid = grad_tetens(e₀, T₀, a_liquid, b_liquid, T_liquid)
+    de_ice = grad_tetens(e₀, T₀, a_ice, b_ice, T_ice_phase)
     return α * de_liquid + (1 - α) * de_ice + dα_dT * (e_liquid - e_ice)
 end
 
