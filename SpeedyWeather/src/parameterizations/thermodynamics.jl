@@ -9,6 +9,12 @@ type is converted (method in the Reactant extension). Unlike promotion it never 
 input is converted to Float32 for `NF = Float32`."""
 @inline convert_number_format(::Type{NF}, x) where {NF} = convert(NF, x)
 
+# Clamp temperature to at least 1 K for formulations that are singular at 0 K, e.g. 1/T or T^a
+# with a < 0, which would give 0 * Inf = NaN (a temperature of 0 K occurs e.g. as land temperature
+# over ocean). At 1 K eₛ and its gradient have already underflowed to exactly 0 in single and double
+# precision, so the result is unchanged wherever eₛ > 0, continuous and branch-free.
+@inline at_least_one_kelvin(T) = max(T, one(T))
+
 export ClausiusClapeyronConstantL, ClausiusClapeyronLinearL, IFSMixedPhase, MagnusBolton
 
 # Interface: every formulation implements
@@ -49,12 +55,12 @@ end
     (; e₀, T₀) = svp
     Lᵥ = atmosphere.latent_heat_condensation
     Rᵥ = atmosphere.R_vapor
-    T = convert_number_format(typeof(T₀), T)
+    T = at_least_one_kelvin(convert_number_format(typeof(T₀), T))
     return e₀ * exp(Lᵥ / Rᵥ * (inv(T₀) - inv(T)))
 end
 
 @inline function grad(svp::ClausiusClapeyronConstantL, T, atmosphere)
-    T = convert_number_format(typeof(svp.T₀), T)
+    T = at_least_one_kelvin(convert_number_format(typeof(svp.T₀), T))
     eₛ = saturation_vapor_pressure(svp, T, atmosphere)
     return eₛ * atmosphere.latent_heat_condensation / (atmosphere.R_vapor * T^2)
 end
@@ -94,7 +100,7 @@ end
 
 @inline function saturation_vapor_pressure(svp::ClausiusClapeyronLinearL, T, atmosphere)
     (; e₀, T₀, E₀ᵥ, Rᵥ, c_vv, c_vl) = svp
-    T = convert_number_format(typeof(T₀), T)
+    T = at_least_one_kelvin(convert_number_format(typeof(T₀), T))
     a = (c_vv + Rᵥ - c_vl) / Rᵥ          # c_pv = c_vv + Rᵥ
     b = (E₀ᵥ - (c_vv - c_vl) * T₀) / Rᵥ
     return e₀ * (T / T₀)^a * exp(b * (inv(T₀) - inv(T)))
@@ -102,7 +108,7 @@ end
 
 @inline function grad(svp::ClausiusClapeyronLinearL, T, atmosphere)
     (; T₀, E₀ᵥ, Rᵥ, c_vv, c_vl) = svp
-    T = convert_number_format(typeof(T₀), T)
+    T = at_least_one_kelvin(convert_number_format(typeof(T₀), T))
     a = (c_vv + Rᵥ - c_vl) / Rᵥ
     b = (E₀ᵥ - (c_vv - c_vl) * T₀) / Rᵥ
     eₛ = saturation_vapor_pressure(svp, T, atmosphere)
@@ -203,14 +209,20 @@ $(TYPEDFIELDS)"""
     b::NF = 243.5
 end
 
+# The formula is singular at T = T₀ - b (29.65 K); below it the exponent is large and positive
+# and `exp` overflows to Inf (in Float32 already at 0 K). Evaluating at least 1 K above the
+# singularity, where the exponent is ≈ -4285, makes eₛ and its gradient underflow to exactly 0,
+# so the result is unchanged wherever eₛ > 0, continuous and branch-free.
+@inline magnus_safe_temperature(svp::MagnusBolton, T) = max(T, svp.T₀ - svp.b + 1)
+
 @inline function saturation_vapor_pressure(svp::MagnusBolton, T, atmosphere)
     (; e₀, T₀, a, b) = svp
     T = convert_number_format(typeof(T₀), T)
-    return tetens(e₀, T₀, a, T₀ - b, T)
+    return tetens(e₀, T₀, a, T₀ - b, magnus_safe_temperature(svp, T))
 end
 
 @inline function grad(svp::MagnusBolton, T, atmosphere)
     (; e₀, T₀, a, b) = svp
     T = convert_number_format(typeof(T₀), T)
-    return grad_tetens(e₀, T₀, a, T₀ - b, T)
+    return grad_tetens(e₀, T₀, a, T₀ - b, magnus_safe_temperature(svp, T))
 end
