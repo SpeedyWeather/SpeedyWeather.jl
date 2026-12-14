@@ -203,14 +203,20 @@ $(TYPEDFIELDS)"""
     b::NF = 243.5
 end
 
+# The formula is singular at T = T₀ - b (29.65 K); below it the exponent is large and positive
+# and `exp` overflows to Inf (in Float32 already at 0 K). Evaluating at least 1 K above the
+# singularity, where the exponent is ≈ -4285, makes eₛ and its gradient underflow to exactly 0,
+# so the result is unchanged wherever eₛ > 0, continuous and branch-free.
+@inline magnus_safe_temperature(svp::MagnusBolton, T) = max(T, svp.T₀ - svp.b + 1)
+
 @inline function saturation_vapor_pressure(svp::MagnusBolton, T, atmosphere)
     (; e₀, T₀, a, b) = svp
     T = convert_number_format(typeof(T₀), T)
-    return tetens(e₀, T₀, a, T₀ - b, T)
+    return tetens(e₀, T₀, a, T₀ - b, magnus_safe_temperature(svp, T))
 end
 
 @inline function grad(svp::MagnusBolton, T, atmosphere)
     (; e₀, T₀, a, b) = svp
     T = convert_number_format(typeof(T₀), T)
-    return grad_tetens(e₀, T₀, a, T₀ - b, T)
+    return grad_tetens(e₀, T₀, a, T₀ - b, magnus_safe_temperature(svp, T))
 end
