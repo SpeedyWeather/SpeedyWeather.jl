@@ -53,6 +53,21 @@ end
     end
 end
 
+@testset "IFS mixed phase is finite at very low temperatures" begin
+    # The liquid term has zero weight below T_ice but overflowed below b_liquid (32.19 K) in
+    # single precision, and 0 * Inf gave NaN (e.g. a land temperature of 0 K over ocean cells).
+    for NF in (Float32, Float64)
+        atmosphere = EarthAtmosphere(NF)
+        svp = IFSMixedPhase(NF)
+        for T in NF.(vcat(0:0.5:60, [svp.b_liquid], 200:10:350))
+            eₛ = SpeedyWeather.saturation_vapor_pressure(svp, T, atmosphere)
+            @test isfinite(eₛ) && eₛ >= 0
+            @test isfinite(SpeedyWeather.grad(svp, T, atmosphere))
+        end
+        @test SpeedyWeather.saturation_vapor_pressure(svp, zero(NF), atmosphere) == 0
+    end
+end
+
 @testset "Saturation vapor pressure in EarthAtmosphere" begin
     spectral_grid = SpectralGrid(truncation = 16, nlayers = 2)
 
