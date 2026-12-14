@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed `MagnusBolton` saturation vapor pressure overflowing to Inf below its singularity at 29.65 K (e.g. at 0 K in single precision): temperature is clamped to 1 K above the singularity where eₛ underflows to 0, as #1476 did for `IFSMixedPhase` [#1477](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1477)
+- Fixed non-finite saturation vapor pressures at very low temperatures: `MagnusBolton` overflowed to Inf below its singularity at 29.65 K, and `ClausiusClapeyronConstantL` (gradient) and `ClausiusClapeyronLinearL` (value and gradient) gave NaN at 0 K; temperatures are clamped to where eₛ has already underflowed to 0, as #1476 did for `IFSMixedPhase` [#1477](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1477)
 - Fixed `IFSMixedPhase` (the default saturation vapor pressure) returning NaN below 32.19 K in single precision: each phase's Tetens term is evaluated only where it has weight, so the zero-weight liquid term no longer overflows to Inf and gives 0 * Inf = NaN
 - Extended differentiability tests: the Barotropic `dynamics_tendencies!` AD test compares the Float32 AD with finite differences evaluated in Float64 at the same state, as Float32 finite differences were limited by round-off to the size of the tolerance; tolerances of the Barotropic `time_step!` AD tests tightened to ~30x the finite-difference error [#1473](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1473)
 - `SpongeDrag`: Rayleigh sponge at the model top, damping the wind towards zero above `σ_sponge` (default 0.05) with a sin² ramp to `1/time_scale` (default 6 h) at σ = 0, integrated implicitly by default and combined with another drag (default `SpeedLimitDrag`) [#1471](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1471)
