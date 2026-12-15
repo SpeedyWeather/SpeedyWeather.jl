@@ -13,6 +13,7 @@ import SpeedyWeatherInternals.Utils: @maybe_jit
 import SpeedyTransforms: SpectralTransform, ScratchMemory, plan_FFTs, dense_legendre_polynomials,
     dense_fourier_matrices, fourier_band_matrices, _transform_grid!, _transform_spec!
 import SpeedyTransforms: dense_position, dense_lhalf, band_indices     # layouts shared with the other architectures
+import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!, _∇!     # spectral gradients
 
 # Note this code is only used for Reactant. Reactant XLA compiliation includes a lot of optimisations 
 # that e.g. eliminate allocations (and in this case here for example the need for explicit scratch 
@@ -739,6 +740,124 @@ function bands_fourier_inverse(spectra, S::ReactantSpectralTransform)
     positions, signs = band_positions(S)
     pairs = parts[:, positions, :]                              # (even/odd, npoints, K)
     return pairs[1, :, :] .+ reshape(signs, :, 1) .* pairs[2, :, :]
+end
+
+# =====================================================================================
+# SPECTRAL GRADIENTS
+# =====================================================================================
+# The meridional gradients couple every harmonic lm with its neighbours lm-1 and lm+1 (same order m,
+# degree l∓1), which don't exist for the first and the last element. The kernels of the other architectures
+# read them with indices wrapped around (`rem`, see `previous_lm`), which Reactant raises to element-wise
+# gathers, slow on GPUs (clamped indices `max(lm - 1, 1)` can't be raised at all). Here the neighbours are
+# the coefficients shifted by one row with a zero row padded at the end that has no neighbour: slices and a
+# pad, no gathers. Otherwise the same arithmetic as the kernels: their zeroed terms are zero here because
+# the padded row is zero (the lm-1 terms of the first element, the lm+1 terms of the last) or because the
+# coefficient is masked (the rows lmax-1, lmax in `UV_from_vor!`, `UV_from_vordiv!`). Single-layer variables fused
+# into a parent are views with a scalar layer index, written as a view with the range k:k: Reactant writes into
+# the former with a scatter, into the latter with slices.
+
+# rows lm-1 and lm+1 of the (harmonics, columns) matrix `A`, zero above the first and below the last row
+previous_rows(A) = vcat(zero_row(A), A[1:(end - 1), :])
+next_rows(A) = vcat(A[2:end, :], zero_row(A))
+zero_row(A) = fill!(similar(A, 1, size(A, 2)), zero(eltype(A)))
+
+# write the (harmonics, columns) matrix `result` into `data`, scalar indices of a view as ranges (see above)
+function write_gradient!(data, result)
+    target = data isa SubArray ? view(parent(data), map(i -> i isa Integer ? (i:i) : i, data.indices)...) : data
+    target .= reshape(result, size(target))
+    return nothing
+end
+
+# degree l and order m (1-based) of the harmonics: Julia arrays, constants in the traced program
+harmonic_degrees(spectrum::AbstractSpectrum) = [l for m in 1:spectrum.mmax for l in m:spectrum.lmax]
+harmonic_orders(spectrum::AbstractSpectrum) = [m for m in 1:spectrum.mmax for l in m:spectrum.lmax]
+
+# 1 for the harmonics whose term exists, 0 otherwise, as the masks of `_UV_from_vor(div)_kernel!`: no lm+1
+# terms in the last two rows (degrees lmax-1, lmax) and no zonal term in the last row, except for the first
+# element
+function UV_masks(spectrum::AbstractSpectrum, NF)
+    (; lmax) = spectrum
+    l_indices = harmonic_degrees(spectrum)
+    first_element = eachindex(l_indices) .== 1
+    keep_next = NF.(first_element .| (l_indices .< lmax - 1))     # coefficient of the lm+1 terms
+    keep_zonal = NF.(first_element .| (l_indices .< lmax))        # coefficient of the zonal term
+    return keep_next, keep_zonal
+end
+
+function _divergence!(
+        kernel::KernelOP,
+        div::LowerTriangularArray,
+        u::LowerTriangularArray,
+        v::LowerTriangularArray,
+        S::ReactantSpectralTransform;
+        radius = nothing,
+    )
+    @boundscheck SpeedyTransforms.ismatching(S, div) || throw(DimensionMismatch(S, div))
+    # the number format of the transform, `eltype(div)` is traced within compilation
+    inv_radius = isnothing(radius) ? nothing : inv(convert(eltype(S), radius))
+    @maybe_jit S.architecture divergence_reactant!(kernel, div, u, v, S, inv_radius)
+    return div
+end
+
+"""$(TYPEDSIGNATURES)
+Divergence (curl with `u`, `v` swapped) as in `_divergence_kernel!` with array operations, see "SPECTRAL
+GRADIENTS". `kernel` decides curl or divergence, sign and whether to add to `div`."""
+function divergence_reactant!(kernel::KernelOP, div, u, v, S::ReactantSpectralTransform, inv_radius)
+    (; grad_x_vordiv, grad_y_vordiv1, grad_y_vordiv2) = S.gradients
+    D, U, V = as_matrix(div.data), as_matrix(u.data), as_matrix(v.data)
+    # ∂u/∂λ = i·m·u (m = 0 for the first element)
+    ∂u∂λ = (Complex{eltype(S)}(0, 1) .* grad_x_vordiv.data) .* U
+    ∂v∂θ1 = grad_y_vordiv1.data .* previous_rows(V)
+    ∂v∂θ2 = grad_y_vordiv2.data .* next_rows(V)
+    result = kernel.(D, ∂u∂λ, ∂v∂θ1, ∂v∂θ2, Ref(inv_radius))
+    write_gradient!(div.data, vcat(result[1:(end - 1), :], zero_row(result)))  # the last element is zero
+    return div
+end
+
+_UV_from_vor!(U::LowerTriangularArray, V::LowerTriangularArray, vor::LowerTriangularArray, S::ReactantSpectralTransform) =
+    @maybe_jit S.architecture UV_from_vordiv_reactant!(U, V, vor, nothing, S)
+
+_UV_from_vordiv!(U::LowerTriangularArray, V::LowerTriangularArray, vor::LowerTriangularArray, div::LowerTriangularArray, S::ReactantSpectralTransform) =
+    @maybe_jit S.architecture UV_from_vordiv_reactant!(U, V, vor, div, S)
+
+"""$(TYPEDSIGNATURES)
+U, V from vorticity and divergence (`div = nothing`: from vorticity only) as in `_UV_from_vordiv_kernel!` with
+array operations, see "SPECTRAL GRADIENTS"."""
+function UV_from_vordiv_reactant!(U, V, vor, div, S::ReactantSpectralTransform)
+    (; vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2) = S.gradients
+    keep_next, keep_zonal = UV_masks(vor.spectrum, eltype(S))
+    uv1 = vordiv_to_uv1.data
+    uv2 = vordiv_to_uv2.data .* keep_next
+    z = (Complex{eltype(S)}(0, 1) .* vordiv_to_uv_x.data) .* keep_zonal
+
+    ζ = as_matrix(vor.data)
+    ∂ζθ = uv2 .* next_rows(ζ) .- uv1 .* previous_rows(ζ)         # U = -∂/∂lat(Ψ) with ∇⁻²
+    if isnothing(div)
+        write_gradient!(U.data, ∂ζθ)
+        write_gradient!(V.data, z .* ζ)                             # V = ∂/∂λ(Ψ)
+    else
+        D = as_matrix(div.data)
+        ∂Dθ = uv1 .* previous_rows(D) .- uv2 .* next_rows(D)
+        write_gradient!(U.data, z .* D .+ ∂ζθ)                      # = ∂Dλ + ∂ζθ
+        write_gradient!(V.data, z .* ζ .+ ∂Dθ)                      # = ∂ζλ + ∂Dθ
+    end
+    return U, V
+end
+
+_∇!(dpdx::LowerTriangularArray, dpdy::LowerTriangularArray, p::LowerTriangularArray, S::ReactantSpectralTransform) =
+    @maybe_jit S.architecture gradient_reactant!(dpdx, dpdy, p, S)
+
+"""$(TYPEDSIGNATURES)
+Zonal gradient as in `∇!` and meridional gradient as in `dpdy_kernel!` with array operations, see "SPECTRAL
+GRADIENTS"."""
+function gradient_reactant!(dpdx, dpdy, p, S::ReactantSpectralTransform)
+    (; grad_y1, grad_y2) = S.gradients
+    NF = eltype(S)
+    P = as_matrix(p.data)
+    i_m = Complex{NF}.(0, harmonic_orders(p.spectrum) .- 1)        # ∂/∂λ = i·m with the 0-based order m
+    write_gradient!(dpdx.data, i_m .* P)
+    write_gradient!(dpdy.data, grad_y1.data .* previous_rows(P) .+ grad_y2.data .* next_rows(P))
+    return dpdx, dpdy
 end
 
 end

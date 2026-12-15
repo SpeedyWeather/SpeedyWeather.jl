@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Spectral gradients (`curl!`, `divergence!`, `UV_from_vor!`, `UV_from_vordiv!`, `∇!`) on Reactant as array operations: the neighbours lm ± 1 are the coefficients shifted by one with a zero row, instead of kernels whose wrapped-around neighbour indices were raised to element-wise gathers, slow on GPUs
 - Revised transforms on Reactant to be executed in bands to be more efficient both in terms of speed and memory [#1450](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1450)
 - Fixed non-finite saturation vapor pressures at very low temperatures: `MagnusBolton` overflowed to Inf below its singularity at 29.65 K, and `ClausiusClapeyronConstantL` (gradient) and `ClausiusClapeyronLinearL` (value and gradient) gave NaN at 0 K; temperatures are clamped to where eₛ has already underflowed to 0, as #1476 did for `IFSMixedPhase` [#1477](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1477)
 - Fixed `IFSMixedPhase` (the default saturation vapor pressure) returning NaN below 32.19 K in single precision: each phase's Tetens term is evaluated only where it has weight, so the zero-weight liquid term no longer overflows to Inf and gives 0 * Inf = NaN
