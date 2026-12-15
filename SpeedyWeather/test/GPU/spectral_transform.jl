@@ -710,8 +710,9 @@ end
     @testset for Grid in (grid_list..., HEALPixGrid), dft_bands in (1, 3)
         spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
         spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
-        S_cpu = SpectralTransform(spectral_grid_cpu)
-        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0)
+        # the references: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_cpu = SpectralTransform(spectral_grid_cpu; dft_bands = 0, legendre_bands = 0)
+        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid_gpu; dft_bands)
         gpu_arch = S.architecture
 
@@ -720,7 +721,7 @@ end
         @test S.dft_bands isa SpeedyTransforms.FourierBands
         @test length(bands) <= dft_bands
         @test all(W -> architecture(W) isa SpeedyWeather.GPU, matrices)
-        @test architecture(workspace.pairs) isa SpeedyWeather.GPU
+        @test architecture(workspace.quads) isa SpeedyWeather.GPU
         @test isempty(S.rfft_plans_batched) && isempty(S.brfft_plans_batched)
         @test isnothing(S_fft.dft_bands)
 
@@ -731,7 +732,7 @@ end
             coeffs, field = on_architecture(gpu_arch, coeffs_cpu), on_architecture(gpu_arch, field_cpu)
 
             # scratch memory that is read before it is written would show up as NaN
-            scratches = (S.scratch_memory.north, S.scratch_memory.south, workspace.pairs, workspace.orders)
+            scratches = (S.scratch_memory.north, S.scratch_memory.south, workspace.quads, workspace.orders)
             for scratch in scratches
                 fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
             end
@@ -755,7 +756,7 @@ end
     @testset "Fourier stage, accumulating" begin
         spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers)
         spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
-        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0)
+        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid_gpu; dft_bands = 2)
         coeffs = on_architecture(S.architecture, rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, nlayers))
         field_reference = transform(coeffs, S_fft)
@@ -769,24 +770,24 @@ end
         @test on_architecture(cpu_arch, field.data) ≈ 2 * on_architecture(cpu_arch, field_reference.data) rtol = rtol
     end
 
-    # by default a truncated DFT only where it was measured to be faster than FFTs: on CUDA up to T512
+    # by default a truncated DFT up to T1024 on every GPU backend (measured to be faster than FFTs with CUDA)
     @testset "default number of bands" begin
         (; default_dft_bands, default_bands, GPU_DFT_BANDS_MAX_TRUNCATION) = SpeedyTransforms
         gpu_arch = SpeedyWeather.GPU()
-        for truncation in (32, 128, GPU_DFT_BANDS_MAX_TRUNCATION, 1024)
+        for truncation in (32, 128, GPU_DFT_BANDS_MAX_TRUNCATION, 2GPU_DFT_BANDS_MAX_TRUNCATION)
             spectral_grid = SpectralGrid(; truncation, architecture = gpu_arch)
             (; spectrum, grid) = spectral_grid
-            bands = gpu_backend == :CUDA && truncation <= GPU_DFT_BANDS_MAX_TRUNCATION ? default_bands(spectrum) : 0
+            bands = truncation <= GPU_DFT_BANDS_MAX_TRUNCATION ? default_bands(spectrum) : 0
             @test default_dft_bands(gpu_arch, spectrum, grid) == bands
         end
         S = SpectralTransform(SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU))
-        @test isnothing(S.dft_bands) == (gpu_backend != :CUDA)
+        @test S.dft_bands isa SpeedyTransforms.FourierBands
     end
 
     # on views into a larger array, as the variables of a model are views into their fused parent
     @testset "views into a larger array" begin
         spectral_grid = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
-        S_fft = SpectralTransform(spectral_grid; dft_bands = 0)
+        S_fft = SpectralTransform(spectral_grid; dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid; dft_bands = 3)
         layers = (nlayers + 1):(2nlayers)
 
@@ -822,8 +823,9 @@ end
     @testset for Grid in grid_list, legendre_bands in (1, 3)
         spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
         spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
-        S_cpu = SpectralTransform(spectral_grid_cpu)
-        S_kernels = SpectralTransform(spectral_grid_gpu; legendre_bands = 0)
+        # the references: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_cpu = SpectralTransform(spectral_grid_cpu; dft_bands = 0, legendre_bands = 0)
+        S_kernels = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid_gpu; legendre_bands)
         gpu_arch = S.architecture
 
@@ -865,7 +867,7 @@ end
         LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
         spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid)
         spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid, architecture = SpeedyWeather.GPU)
-        S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut)
+        S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut, dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid_gpu; LegendreShortcut, legendre_bands = 3)
         @test !issorted(S_cpu.mmax_truncation)
 
@@ -876,16 +878,16 @@ end
         @test on_architecture(cpu_arch, transform(field, S).data) ≈ transform(field_cpu, S_cpu).data rtol = rtol
     end
 
-    # by default in bands of orders only where they were measured to be faster: on CUDA and Metal from T128 on
+    # by default in bands of orders from T128 on, on every GPU backend (measured to be faster with CUDA and Metal)
     @testset "default number of bands" begin
         (; default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION) = SpeedyTransforms
         gpu_arch = SpeedyWeather.GPU()
         for truncation in (32, GPU_BANDS_MIN_TRUNCATION, 256, 1024)
             spectrum = Spectrum(; truncation, architecture = gpu_arch)
-            bands = gpu_backend in (:CUDA, :Metal) && truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
+            bands = truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
             @test default_legendre_bands(gpu_arch, spectrum) == bands
         end
-        @test default_legendre_bands(gpu_arch, Spectrum(; truncation = 256, architecture = gpu_arch)) in (0, 4)
+        @test default_legendre_bands(gpu_arch, Spectrum(; truncation = 256, architecture = gpu_arch)) == 4
         S = SpectralTransform(SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU))
         @test isnothing(S.legendre_bands)       # at T32
     end
@@ -893,7 +895,7 @@ end
     # on views into a larger array, as the variables of a model are views into their fused parent
     @testset "views into a larger array" begin
         spectral_grid = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
-        S_kernels = SpectralTransform(spectral_grid; legendre_bands = 0)
+        S_kernels = SpectralTransform(spectral_grid; dft_bands = 0, legendre_bands = 0)
         S = SpectralTransform(spectral_grid; legendre_bands = 3)
         layers = (nlayers + 1):(2nlayers)
 

@@ -448,12 +448,21 @@ end
         @test default_bands(Spectrum(; truncation)) == bands
     end
     @test default_bands(Spectrum(truncation = last(DEFAULT_BANDS).first + 1)) == DEFAULT_BANDS_ABOVE
+
+    # the GPU backends use these numbers of bands by default up to a truncation, FFTs above (the methods of
+    # `default_dft_bands` for them are in their extensions, tested in SpeedyWeather/test/GPU)
+    (; gpu_dft_bands, GPU_DFT_BANDS_MAX_TRUNCATION) = SpeedyTransforms
+    @test gpu_dft_bands(spectrum, S.grid) == default_bands(spectrum) == 1
+    highest = Spectrum(truncation = GPU_DFT_BANDS_MAX_TRUNCATION)
+    @test gpu_dft_bands(highest, S.grid) == default_bands(highest) > 1
+    @test gpu_dft_bands(Spectrum(truncation = GPU_DFT_BANDS_MAX_TRUNCATION + 1), S.grid) == 0
 end
 
 # The Fourier transform as truncated DFT in bands of consecutive latitude rings, one batched matrix product
-# per band and direction in place of the FFTs of the rings (fourier_bands.jl). The bands and their matrices
-# are shared by all architectures, the kernels around the products run on the CPU here; on GPUs they are
-# tested in SpeedyWeather/test/GPU, the traced array operations of Reactant in SpeedyWeather/test/reactant.
+# per band and direction in place of the FFTs of the rings (fourier_bands.jl), with the four-point symmetry of
+# the rings. The bands and their matrices are shared by all architectures, the kernels around the products run
+# on the CPU here; on GPUs they are tested in SpeedyWeather/test/GPU, the traced array operations of Reactant
+# in SpeedyWeather/test/reactant.
 @testset "Fourier transform as truncated DFT in bands of rings" begin
     truncation = 21
     spectrum = Spectrum(; truncation)
@@ -465,7 +474,8 @@ end
         nlayers = 2
         S = SpectralTransform(spectrum, grid; dft_bands = 4, nlayers)
         (; bands, matrices, workspace) = S.dft_bands
-        (; pairs, orders, pair_rows, order_rows, rotation, ring_layout) = workspace
+        (; quads, orders, quad_rows, order_rows, rotation, ring_layout) = workspace
+        @test SpeedyTransforms.has_symmetric_rings(grid)
         norders = min.(S.mmax_truncation .+ 1, S.nlons .÷ 2 .+ 1)       # orders the Legendre transform keeps
         @test norders == SpeedyTransforms.ring_orders(S.nlons, S.mmax_truncation)
 
@@ -473,25 +483,41 @@ end
         @test reduce(vcat, [collect(band.rings) for band in bands]) == 1:nlat_half
         @test all(band -> band.npairs == maximum(S.nlons[band.rings]) ÷ 2, bands)
         @test all(band -> band.N_orders == maximum(norders[band.rings]), bands)
-        @test [length(W) for W in matrices] == [band.N_orders * band.npairs * length(band.rings) * 2 for band in bands]
-        # cosines and sines of the angles of the pairs from the axis of symmetry of a ring, zero beyond its
-        # pairs and orders: on the first ring of the last band
+        # per band the orders of a parity times the quads of points of its longest ring, for all its rings
+        # and the four parts of the symmetry
+        matrix_sizes = [SpeedyTransforms.band_matrix_size(band) for band in bands]
+        @test matrix_sizes == [(cld(band.N_orders, 2), band.npairs ÷ 2, 4length(band.rings)) for band in bands]
+        # one matrix per ring, or one for all rings of a band that have the same points and orders: all rings
+        # of a full grid
+        alike = [allequal(S.nlons[band.rings]) && allequal(norders[band.rings]) for band in bands]
+        nmatrices = [length(W) ÷ (nrows * nquads * 4) for (W, (nrows, nquads, _)) in zip(matrices, matrix_sizes)]
+        @test nmatrices == [alike[b] ? 1 : length(bands[b].rings) for b in eachindex(bands)]
+        Grid == FullGaussianGrid && @test nmatrices == [1]
+        Grid == OctahedralGaussianGrid && @test nmatrices == length.(getfield.(bands, :rings))
+        @test SpeedyTransforms.shares_ring_matrices(S.architecture)
+        # cosines and sines of the angles of the quads from the axis of symmetry of a ring, the even and the
+        # odd orders apart, zero beyond its quads and orders: on the first ring of the last band
         band = last(bands)
-        W = reshape(last(matrices), band.N_orders, band.npairs, length(band.rings), 2)
+        nrows, nquads, _ = last(matrix_sizes)
+        W = reshape(last(matrices), nrows, nquads, last(nmatrices), 4)
         j = first(band.rings)
         n = S.nlons[j]
-        @test W[1:norders[j], 1:(n ÷ 2), 1, 1] ≈ [cospi((m - 1) * (2p - n - 1) / n) for m in 1:norders[j], p in 1:(n ÷ 2)]
-        @test W[1:norders[j], 1:(n ÷ 2), 1, 2] ≈ [sinpi((m - 1) * (2p - n - 1) / n) for m in 1:norders[j], p in 1:(n ÷ 2)]
-        @test all(iszero, W[(norders[j] + 1):end, :, 1, :]) && all(iszero, W[:, (n ÷ 2 + 1):end, 1, :])
+        even, odd = 0:2:(norders[j] - 1), 1:2:(norders[j] - 1)          # orders, 0-based
+        @test W[eachindex(even), 1:(n ÷ 4), 1, 1] ≈ [cospi(m * (2q - n - 1) / n) for m in even, q in 1:(n ÷ 4)]
+        @test W[eachindex(odd), 1:(n ÷ 4), 1, 2] ≈ [cospi(m * (2q - n - 1) / n) for m in odd, q in 1:(n ÷ 4)]
+        @test W[eachindex(even), 1:(n ÷ 4), 1, 3] ≈ [sinpi(m * (2q - n - 1) / n) for m in even, q in 1:(n ÷ 4)]
+        @test W[eachindex(odd), 1:(n ÷ 4), 1, 4] ≈ [sinpi(m * (2q - n - 1) / n) for m in odd, q in 1:(n ÷ 4)]
+        @test all(iszero, W[(length(even) + 1):end, :, 1, [1, 3]]) && all(iszero, W[(length(odd) + 1):end, :, 1, [2, 4]])
+        @test all(iszero, W[:, (n ÷ 4 + 1):end, 1, :])
         # consecutive bands of the same size are merged: one band for a full grid
         Grid == OctahedralGaussianGrid && @test length(bands) == 4
         Grid == FullGaussianGrid && @test length(bands) == 1
         @test length(bands) <= 4
 
-        # one row of the index tables per pair of points and per order of a ring, the rest is padding
-        @test size(pair_rows, 1) == sum(band -> band.npairs * length(band.rings), bands)
-        @test size(order_rows, 1) == length(rotation) == sum(band -> band.N_orders * length(band.rings), bands)
-        @test count(row -> 2row[2] <= S.nlons[row[1]], eachrow(pair_rows)) == sum(S.nlons) ÷ 2
+        # one row of the index tables per quad of points and per order of a ring, the rest is padding
+        @test size(quad_rows, 1) == sum(nquads * length(band.rings) for ((_, nquads, _), band) in zip(matrix_sizes, bands))
+        @test size(order_rows, 1) == length(rotation) == sum(2nrows * length(band.rings) for ((nrows, _, _), band) in zip(matrix_sizes, bands))
+        @test count(row -> 4row[2] <= S.nlons[row[1]], eachrow(quad_rows)) == sum(S.nlons) ÷ 4
         @test count(row -> row[2] <= norders[row[1]], eachrow(order_rows)) == sum(norders)
         @test all(abs.(rotation) .≈ [row[2] <= norders[row[1]] for row in eachrow(order_rows)])
         # the ring on the Equator of an odd number of rings is its own southern ring
@@ -499,7 +525,7 @@ end
         @test all(>=(0), ring_layout[1:(nlat_half - 1), 4])
         # scratch memory of the products for the northern and southern rings of all layers
         @test workspace.nlayers == nlayers
-        @test length(pairs) == 2nlayers * 2size(pair_rows, 1)
+        @test length(quads) == 2nlayers * 4size(quad_rows, 1)
         @test length(orders) == 2nlayers * 2size(order_rows, 1)
 
         n = length(bands)
@@ -521,10 +547,14 @@ end
     @test SpeedyTransforms.ring_rotation(3, 8) ≈ cispi(-3 * 7 / 8)
     @test SpeedyTransforms.ring_rotation(4, 8) == im            # exp(-3.5πi), exact for the Nyquist order
 
-    # the east-west symmetry needs an even number of longitudes on every ring
-    @test_throws ArgumentError SpeedyTransforms.fourier_band_matrices(
-        SpeedyTransforms.CPU(), Float32, 1, [3, 5], [1, 2]; nlayers = 1, rings = [1:3, 4:8, 9:13, 14:16], nlat = 4,
-    )
+    # the four-point symmetry needs a multiple of four longitudes on every ring
+    for nlons in ([3, 5], [6, 10])
+        rings = [range(1 + sum(nlons[1:(j - 1)]); length = nlons[j]) for j in eachindex(nlons)]
+        @test_throws ArgumentError SpeedyTransforms.fourier_band_matrices(
+            SpeedyTransforms.CPU(), Float32, 1, nlons, [1, 2]; nlayers = 1, rings = [rings; rings], nlat = 4,
+        )
+    end
+    @test SpeedyTransforms.has_symmetric_rings(FullGaussianGrid(4))
 
     # the same as with FFTs: the Fourier stage on the orders the Legendre transform reads, and the whole
     # transform; also on grids with a ring on the Equator (HEALPix, Clenshaw-Curtis) and for fewer layers
@@ -536,20 +566,21 @@ end
         grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
         nlayers = 3
         rtol = 100 * eps(NF)
-        S_reference = SpectralTransform(spectrum, grid; NF, nlayers)
-        @test isnothing(S_reference.dft_bands)
+        # the reference: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_reference = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 0, legendre_bands = 0)
+        @test isnothing(S_reference.dft_bands) && isnothing(S_reference.legendre_bands)
 
         for (dft_bands, legendre_bands) in ((1, 0), (3, 2), (1000, 0))
             S = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands, legendre_bands)
-            (; pairs, orders) = S.dft_bands.workspace
+            (; quads, orders) = S.dft_bands.workspace
 
             for K in (nlayers, nlayers - 1)
                 coeffs = rand(Complex{NF}, spectrum, K)
                 # scratch memory of the products that is read before it is written would show up as NaN
-                fill!(pairs, NaN), fill!(orders, NaN)
+                fill!(quads, NaN), fill!(orders, NaN)
                 @test transform(coeffs, S) ≈ transform(coeffs, S_reference) rtol = rtol
                 field = rand(NF, grid, K)
-                fill!(pairs, NaN), fill!(orders, NaN)
+                fill!(quads, NaN), fill!(orders, NaN)
                 @test transform(field, S) ≈ transform(field, S_reference) rtol = rtol
             end
 
@@ -595,7 +626,7 @@ end
         # depend on the cosine of latitude): the matrix of a band is zero where a ring doesn't have an order
         if Grid == HEALPixGrid
             LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
-            S_shortcut_reference = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut)
+            S_shortcut_reference = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut, dft_bands = 0, legendre_bands = 0)
             S_shortcut = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut, dft_bands = 3)
             @test !issorted(S_shortcut.mmax_truncation)
             coeffs, field = rand(Complex{NF}, spectrum, nlayers), rand(NF, grid, nlayers)
@@ -656,7 +687,8 @@ end
         grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
         nlayers = 3
         rtol = 100 * eps(NF)
-        S_reference = SpectralTransform(spectrum, grid; NF, nlayers)
+        # the reference: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_reference = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 0, legendre_bands = 0)
 
         for legendre_bands in (1, 3, 1000)
             S = SpectralTransform(spectrum, grid; NF, nlayers, legendre_bands)
@@ -684,7 +716,7 @@ end
         # depend on the cosine of latitude): the matrix of a band is zero where a ring doesn't have an order
         if Grid == HEALPixGrid
             LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
-            S_shortcut_reference = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut)
+            S_shortcut_reference = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut, dft_bands = 0, legendre_bands = 0)
             S_shortcut = SpectralTransform(spectrum, grid; NF, nlayers, LegendreShortcut, legendre_bands = 3)
             @test !issorted(S_shortcut.mmax_truncation)
             coeffs, field = rand(Complex{NF}, spectrum, nlayers), rand(NF, grid, nlayers)

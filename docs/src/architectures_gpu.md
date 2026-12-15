@@ -32,8 +32,8 @@ run!(simulation, period=Day(10))
 
 ## GPU Graphs
 
-On GPU, the batched Fourier transform with FFTs (part of the spectral transform; `dft_bands = 0`, see the
-previous section for when that is the default) can be accelerated with
+On GPU, the batched Fourier transform with FFTs (part of the spectral transform; `dft_bands = 0`, see
+[Truncated discrete Fourier transform](@ref truncated_dft) for when that is the default) can be accelerated with
 GPU graphs (CUDA graphs / HIP graphs). With reduced ring grids used, rings / latitudes have different
 numbers of grid points per latitude. 
 This means that the Fourier transform can't be computed as just one large batched FFT. 
@@ -88,10 +88,9 @@ at 65 instead of 49 and at 11 instead of 5.7 (all with FFTs as the Fourier trans
 
 As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
 
-- On **CUDA** and **Metal** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16
-  above).
-- On **AMDGPU** the bands are implemented but have not been measured, so the kernels without bands stay the
-  default. Pass `legendre_bands` to try them.
+- On **CUDA**, **Metal** and **AMDGPU** the bands are the default from T128 on (1 band at T128, 4 up to
+  T512, 16 above). They were measured with CUDA and Metal; AMDGPU uses the same numbers, not measured there
+  yet.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands
@@ -167,7 +166,7 @@ the rest of the time step:
 - The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
   Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
   similar length (see [Truncated discrete Fourier transform](@ref truncated_dft)). Its matrices need
-  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.0 GB at T1024
+  memory that grows with the cube of the truncation: 44 MB at T256, 342 MB at T512 and 2.2 GB at T1024
   in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
   on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
   into many separately launched kernels, one FFT per latitude on a reduced grid.

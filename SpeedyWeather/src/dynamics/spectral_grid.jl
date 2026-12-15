@@ -347,7 +347,7 @@ max_transform_batch(nlayers::Integer) = 9 * nlayers + 1
 
 """$(TYPEDSIGNATURES)
 Chooses the transform of a model: the `SpectralTransform` at every resolution and on every architecture.
-Until its Fourier transform became a truncated DFT with CUDA (`SpeedyTransforms.default_dft_bands`, as it
+Until its Fourier transform became a truncated DFT on GPUs (`SpeedyTransforms.default_dft_bands`, as it
 always was on Reactant) this was the `MatrixSpectralTransform` on GPUs up to T100. On an Nvidia H100 with CUDA
 a time step of the `PrimitiveWetModel` with 8 layers now takes as long with the `SpectralTransform` as with
 the matrix transform at T32 and T43 (1 to 2% longer) and less from T64 on (1.2 times at T64, 7 times at T128),

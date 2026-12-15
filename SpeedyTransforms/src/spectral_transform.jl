@@ -122,7 +122,7 @@ struct SpectralTransform{
     # (backend-dependent, see below) rather than a flat `true`/`false`.
     gpu_graphs::Bool
 
-    # TRUNCATED DFT IN BANDS OF LATITUDE RINGS with the east-west symmetry of the rings, one batched matrix
+    # TRUNCATED DFT IN BANDS OF LATITUDE RINGS with the four-point symmetry of the rings, one batched matrix
     # product per band and direction in place of the FFTs of the rings, see `default_dft_bands` and
     # fourier_bands.jl: a `FourierBands` with the matrices per band and, for the kernels of the architectures
     # other than Reactant, their index tables and scratch memory (on Reactant its rotations). `nothing` with
@@ -171,9 +171,10 @@ const DEFAULT_BANDS = (128 => 1, 512 => 4)
 const DEFAULT_BANDS_ABOVE = 16
 
 """Highest spectral truncation (1-based `mmax`) up to which the Fourier transform is a truncated DFT in bands
-of latitude rings by default on GPU backends that have it as default, see [`default_dft_bands`](@ref). Its
-matrices grow with the cube of the truncation (0.7 GB at T512 in Float32), above FFTs are the default."""
-const GPU_DFT_BANDS_MAX_TRUNCATION = 512
+of latitude rings by default on the GPU backends, see [`default_dft_bands`](@ref). Its
+matrices grow with the cube of the truncation (2.2 GB at T1024 in Float32) and it was not measured above;
+there FFTs are the default."""
+const GPU_DFT_BANDS_MAX_TRUNCATION = 1024
 
 """Lowest spectral truncation (1-based `mmax`) from which the Legendre transform is in bands of orders by
 default on GPU backends that have them as default, see [`default_legendre_bands`](@ref). Below, the three
@@ -193,36 +194,45 @@ end
 
 """$(TYPEDSIGNATURES)
 Default value for the `dft_bands` keyword of [`SpectralTransform`](@ref): the number of bands of latitude
-rings of the Fourier transform as truncated DFT with the east-west symmetry of the rings, one batched matrix
+rings of the Fourier transform as truncated DFT with the four-point symmetry of the rings, one batched matrix
 product per band and direction; 0 for FFTs (on Reactant, where the Fourier transform always is a truncated
 DFT: with all rings padded to the longest). On Reactant the more bands the higher the truncation (see
-[`DEFAULT_BANDS`](@ref)) if all rings have an even number of longitudes (as the symmetry needs), otherwise 0.
-On the CPU 0, and on GPU backends unless their extension has a method. As for
+[`DEFAULT_BANDS`](@ref)) if all rings have a multiple of four longitudes (as the symmetry needs), otherwise 0.
+On the GPU backends (CUDA, Metal, AMDGPU; a method in their extension) the same number of bands up to
+[`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) and FFTs above, see [`gpu_dft_bands`](@ref). On the CPU 0. As for
 [`default_legendre_bands`](@ref) the method for an architecture dispatches on its device. Passing `dft_bands`
 to `SpectralTransform` overrides this."""
 default_dft_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum, grid::AbstractGrid) =
     default_dft_bands(device(architecture), spectrum, grid)
-default_dft_bands(backend, spectrum::AbstractSpectrum, grid::AbstractGrid) = 0    # fallback: the CPU, backends not measured
-default_dft_bands(::ReactantDevice, spectrum::AbstractSpectrum, grid::AbstractGrid) =
-    has_even_rings(grid) ? default_bands(spectrum) : 0
+default_dft_bands(backend, spectrum::AbstractSpectrum, grid::AbstractGrid) = 0    # fallback: the CPU, other backends
 
 """$(TYPEDSIGNATURES)
-Do all latitude rings of `grid` have an even number of longitudes, as the east-west symmetry of the truncated
-DFT in bands of rings needs?"""
-has_even_rings(grid::AbstractGrid) = all(j -> iseven(RingGrids.get_nlon_per_ring(grid, j)), 1:grid.nlat_half)
+The default number of bands of the truncated DFT on the GPU backends, the same on all of them: that of
+[`DEFAULT_BANDS`](@ref) for the truncation of `spectrum` up to [`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) if all
+rings of `grid` have a multiple of four longitudes, otherwise 0 (FFTs). Measured with CUDA on an Nvidia H100;
+with Metal and AMDGPU the same number is used without a measurement there."""
+gpu_dft_bands(spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    spectrum.mmax <= GPU_DFT_BANDS_MAX_TRUNCATION && has_symmetric_rings(grid) ? default_bands(spectrum) : 0
+default_dft_bands(::ReactantDevice, spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    has_symmetric_rings(grid) ? default_bands(spectrum) : 0
+
+"""$(TYPEDSIGNATURES)
+Do all latitude rings of `grid` have a multiple of four longitudes, as the four-point symmetry of the truncated
+DFT in bands of rings needs? All grids of RingGrids have."""
+has_symmetric_rings(grid::AbstractGrid) = all(j -> RingGrids.get_nlon_per_ring(grid, j) % 4 == 0, 1:grid.nlat_half)
 
 """$(TYPEDSIGNATURES)
 Default value for the `legendre_bands` keyword of [`SpectralTransform`](@ref): the number of bands of
 orders of the Legendre transform as batched matrix products, 0 for the Legendre transform without bands.
-On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on Nvidia GPUs
-(CUDA) and Apple GPUs (Metal) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on. Otherwise 0: loops on the CPU,
-one kernel per direction on GPUs at low resolution and on GPU backends where the bands have not been
-measured (AMDGPU). As for
+On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on the GPU
+backends (CUDA, Metal, AMDGPU) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on; measured with CUDA and Metal, with
+AMDGPU the same numbers without a measurement there. Otherwise 0: loops on the CPU, one kernel per direction
+on GPUs at low resolution. As for
 [`default_gpu_graphs`](@ref) the method for an architecture dispatches on its device, and the extension of
 a backend adds its method. Passing `legendre_bands` to `SpectralTransform` overrides this."""
 default_legendre_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum) =
     default_legendre_bands(device(architecture), spectrum)
-default_legendre_bands(backend, spectrum::AbstractSpectrum) = 0     # fallback: the CPU, backends not measured
+default_legendre_bands(backend, spectrum::AbstractSpectrum) = 0     # fallback: the CPU, other backends
 default_legendre_bands(::ReactantDevice, spectrum::AbstractSpectrum) = default_bands(spectrum)
 
 """

@@ -3,15 +3,24 @@
 #
 # Only the orders m < mmax of a ring are needed (and of those only the ones the Legendre shortcut keeps), far
 # fewer than an FFT returns on the long rings. The Fourier transform of a ring is then a truncated discrete
-# Fourier transform (DFT), a small dense matrix. Two properties of the rings make the matrices small:
+# Fourier transform (DFT), a small dense matrix. Three properties of the rings make the matrices small:
 #
 #  - East-west symmetry. The longitudes of a ring are symmetric about an axis, λ = c ± μ for the points p and
 #    n + 1 - p of a ring with n points. The sum and the difference of the two points of a pair only need
 #    cosines and sines, respectively, so that a ring has two matrices (orders × n/2) instead of one of
 #    (2 orders × n): half the size. Needs an even number of points on every ring.
+#  - Four-point symmetry. A ring is also symmetric about the axis a quarter of the ring further: half a ring
+#    from the pair at c ± μ is the pair at c ± (μ + π), whose cosines and sines are those at μ times (-1)^m.
+#    The four points of such a quad combine into two sums and two differences, one of each for the even and
+#    for the odd orders, so that a ring has four matrices (orders/2 × n/4): half the size again and half the
+#    arithmetic. Needs a multiple of four points on every ring (all grids of RingGrids have that).
 #  - Bands. A short ring near the poles has fewer points and fewer orders. The rings are grouped into
 #    `dft_bands` bands of consecutive rings, each padded only to its own longest ring and highest order, one
-#    batched matrix product per band and direction (batched over the rings and cosines/sines).
+#    batched matrix product per band and direction (batched over the rings and the parts of the symmetry).
+#    If all rings of a band have the same number of points and of orders (all rings of a full grid) they
+#    have the same matrix. It is then stored once, with the rings as the columns of the operand of the one
+#    product of the band instead of as its batch with a copy of the matrix per ring (`shares_ring_matrices`,
+#    on all architectures but Reactant).
 #
 # With the points p = 1..n of a ring at 2π(p - 1)/n from its first point, the axis of symmetry at
 # c = π(n - 1)/n and μ_p = π(2p - n - 1)/n, so that the points p and p' = n + 1 - p are at c ± μ_p:
@@ -23,28 +32,39 @@
 #
 # w_m = 2 is the other half of the spectrum, w_m = 1 for the mean and the Nyquist order (whose imaginary
 # parts don't enter, as in `brfft`: sin(mμ_p) = 0 for m = 0, cos(mμ_p) = 0 and exp(imc) = ±i for m = n/2).
-# Both directions use the same matrix of a band, W (order, pair, ring, cosines/sines) with cos(mμ_p) and
-# sin(mμ_p), zero where a ring doesn't have a pair or an order (on Reactant a second copy with the first two
-# dimensions swapped for the second direction, see its `fourier_bands_workspace`):
 #
-#   grid → spectral:  A, B[order, ring]  = Σ_pair  W[order, pair, ring, cosines/sines] (x_p ± x_p')[pair, ring]
-#   spectral → grid:  E, O[pair, ring]   = Σ_order W[order, pair, ring, cosines/sines] (Re, Im G)[order, ring]
+# With the four-point symmetry the sums over the pairs p ≤ n/2 become sums over the quads q ≤ n/4, of the
+# points x₁ = x_q and x₂ = x_{n + 1 - q} at c ± μ_q and x₃ = x_{n/2 + 1 - q} and x₄ = x_{n/2 + q} at
+# c ∓ (μ_q + π), with E⁰, O⁰ the sums of E, O over the even orders and E¹, O¹ over the odd orders:
+#
+#   grid → spectral:  A_m = Σ_q ((x₁ + x₂) + (-1)^m (x₃ + x₄)) cos(mμ_q)
+#                     B_m = Σ_q ((x₁ - x₂) - (-1)^m (x₃ - x₄)) sin(mμ_q)
+#   spectral → grid:  x₁ = (E⁰ + E¹) - (O⁰ + O¹),    x₂ = (E⁰ + E¹) + (O⁰ + O¹)
+#                     x₃ = (E⁰ - E¹) + (O⁰ - O¹),    x₄ = (E⁰ - E¹) - (O⁰ - O¹)
+#
+# Both directions use the same matrix of a band, W (row, quad, ring, part) with cos(mμ_q) and sin(mμ_q), zero
+# where a ring doesn't have a quad or an order. Its rows are the orders of a parity (order m in row
+# m ÷ 2 + 1), its four parts the cosines of the even orders, the cosines of the odd orders, the sines of the
+# even orders and the sines of the odd orders:
+#
+#   grid → spectral:  A, B[row, ring]   = Σ_quad W[row, quad, ring, part] (sums, differences)[quad, ring]
+#   spectral → grid:  E, O[quad, ring]  = Σ_row  W[row, quad, ring, part] (Re, Im G)[row, ring]
 #
 # SHARED BY ALL ARCHITECTURES (the first part of this file): the bands (`ring_bands`), their matrices
 # (`fourier_band_matrices`), the rotations exp(-imc) (`ring_rotation`) and the `FourierBands` that hold them.
-# The batch dimensions (ring, cosines/sines) are the last of a matrix: XLA wants them there, and a strided
-# batched product of BLAS takes them as its one batch dimension.
+# The batch dimensions (ring, part) are the last of a matrix: XLA wants them there, and a strided batched
+# product of BLAS takes them as its one batch dimension.
 #
 # EXECUTED PER ARCHITECTURE:
 #  - Reactant (SpeedyTransformsReactantExt): traced array operations and `dot_general`, fused by XLA with
 #    the Legendre transform they exchange real arrays with. The only Fourier transform there. The solid
 #    angles and the longitude offsets of the rings are folded into its rotations.
 #  - KernelAbstractions (the second part of this file, GPU architectures and, for tests, the CPU): kernels
-#    in place around `NNlib.batched_mul!`, which is the batched product of cuBLAS, rocBLAS or MPSGraph. They
-#    replace the FFTs of the rings and compute what those compute, between the grid points and the complex
-#    scratch memory of the Legendre transform: `rfft` and `brfft` of every ring from its first point. Solid
-#    angles and longitude offsets stay in the Legendre transform, which doesn't know which of the two it
-#    exchanges the scratch memory with.
+#    in place around `NNlib.batched_mul!`, which is the batched product of cuBLAS, rocBLAS or MPSGraph.
+#    They replace the FFTs of the rings and compute what those compute, between the grid points and the
+#    complex scratch memory of the Legendre transform: `rfft` and `brfft` of every ring from its first
+#    point. Solid angles and longitude offsets stay in the Legendre transform, which doesn't know which of
+#    the two it exchanges the scratch memory with.
 # =====================================================================================
 
 """A band of consecutive latitude rings of the truncated DFT, see [`ring_bands`](@ref)."""
@@ -88,6 +108,30 @@ axis of the east-west symmetry of the ring from its first point, in Float64. The
 in integers."""
 ring_rotation(m::Integer, nlon::Integer) = conj(cispi(mod(m * (nlon - 1), 2nlon) / nlon))
 
+"""$(TYPEDSIGNATURES)
+Do the rings of a band of the truncated DFT share one matrix on `architecture` when their matrices are the
+same?
+
+The DFT matrix of a ring only depends on its number of points and of orders. If all rings of a band have the
+same of both, as all rings of a full grid do, they all have the same matrix W. The product of a band is
+batched over its rings, W₁ * x₁, W₂ * x₂, ..., with a matrix per ring. Where the rings share the matrix, W is
+stored once instead and the rings are the columns of its operand, W * [x₁ x₂ ...]: still one product per
+band, with the same result. It takes the memory of one matrix instead of one per ring (1.6 MB instead of
+1.2 GB for a full Gaussian grid at T512) and is faster (the products 1.3 to 2.9 times from T64 to T512 on an
+Nvidia A40).
+
+`true` on every architecture but Reactant, whose product of a band is always batched over the rings, with a
+copy of the matrix per ring."""
+shares_ring_matrices(architecture::AbstractArchitecture) = shares_ring_matrices(device(architecture))
+shares_ring_matrices(backend) = true
+shares_ring_matrices(::ReactantDevice) = false
+
+"""$(TYPEDSIGNATURES)
+Size of the matrix W (row, quad, ring × part) of a band of the truncated DFT: the rows are the orders of a
+parity, the quads those of the points of its longest ring, and every ring has the four parts of the
+symmetry."""
+band_matrix_size(band::RingBand) = (cld(band.N_orders, 2), band.npairs ÷ 2, 4 * length(band.rings))
+
 """Fourier transform as truncated DFT in bands of latitude rings, the value of the field `dft_bands` of a
 [`SpectralTransform`](@ref) with `dft_bands > 0`, see the comment at the top of `src/fourier_bands.jl`.
 Fields are
@@ -96,7 +140,7 @@ struct FourierBands{MatricesType, WorkspaceType}
     "Bands of consecutive latitude rings, see [`ring_bands`](@ref)"
     bands::Vector{RingBand}
 
-    "Per band its matrix of cosines and sines W (order, pair, ring, cosines/sines), flattened (a vector of them, a tuple on Reactant)"
+    "Per band its matrix of cosines and sines W (order of a parity, quad, ring, part), flattened (a vector of them, a tuple on Reactant); of one ring only if all rings of the band have the same matrix and share it, see [`shares_ring_matrices`](@ref)"
     matrices::MatricesType
 
     "What the transform needs beyond the matrices on its architecture, see [`fourier_bands_workspace`](@ref)"
@@ -104,13 +148,16 @@ struct FourierBands{MatricesType, WorkspaceType}
 end
 
 """$(TYPEDSIGNATURES)
-Matrices of the Fourier transform as truncated DFT in `dft_bands` bands of latitude rings with the east-west
+Matrices of the Fourier transform as truncated DFT in `dft_bands` bands of latitude rings with the four-point
 symmetry of the rings, for any architecture: the bands of [`ring_bands`](@ref) and per band the matrix W
-(order, pair, ring, cosines/sines) of cos(mμ_p) and sin(mμ_p), flattened, zero where a ring doesn't have a
-pair or an order. `nlons` are the numbers of longitudes of the rings of a hemisphere and `mmax_truncation` the
-highest order (0-based) the Legendre transform keeps on a ring; only those orders are transformed. The phases
-are computed in Float64 with the argument reduced exactly in integers. `workspace` is what the transform needs
-beyond the matrices on `architecture`, see [`fourier_bands_workspace`](@ref)."""
+(row, quad, ring, part) of cos(mμ) and sin(mμ), flattened, zero where a ring doesn't have a quad of points or
+an order. The rows are the orders of a parity and the parts the cosines of the even and of the odd orders,
+then the sines of the even and of the odd orders. `nlons` are the numbers of longitudes of the
+rings of a hemisphere and `mmax_truncation` the highest order (0-based) the Legendre transform keeps on a
+ring; only those orders are transformed. The phases are computed in Float64 with the argument reduced exactly
+in integers. A band whose rings all have the same number of points and of orders holds the matrix of one ring
+only where the architecture shares it ([`shares_ring_matrices`](@ref)). `workspace` is what the transform
+needs beyond the matrices on `architecture`, see [`fourier_bands_workspace`](@ref)."""
 function fourier_band_matrices(
         architecture::AbstractArchitecture,
         ::Type{NF},
@@ -119,56 +166,66 @@ function fourier_band_matrices(
         mmax_truncation::AbstractVector{<:Integer};
         workspace_kwargs...
     ) where {NF}
-    all(iseven, nlons) || throw(ArgumentError("dft_bands > 0 needs an even number of longitudes on every latitude ring."))
+    all(nlon -> nlon % 4 == 0, nlons) ||
+        throw(ArgumentError("dft_bands > 0 needs a multiple of four longitudes on every latitude ring."))
     norders = ring_orders(nlons, mmax_truncation)
     bands = ring_bands(nlons, norders, dft_bands)
-    host_matrices = map(bands) do (; rings, npairs, N_orders)
-        W = zeros(NF, N_orders, npairs, length(rings), 2)
-        for (jb, j) in enumerate(rings)
+    # one matrix for all rings of a band that have the same points and orders, otherwise one per ring
+    rings_alike(band) = all(j -> (nlons[j], norders[j]) == (nlons[first(band.rings)], norders[first(band.rings)]), band.rings)
+    nmatrices = [shares_ring_matrices(architecture) && rings_alike(band) ? 1 : length(band.rings) for band in bands]
+    host_matrices = map(bands, nmatrices) do band, nmatrix
+        nrows, nquads, _ = band_matrix_size(band)
+        W = zeros(NF, nrows, nquads, nmatrix, 4)
+        for (jb, j) in enumerate(band.rings[1:nmatrix])
             n = nlons[j]
-            for m in 0:(norders[j] - 1), p in 1:(n ÷ 2)
-                phase = cispi(mod(m * (2p - n - 1), 2n) / n)    # exp(imμ_p), μ_p = π (2p - n - 1) / n
-                W[m + 1, p, jb, 1], W[m + 1, p, jb, 2] = real(phase), imag(phase)
+            for m in 0:(norders[j] - 1), q in 1:(n ÷ 4)
+                phase = cispi(mod(m * (2q - n - 1), 2n) / n)    # exp(imμ_q), μ_q = π (2q - n - 1) / n
+                row, parity = m ÷ 2 + 1, m % 2                  # even and odd orders apart
+                W[row, q, jb, 1 + parity], W[row, q, jb, 3 + parity] = real(phase), imag(phase)
             end
         end
         W
     end
     matrices = [on_architecture(architecture, vec(W)) for W in host_matrices]
-    workspace = fourier_bands_workspace(architecture, NF, bands, nlons, norders; host_matrices, workspace_kwargs...)
+    workspace = fourier_bands_workspace(architecture, NF, bands, nlons, norders; workspace_kwargs...)
     return FourierBands(bands, band_container(architecture, matrices), workspace)
 end
 
 # =====================================================================================
 # TRUNCATED DFT IN BANDS OF LATITUDE RINGS WITH KERNELS AND `NNlib.batched_mul!`
 #
-# Three steps per direction, the kernels each one launch for all bands:
+# With the four-point symmetry. Three steps per direction, the kernels each one launch for all bands:
 #
-#   grid → spectral:  1. `pair_points_kernel!`: sums and differences of the pairs of points into X
+#   grid → spectral:  1. `fold_points_kernel!`: the sums and differences of the four points of every quad
+#                        into X
 #                     2. Y = W ⊠ X per band
 #                     3. `rotate_orders_kernel!`: exp(-imc) (A_m - i B_m) from Y into the scratch memory of the
 #                        Legendre transform
 #   spectral → grid:  1. `unrotate_orders_kernel!`: real and imaginary parts of G_m into Y
 #                     2. X = Wᵀ ⊠ Y per band
-#                     3. `unpair_points_kernel!`: the two points of every pair from X into the field
+#                     3. `unfold_points_kernel!`: the four points of every quad from X into the field
 #
-# The operands X (pair, column, ring × cosines/sines) and Y (order, column, ring × cosines/sines) of all
-# bands are two flat scratch vectors, sized for `nlayers` layers. The columns are the northern rings of the
-# layers, k for layer k, then the southern, K + k. A transform of K layers uses the first elements of a
-# band's part of them, so that the products always see dense arrays of (rows, 2K, batch), whatever K.
+# The operands X (quad, column, ring × part) and Y (order of a parity, column, ring × part) of all bands are
+# two flat scratch vectors, sized for `nlayers` layers. The columns are the northern rings of the layers, k
+# for layer k, then the southern, K + k. The parts are the cosines of the even orders, of the odd orders, the
+# sines of the even orders and of the odd orders, each with all rings of the band. A transform of K layers
+# uses the first elements of a band's part of the vectors, so that the products always see dense arrays of
+# (rows, 2K, batch), whatever K. Where the rings of a band share one matrix the same memory is read as the
+# operands (rows, 2K × rings, part): the columns of the first ring, then those of the second, and so on.
 # =====================================================================================
 
 """Index tables and scratch memory of the truncated DFT in bands of latitude rings with kernels, see the
 comment above. The tables are `Int32` with one row per thread of a kernel. Fields are
 $(TYPEDFIELDS)"""
 struct FourierBandsWorkspace{VectorType, IndexMatrixType, VectorComplexType}
-    "Operands X (pair, column, ring × cosines/sines) of all bands, one after the other"
-    pairs::VectorType
+    "Operands X (quad, column, ring × part) of all bands, one after the other"
+    quads::VectorType
 
-    "Operands Y (order, column, ring × cosines/sines) of all bands, one after the other"
+    "Operands Y (order of a parity, column, ring × part) of all bands, one after the other"
     orders::VectorType
 
-    "Per (pair, ring) of all bands: ring j, pair p (padding beyond the pairs of the ring)"
-    pair_rows::IndexMatrixType
+    "Per (quad, ring) of all bands: ring j, quad q (padding beyond the quads of the ring)"
+    quad_rows::IndexMatrixType
 
     "Per (order, ring) of all bands: ring j, order m (1-based, padding beyond the orders of the ring)"
     order_rows::IndexMatrixType
@@ -179,11 +236,11 @@ struct FourierBandsWorkspace{VectorType, IndexMatrixType, VectorComplexType}
     "Per ring: points, orders, first point of the northern ring - 1, of the southern ring - 1 (-1: none, the ring on the Equator), band, ring index in the band - 1"
     ring_layout::IndexMatrixType
 
-    "Per band: offset of its pairs, number of pairs, offset of its orders, number of orders, number of rings"
+    "Per band: offset of its quads, number of quads, offset of its orders, number of orders of a parity, number of rings"
     band_layout::IndexMatrixType
 
-    "Offset of the pairs of every band in `pairs`, on the host"
-    pair_offsets::Vector{Int}
+    "Offset of the quads of every band in `quads`, on the host"
+    quad_offsets::Vector{Int}
 
     "Offset of the orders of every band in `orders`, on the host"
     order_offsets::Vector{Int}
@@ -197,8 +254,7 @@ What the truncated DFT in bands of latitude rings needs on `architecture` beyond
 tables and scratch memory of the kernels, a [`FourierBandsWorkspace`](@ref) for up to `nlayers` layers.
 `norders` are the numbers of orders of the rings (`ring_orders`), `rings` the grid points of all `nlat` rings.
 On Reactant, which transforms with traced array operations, instead its rotations with the solid angles and
-longitude offsets of the rings and a copy of the matrices (`host_matrices`, the matrices of the bands on the
-host) in the layout of the other direction (SpeedyTransformsReactantExt)."""
+longitude offsets of the rings (SpeedyTransformsReactantExt)."""
 function fourier_bands_workspace(
         architecture::AbstractArchitecture,
         ::Type{NF},
@@ -208,43 +264,46 @@ function fourier_bands_workspace(
         nlayers::Integer,
         rings::AbstractVector,
         nlat::Integer,
-        kwargs...                   # of the rotations and matrices on Reactant, unused
+        kwargs...                   # of the rotations on Reactant, unused
     ) where {NF}
     nlat_half = length(nlons)
     nbands = length(bands)
+    matrix_sizes = [band_matrix_size(band) for band in bands]       # (orders of a parity, quads, rings × parts)
 
     # LAYOUT of the scratch vectors, for `nlayers` layers (2nlayers columns: northern and southern rings)
-    pair_sizes = [band.npairs * 2nlayers * 2length(band.rings) for band in bands]
-    order_sizes = [band.N_orders * 2nlayers * 2length(band.rings) for band in bands]
-    max(sum(pair_sizes), sum(order_sizes)) <= typemax(Int32) || throw(
+    quad_sizes = [nquads * 2nlayers * nbatch for (_, nquads, nbatch) in matrix_sizes]
+    order_sizes = [nrows * 2nlayers * nbatch for (nrows, _, nbatch) in matrix_sizes]
+    max(sum(quad_sizes), sum(order_sizes)) <= typemax(Int32) || throw(
         ArgumentError(
             "The operands of the truncated DFT in bands of rings for $nlayers layers have more elements than " *
                 "the Int32 index tables of its kernels can address. Use `dft_bands = 0` (FFTs) or fewer layers."
         )
     )
-    pair_offsets = cumsum([0; pair_sizes[1:(end - 1)]])
+    quad_offsets = cumsum([0; quad_sizes[1:(end - 1)]])
     order_offsets = cumsum([0; order_sizes[1:(end - 1)]])
 
     # INDEX TABLES, their rows in the order of the operands (ring by ring), so that neighbouring threads of a
-    # kernel read and write neighbouring elements
+    # kernel read and write neighbouring elements. Both parities of every row of Y have a thread: with an odd
+    # number of orders in a band the last odd order is padding on all its rings
     band_layout = zeros(Int32, nbands, 5)
     ring_layout = zeros(Int32, nlat_half, 6)
-    pair_rows = zeros(Int32, sum(band -> band.npairs * length(band.rings), bands), 2)
-    order_rows = zeros(Int32, sum(band -> band.N_orders * length(band.rings), bands), 2)
+    quad_rows = zeros(Int32, sum(nquads * length(band.rings) for ((_, nquads, _), band) in zip(matrix_sizes, bands)), 2)
+    order_rows = zeros(Int32, sum(2nrows * length(band.rings) for ((nrows, _, _), band) in zip(matrix_sizes, bands)), 2)
     rotation = zeros(Complex{NF}, size(order_rows, 1))
-    pair_row = order_row = 0
+    quad_row = order_row = 0
     for (b, band) in enumerate(bands)
-        band_layout[b, :] .= (pair_offsets[b], band.npairs, order_offsets[b], band.N_orders, length(band.rings))
+        nrows, nquads, _ = matrix_sizes[b]
+        band_layout[b, :] .= (quad_offsets[b], nquads, order_offsets[b], nrows, length(band.rings))
         for (jb, j) in enumerate(band.rings)
             j_south = nlat - j + 1          # the ring on the Equator (odd number of rings) is its own southern ring
             first_south = j_south == j ? -1 : first(rings[j_south]) - 1
             ring_layout[j, :] .= (nlons[j], norders[j], first(rings[j]) - 1, first_south, b, jb - 1)
 
-            for p in 1:band.npairs
-                pair_row += 1
-                pair_rows[pair_row, :] .= (j, p)
+            for q in 1:nquads
+                quad_row += 1
+                quad_rows[quad_row, :] .= (j, q)
             end
-            for m in 1:band.N_orders        # 1-based
+            for m in 1:2nrows               # 1-based
                 order_row += 1
                 order_rows[order_row, :] .= (j, m)
                 m <= norders[j] && (rotation[order_row] = ring_rotation(m - 1, nlons[j]))
@@ -253,14 +312,14 @@ function fourier_bands_workspace(
     end
 
     return FourierBandsWorkspace(
-        on_architecture(architecture, zeros(NF, sum(pair_sizes))),
+        on_architecture(architecture, zeros(NF, sum(quad_sizes))),
         on_architecture(architecture, zeros(NF, sum(order_sizes))),
-        on_architecture(architecture, pair_rows),
+        on_architecture(architecture, quad_rows),
         on_architecture(architecture, order_rows),
         on_architecture(architecture, rotation),
         on_architecture(architecture, ring_layout),
         on_architecture(architecture, band_layout),
-        pair_offsets, order_offsets, Int(nlayers),
+        quad_offsets, order_offsets, Int(nlayers),
     )
 end
 
@@ -272,66 +331,103 @@ its scratch memory holds `K` layers."""
     S.dft_bands isa FourierBands{<:Any, <:FourierBandsWorkspace} && K <= S.dft_bands.workspace.nlayers
 
 """$(TYPEDSIGNATURES)
-The matrix W (order, pair, ring × cosines/sines) of band `b` and its operands X (pair, 2K, ring ×
-cosines/sines) and Y (order, 2K, ring × cosines/sines) for a transform of `K` layers, dense arrays without
-a copy."""
+The matrix W (order of a parity, quad, ring × part) of band `b` and its operands X (quad, 2K, ring × part)
+and Y (order of a parity, 2K, ring × part) for a transform of `K` layers, dense arrays without a copy. If the
+rings of the band share one matrix, W (order of a parity, quad, part) and the same memory of the operands as
+X (quad, 2K × ring, part) and Y (order of a parity, 2K × ring, part)."""
 function ring_band_arrays(fourier_bands::FourierBands, b::Integer, K::Integer)
-    (; rings, npairs, N_orders) = fourier_bands.bands[b]
-    (; pairs, orders, pair_offsets, order_offsets) = fourier_bands.workspace
-    nbatch = 2 * length(rings)
-    W = reshape(fourier_bands.matrices[b], N_orders, npairs, nbatch)
-    X = reshape(view(pairs, (pair_offsets[b] + 1):(pair_offsets[b] + npairs * 2K * nbatch)), npairs, 2K, nbatch)
-    Y = reshape(view(orders, (order_offsets[b] + 1):(order_offsets[b] + N_orders * 2K * nbatch)), N_orders, 2K, nbatch)
+    nrows, nquads, nbatch = band_matrix_size(fourier_bands.bands[b])
+    (; quads, orders, quad_offsets, order_offsets) = fourier_bands.workspace
+    # the batch of the matrix: all rings × parts, or only the parts if the rings share the matrix of one of
+    # them, which shows in its size; then the rings are the columns
+    matrix = fourier_bands.matrices[b]
+    matrix_batch = length(matrix) ÷ (nrows * nquads)
+    ncolumns = 2K * (nbatch ÷ matrix_batch)
+    W = reshape(matrix, nrows, nquads, matrix_batch)
+    X = reshape(view(quads, (quad_offsets[b] + 1):(quad_offsets[b] + nquads * 2K * nbatch)), nquads, ncolumns, matrix_batch)
+    Y = reshape(view(orders, (order_offsets[b] + 1):(order_offsets[b] + nrows * 2K * nbatch)), nrows, ncolumns, matrix_batch)
     return W, X, Y
 end
 
-# linear index of (row, column, batch + 1) in the pairs or orders of a band that start at `offset` with `nrows`
-# rows, for a transform of K layers (2K columns); the sines are `nrows * 2K * nrings` further than the cosines
+# linear index of (row, column, batch + 1) in the quads or orders of a band that start at `offset` with `nrows`
+# rows, for a transform of K layers (2K columns). The rings of a band are the inner batch dimension, its four
+# parts the outer: a part is `nrows * 2K * nrings` further than the one before
 @inline ring_band_index(offset, nrows, row, column, batch, K) = offset + row + nrows * (column - 1 + 2 * K * batch)
 
-# GRID TO SPECTRAL, step 1: one thread per (pair, ring) of all bands and layer
-@kernel inbounds = true function pair_points_kernel!(
-        pairs,                      # output, operands X of all bands
+# The four points of quad q of a ring of `nlon` points that starts after `first_point`, in layer k: x₁ and x₂
+# at c ± μ, x₃ and x₄ at c ∓ (μ + π), as what the four parts of the matrix are multiplied with: for the
+# cosines of the even and of the odd orders, for the sines of the even and of the odd orders
+Base.@propagate_inbounds function fold_points(field_data, first_point, q, nlon, k)
+    half = nlon >> 1
+    x₁ = field_data[first_point + q, k]
+    x₂ = field_data[first_point + nlon + 1 - q, k]
+    x₃ = field_data[first_point + half + 1 - q, k]
+    x₄ = field_data[first_point + half + q, k]
+    sum_near, difference_near = x₁ + x₂, x₁ - x₂
+    sum_far, difference_far = x₃ + x₄, x₃ - x₄
+    return sum_near + sum_far, sum_near - sum_far, difference_near - difference_far, difference_near + difference_far
+end
+
+# The other direction: the four points of quad q from the four parts of the results X at `index` (each
+# `part` further than the one before), written or added to the field
+Base.@propagate_inbounds function unfold_points!(field_data, quads, index, part, first_point, q, nlon, k, add)
+    even_near = quads[index] + quads[index + part]              # E at c ± μ: the cosines of all orders
+    even_far = quads[index] - quads[index + part]               # E at c ± (μ + π): the odd orders change sign
+    odd_near = quads[index + 2 * part] + quads[index + 3 * part]    # O at c ± μ: the sines of all orders
+    odd_far = quads[index + 2 * part] - quads[index + 3 * part]     # -O at c ± (μ + π)
+    half = nlon >> 1
+    point₁ = first_point + q
+    point₂ = first_point + nlon + 1 - q
+    point₃ = first_point + half + 1 - q
+    point₄ = first_point + half + q
+    x₁, x₂ = even_near - odd_near, even_near + odd_near
+    x₃, x₄ = even_far + odd_far, even_far - odd_far
+    field_data[point₁, k] = add ? field_data[point₁, k] + x₁ : x₁
+    field_data[point₂, k] = add ? field_data[point₂, k] + x₂ : x₂
+    field_data[point₃, k] = add ? field_data[point₃, k] + x₃ : x₃
+    field_data[point₄, k] = add ? field_data[point₄, k] + x₄ : x₄
+    return nothing
+end
+
+# GRID TO SPECTRAL, step 1: one thread per (quad, ring) of all bands and layer
+@kernel inbounds = true function fold_points_kernel!(
+        quads,                      # output, operands X of all bands
         field_data,                 # input, grid points
-        pair_rows,                  # (ring, pair) per row
+        quad_rows,                  # (ring, quad) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
-        band_layout,                # (pair offset, pairs, order offset, orders, rings) per band
+        band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
     )
     row, k = @index(Global, NTuple)
-    j = pair_rows[row, 1]
-    p = pair_rows[row, 2]
+    j = quad_rows[row, 1]
+    q = quad_rows[row, 2]
     nlon = ring_layout[j, 1]
     b = ring_layout[j, 5]
-    npairs = band_layout[b, 2]
-    north_index = ring_band_index(band_layout[b, 1], npairs, p, k, ring_layout[j, 6], K)
-    south_index = north_index + npairs * K              # column K + k
-    sines = npairs * 2 * K * band_layout[b, 5]          # cosines/sines is the outer batch dimension
+    nquads = band_layout[b, 2]
+    north_index = ring_band_index(band_layout[b, 1], nquads, q, k, ring_layout[j, 6], K)
+    south_index = north_index + nquads * K              # column K + k
+    part = nquads * 2 * K * band_layout[b, 5]
 
-    # zeros beyond the pairs of the ring (the products read them), and for the southern copy of the ring on
+    # zeros beyond the quads of the ring (the products read them), and for the southern copy of the ring on
     # the Equator, which is transformed once, as northern ring
-    north_sum = zero(eltype(pairs))
-    north_difference = zero(eltype(pairs))
-    south_sum = zero(eltype(pairs))
-    south_difference = zero(eltype(pairs))
-    if 2 * p <= nlon
-        first_north = ring_layout[j, 3]
-        west = field_data[first_north + p, k]
-        east = field_data[first_north + nlon + 1 - p, k]
-        north_sum = west + east
-        north_difference = west - east
+    zero_parts = (zero(eltype(quads)), zero(eltype(quads)), zero(eltype(quads)), zero(eltype(quads)))
+    north = zero_parts
+    south = zero_parts
+    if 4 * q <= nlon
+        north = fold_points(field_data, ring_layout[j, 3], q, nlon, k)
         first_south = ring_layout[j, 4]
         if first_south >= 0
-            west = field_data[first_south + p, k]
-            east = field_data[first_south + nlon + 1 - p, k]
-            south_sum = west + east
-            south_difference = west - east
+            south = fold_points(field_data, first_south, q, nlon, k)
         end
     end
-    pairs[north_index] = north_sum
-    pairs[north_index + sines] = north_difference
-    pairs[south_index] = south_sum
-    pairs[south_index + sines] = south_difference
+    quads[north_index] = north[1]
+    quads[north_index + part] = north[2]
+    quads[north_index + 2 * part] = north[3]
+    quads[north_index + 3 * part] = north[4]
+    quads[south_index] = south[1]
+    quads[south_index + part] = south[2]
+    quads[south_index + 2 * part] = south[3]
+    quads[south_index + 3 * part] = south[4]
 end
 
 # GRID TO SPECTRAL, step 3: one thread per (order, ring) of all bands and layer, the padding idle
@@ -342,7 +438,7 @@ end
         order_rows,                 # (ring, order) per row
         rotation,                   # exp(-imc) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
-        band_layout,                # (pair offset, pairs, order offset, orders, rings) per band
+        band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
     )
     row, k = @index(Global, NTuple)
@@ -350,10 +446,13 @@ end
     m = order_rows[row, 2]
     if m <= ring_layout[j, 2]
         b = ring_layout[j, 5]
-        N_orders = band_layout[b, 4]
-        north_index = ring_band_index(band_layout[b, 3], N_orders, m, k, ring_layout[j, 6], K)
-        south_index = north_index + N_orders * K
-        sines = N_orders * 2 * K * band_layout[b, 5]
+        nrows = band_layout[b, 4]
+        nrings = band_layout[b, 5]
+        # row (m - 1) ÷ 2 + 1 of the part of its parity, the sines two parts further than the cosines
+        parity = (m - 1) & 1
+        north_index = ring_band_index(band_layout[b, 3], nrows, ((m - 1) >> 1) + 1, k, ring_layout[j, 6] + parity * nrings, K)
+        south_index = north_index + nrows * K
+        sines = nrows * 2 * K * 2 * nrings
 
         # F = exp(-imc) (A - iB) with the sums A of the cosines and B of the sines
         o = rotation[row]
@@ -370,17 +469,19 @@ end
         order_rows,                 # (ring, order) per row
         rotation,                   # exp(-imc) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
-        band_layout,                # (pair offset, pairs, order offset, orders, rings) per band
+        band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
     )
     row, k = @index(Global, NTuple)
     j = order_rows[row, 1]
     m = order_rows[row, 2]
     b = ring_layout[j, 5]
-    N_orders = band_layout[b, 4]
-    north_index = ring_band_index(band_layout[b, 3], N_orders, m, k, ring_layout[j, 6], K)
-    south_index = north_index + N_orders * K
-    sines = N_orders * 2 * K * band_layout[b, 5]
+    nrows = band_layout[b, 4]
+    nrings = band_layout[b, 5]
+    parity = (m - 1) & 1
+    north_index = ring_band_index(band_layout[b, 3], nrows, ((m - 1) >> 1) + 1, k, ring_layout[j, 6] + parity * nrings, K)
+    south_index = north_index + nrows * K
+    sines = nrows * 2 * K * 2 * nrings
 
     north = zero(eltype(g_north))   # zeros where the ring doesn't have the order: the product reads them
     south = zero(eltype(g_south))
@@ -399,41 +500,32 @@ end
     orders[south_index + sines] = imag(south)
 end
 
-# SPECTRAL TO GRID, step 3: one thread per (pair, ring) of all bands and layer, the padding idle, so that
+# SPECTRAL TO GRID, step 3: one thread per (quad, ring) of all bands and layer, the padding idle, so that
 # every grid point is written by one thread
-@kernel inbounds = true function unpair_points_kernel!(
+@kernel inbounds = true function unfold_points_kernel!(
         field_data,                 # output, grid points
-        pairs,                      # input, results X of all bands
-        pair_rows,                  # (ring, pair) per row
+        quads,                      # input, results X of all bands
+        quad_rows,                  # (ring, quad) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
-        band_layout,                # (pair offset, pairs, order offset, orders, rings) per band
+        band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
         add,                        # accumulate onto `field_data` instead of overwriting it?
     )
     row, k = @index(Global, NTuple)
-    j = pair_rows[row, 1]
-    p = pair_rows[row, 2]
+    j = quad_rows[row, 1]
+    q = quad_rows[row, 2]
     nlon = ring_layout[j, 1]
-    if 2 * p <= nlon
+    if 4 * q <= nlon
         b = ring_layout[j, 5]
-        npairs = band_layout[b, 2]
-        north_index = ring_band_index(band_layout[b, 1], npairs, p, k, ring_layout[j, 6], K)
-        south_index = north_index + npairs * K
-        sines = npairs * 2 * K * band_layout[b, 5]
+        nquads = band_layout[b, 2]
+        north_index = ring_band_index(band_layout[b, 1], nquads, q, k, ring_layout[j, 6], K)
+        south_index = north_index + nquads * K
+        part = nquads * 2 * K * band_layout[b, 5]
 
-        # the two points of a pair: the even part (cosines) minus and plus the odd part (sines)
-        first_north = ring_layout[j, 3]
-        west = pairs[north_index] - pairs[north_index + sines]
-        east = pairs[north_index] + pairs[north_index + sines]
-        field_data[first_north + p, k] = add ? field_data[first_north + p, k] + west : west
-        field_data[first_north + nlon + 1 - p, k] = add ? field_data[first_north + nlon + 1 - p, k] + east : east
-
+        unfold_points!(field_data, quads, north_index, part, ring_layout[j, 3], q, nlon, k, add)
         first_south = ring_layout[j, 4]
         if first_south >= 0         # not for the ring on the Equator, it is its own southern ring
-            west = pairs[south_index] - pairs[south_index + sines]
-            east = pairs[south_index] + pairs[south_index + sines]
-            field_data[first_south + p, k] = add ? field_data[first_south + p, k] + west : west
-            field_data[first_south + nlon + 1 - p, k] = add ? field_data[first_south + nlon + 1 - p, k] + east : east
+            unfold_points!(field_data, quads, south_index, part, first_south, q, nlon, k, add)
         end
     end
 end
@@ -450,7 +542,7 @@ function _fourier_bands!(                   # GRID TO SPECTRAL
     )
     (; architecture) = S
     fourier_bands = S.dft_bands
-    (; pairs, orders, pair_rows, order_rows, rotation, ring_layout, band_layout) = fourier_bands.workspace
+    (; quads, orders, quad_rows, order_rows, rotation, ring_layout, band_layout) = fourier_bands.workspace
     K = size(field, 2)                  # layers of this transform, may be fewer than S.nlayers
 
     @assert eltype(field) == eltype(S) "Number format of grid $(eltype(field)) and SpectralTransform $(eltype(S)) need to match."
@@ -462,8 +554,8 @@ function _fourier_bands!(                   # GRID TO SPECTRAL
     ) || throw(DimensionMismatch(S, field))
 
     launch!(
-        architecture, ArrayWorkOrder, (size(pair_rows, 1), K), pair_points_kernel!,
-        pairs, field.data, pair_rows, ring_layout, band_layout, K
+        architecture, ArrayWorkOrder, (size(quad_rows, 1), K), fold_points_kernel!,
+        quads, field.data, quad_rows, ring_layout, band_layout, K
     )
 
     for b in eachindex(fourier_bands.bands)
@@ -491,7 +583,7 @@ function _fourier_bands!(                   # SPECTRAL TO GRID
     )
     (; architecture) = S
     fourier_bands = S.dft_bands
-    (; pairs, orders, pair_rows, order_rows, rotation, ring_layout, band_layout) = fourier_bands.workspace
+    (; quads, orders, quad_rows, order_rows, rotation, ring_layout, band_layout) = fourier_bands.workspace
     K = size(field, 2)                  # layers of this transform, may be fewer than S.nlayers
 
     @boundscheck ismatching(S, field) || throw(DimensionMismatch(S, field))
@@ -512,8 +604,8 @@ function _fourier_bands!(                   # SPECTRAL TO GRID
     end
 
     launch!(
-        architecture, ArrayWorkOrder, (size(pair_rows, 1), K), unpair_points_kernel!,
-        field.data, pairs, pair_rows, ring_layout, band_layout, K, add
+        architecture, ArrayWorkOrder, (size(quad_rows, 1), K), unfold_points_kernel!,
+        field.data, quads, quad_rows, ring_layout, band_layout, K, add
     )
     return nothing
 end

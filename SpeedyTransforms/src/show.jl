@@ -18,12 +18,9 @@ nbytes(::Nothing) = 0
 # of the Legendre transform in bands of orders: the matrices, the scratch memory of its kernels is counted
 # with the scratch memory
 nbytes(bands::LegendreBands) = sum(nbytes, bands.polynomials; init = 0)
-# of the Fourier transform as truncated DFT in bands of rings: the matrices, on Reactant with their copies
-# for the other direction (all fields of its workspace that are tuples of arrays); the scratch memory of the
+# of the Fourier transform as truncated DFT in bands of rings: the matrices, the scratch memory of its
 # kernels is counted with the scratch memory
-nbytes(bands::FourierBands) = sum(nbytes, bands.matrices; init = 0) + nbytes(bands.workspace)
-nbytes(::FourierBandsWorkspace) = 0
-nbytes(workspace::NamedTuple) = sum(nbytes, Iterators.flatten(matrices for matrices in values(workspace) if matrices isa Tuple); init = 0)
+nbytes(bands::FourierBands) = sum(nbytes, bands.matrices; init = 0)
 # "in 1 band of rings", "in 4 bands of orders", nothing without bands
 bands_string(::Nothing, of::String) = ""
 bands_string(bands::Union{LegendreBands, FourierBands}, of::String) = (n = length(bands.bands); " in $n band$(n == 1 ? "" : "s") of $of")
@@ -33,7 +30,7 @@ scratch_nbytes(bands::LegendreBands) = scratch_nbytes(bands.workspace)
 scratch_nbytes(workspace::LegendreBandsWorkspace) = nbytes(workspace.operands) + nbytes(workspace.results)
 # ... and of the truncated DFT in bands of rings (none on Reactant)
 scratch_nbytes(bands::FourierBands) = scratch_nbytes(bands.workspace)
-scratch_nbytes(workspace::FourierBandsWorkspace) = nbytes(workspace.pairs) + nbytes(workspace.orders)
+scratch_nbytes(workspace::FourierBandsWorkspace) = nbytes(workspace.quads) + nbytes(workspace.orders)
 scratch_nbytes(workspace) = 0
 
 function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
