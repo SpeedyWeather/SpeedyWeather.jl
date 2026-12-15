@@ -7,7 +7,9 @@
             S = SpectralTransform(spectrum, grid; NF, nlayers)
 
             vor = randn(complex(NF), spectrum, nlayers)
-            # truncate_extra_degree!(vor)   # not needed
+            truncate_extra_degree!(vor)
+            SpeedyTransforms.zero_imaginary_zonal_modes!(vor)
+            vor[1, :] .= 0   # zero global mean vorticity
 
             div = zeros(complex(NF), spectrum, nlayers)
             U = zero(div)
@@ -42,7 +44,8 @@
             transform!(û, u, S)
             transform!(v̂, v, S)
 
-            divergence!(vor, û, v̂, S)
+            fill!(div, NaN)
+            divergence!(div, û, v̂, S)
 
             for lm in eachindex(div)
                 @test abs(div[lm]) < sqrt(eps(NF))

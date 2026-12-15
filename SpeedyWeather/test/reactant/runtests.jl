@@ -4,7 +4,8 @@ Test scripts running SpeedyWeather with Reactant, in two groups that CI runs as 
 - `unit`: single features on Reactant (`@maybe_jit`, transforms, interpolation, output, restart files,
   compiled time loops, the implicit solver, differentiation)
 - `correctness`: whole models on Reactant against the CPU (`test_correctness.jl`), their tendencies
-  after one time step and their state after `NSTEPS` time steps
+  after one time step and their state after `NSTEPS` time steps, and that their compiled time loop needs
+  memory independent of the number of time steps (`test_time_loop_memory.jl`)
 
 Run from the repository root with the groups to run as arguments, all groups without:
 
@@ -84,4 +85,5 @@ end
 
 if "correctness" in GROUPS
     include("test_correctness.jl")
+    include("test_time_loop_memory.jl")
 end

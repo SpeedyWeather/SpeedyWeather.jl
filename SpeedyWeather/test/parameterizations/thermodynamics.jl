@@ -53,6 +53,24 @@ end
     end
 end
 
+@testset "Saturation vapor pressure is finite at very low temperatures" begin
+    # IFS: the liquid term has zero weight below T_ice but overflowed below b_liquid (32.19 K) in
+    # single precision, and 0 * Inf gave NaN (e.g. a land temperature of 0 K over ocean cells).
+    # MagnusBolton: singular at T₀ - b (29.65 K), overflowing to Inf below.
+    # Clausius-Clapeyron: 1/T and (T/T₀)^a with a < 0 are singular at 0 K, giving 0 * Inf = NaN.
+    for NF in (Float32, Float64),
+            SVP in (ClausiusClapeyronConstantL, ClausiusClapeyronLinearL, IFSMixedPhase, MagnusBolton)
+        atmosphere = EarthAtmosphere(NF)
+        svp = SVP(NF)
+        for T in NF.(vcat(0:0.5:60, [29.65, 30.65], 200:10:350))
+            eₛ = SpeedyWeather.saturation_vapor_pressure(svp, T, atmosphere)
+            @test isfinite(eₛ) && eₛ >= 0
+            @test isfinite(SpeedyWeather.grad(svp, T, atmosphere))
+        end
+        @test SpeedyWeather.saturation_vapor_pressure(svp, zero(NF), atmosphere) == 0
+    end
+end
+
 @testset "Saturation vapor pressure in EarthAtmosphere" begin
     spectral_grid = SpectralGrid(truncation = 16, nlayers = 2)
 
