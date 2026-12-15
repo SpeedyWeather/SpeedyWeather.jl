@@ -219,8 +219,7 @@ end
 
 # Build the model with the spectral transform of `transform_kind` for `arch`
 # (`:default` for FFT+Legendre, `:matrix` for MatrixSpectralTransform). Both are passed explicitly
-# on every architecture: the models' own default (`WhichTransform`) is the MatrixSpectralTransform
-# on GPU up to T100, which would silently benchmark the matrix transform in the LT+FT rows.
+# on every architecture, whatever the models' own default (`WhichTransform`) is.
 # `gpu_graphs` is passed to the SpectralTransform if not `nothing` (else its backend default).
 function build_model(
         Model, spectral_grid, arch;

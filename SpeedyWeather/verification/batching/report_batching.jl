@@ -43,7 +43,8 @@ architectures of the benchmark results (`architecture_color`, `sorted_arch_label
 function nvidia_color()
     labels = sorted_arch_labels(load_results())
     index = something(findfirst(==("gpu-nvidia"), labels), findfirst(==("gpu-nvidia"), ARCH_ORDER))
-    return architecture_color(index)
+    # `architecture_color` takes the label too where the architectures have fixed colours
+    return applicable(architecture_color, "gpu-nvidia", index) ? architecture_color("gpu-nvidia", index) : architecture_color(index)
 end
 
 function read_results(results_dir)

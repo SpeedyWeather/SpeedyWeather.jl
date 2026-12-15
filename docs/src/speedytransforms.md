@@ -360,6 +360,17 @@ In this case we first randomly generated five (32x32) `LowerTriangularArray` tha
 coefficients and then transformed all five matrices batched to the grid space with the
 transform command, yielding 5 `RingGrids` with each 48-rings.
 
+A `SpectralTransform` is created for a number of layers, `nlayers` (that of the `SpectralGrid` it is
+created from, or its keyword `nlayers`), which sets the size of its scratch memory. It transforms data
+with any number of layers, all batch dimensions counted together, but only up to `nlayers` of them at
+once. With more, the transform runs in several chunks on the CPU and falls back to one layer at a time on
+a GPU, which is much slower there. So on a GPU create the transform for the largest number of layers that
+a single call will transform:
+
+```julia
+spectral_transform = SpectralTransform(spectrum, grid; nlayers = 64)
+```
+
 ## Batched power spectra
 
 SpeedyTransforms also supports power spectra calculated over any additional dimensions
@@ -403,15 +414,23 @@ time by probing the existing `SpectralTransform` with unit vectors.
 
 The `MatrixSpectralTransform` is worth considering when:
 
-- **Working at low to mid resolution.** The dense matrices scale as
+- **Working at low resolution.** The dense matrices scale as
   ``O(N_{\text{grid}} \times N_{\text{harmonics}})``, so at high resolutions they
   can require many GB of memory and become impractical.
-- **Using Reactant.** The current Reactant/XLA-based model execution in SpeedyWeather
-  is limited to `MatrixSpectralTransform`, since XLA can compile a `GEMM` directly.
-- **GPU performance is critical.** On modern GPUs a single large matrix multiply
-  (cuBLAS / rocBLAS / MPS) is often faster than many smaller FFTs and Legendre loops. For the
-  default `SpectralTransform` on GPU, see also [GPU Graphs](@ref) for accelerating the batched
-  Fourier transform instead.
+- **The `SpectralTransform` has FFTs as its Fourier transform on a GPU** (`dft_bands = 0`). On a reduced
+  grid these are one FFT per latitude ring, and at low resolution a single large matrix multiply (cuBLAS /
+  rocBLAS / MPS) can be faster than many small FFTs: with CUDA it is up to T86 on an Nvidia H100, also
+  when the FFTs are replayed from a GPU graph (see [GPU Graphs](@ref)).
+
+The models use the `SpectralTransform` by default at every resolution and on every architecture
+(`SpeedyWeather.WhichTransform`); pass a `MatrixSpectralTransform` as `spectral_transform` to use that
+instead. On GPUs and on Reactant the Fourier transform of the `SpectralTransform` is a
+[truncated discrete Fourier transform](@ref truncated_dft): on an Nvidia H100 with CUDA a time step of the
+`PrimitiveWetModel` with 8 layers takes as long with it as with the matrix transform at T32 and T43 and
+less from T64 on (0.84 instead of 1.00 ms at T64, 0.98 instead of 6.86 ms at T128). With AMDGPU and Metal
+the matrix transform was not the faster one at low resolution in the benchmarks either, already against
+the `SpectralTransform` with FFTs: within 4% of it up to T86 on an AMD GPU, and ahead only at T64 on an
+Apple M3.
 
 ### Construction
 
@@ -542,7 +561,7 @@ default depends on the architecture (`SpeedyTransforms.default_legendre_bands`):
 | CPU                    | 0 (loops)                                              | BLAS                      |
 | GPU with CUDA          | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | cuBLAS                    |
 | GPU with Metal         | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | MPSGraph                  |
-| GPU with AMDGPU        | 0 (kernels without bands), not measured there yet      | rocBLAS                   |
+| GPU with AMDGPU        | as with CUDA, not measured there yet                   | rocBLAS                   |
 | Reactant               | 1 up to T128, 4 up to T512, 16 above                   | XLA                       |
 
 The bands, their matrices and the index maps between the coefficients and the matrices are the same on all
@@ -554,7 +573,9 @@ rings. On Reactant the same matrices are used in array operations that XLA compi
 been evaluated for speed there.
 
 On an Nvidia H100 a transform from spectral to grid and back of 73 layers (what a `PrimitiveWetModel` with 8
-layers transforms at once) takes, with the kernels without bands and with the default number of bands:
+layers transforms at once) takes, with the kernels without bands and with the default number of bands (here
+and below with FFTs as the Fourier transform, `dft_bands = 0`, which was the only one on GPUs when this was
+measured):
 
 | Truncation | Without bands | In bands | of that Legendre, without bands | of that Legendre, in bands |
 | ---------- | ------------- | -------- | ------------------------------- | -------------------------- |
@@ -563,27 +584,11 @@ layers transforms at once) takes, with the kernels without bands and with the de
 | T512       | 27.9 ms       | 15.1 ms  | 15.1 ms                         | 2.3 ms                     |
 | T1024      | 149.8 ms      | 44.0 ms  | 116.3 ms                        | 10.6 ms                    |
 
-### Accuracy of the zonal mean
-
-The matrix products accumulate the sum of a ring (its zonal mean, the order ``m = 0``) sequentially in
-Float32, with 10 to 30 times the rounding error of an FFT, whose butterflies add pairwise. That error is
-white in the degree ``l``, larger than the true zonal-mean coefficients of a smooth field at high degrees,
-and enters the tendencies anew at every time step: in the Jablonowski-Williamson baroclinic wave at T256
-the zonal mean of the lowest layer drifted from the CPU by an order of magnitude more than on the other
-backends. With `dft_shift = true` the forward transform first subtracts a shift from every ring (half the
-sum of the ring's first east-west pair from both points of every pair, or the first point without the
-symmetry) and adds it back to ``m = 0`` in Float64. Any per-ring shift cancels exactly, so the products only
-accumulate small residuals, and the zonal mean is as accurate as with an FFT (the orders ``m > 0`` even
-more so). It costs 2-4% of the forward transform, the inverse is unchanged; off by default.
-
-```julia
-spectral_transform = SpectralTransform(spectral_grid; dft_shift = true)
-```
-
 The gain grows with the resolution and with the number of layers; for a single layer the bands are as fast
 as the kernels. Below T128 the three kernel launches of the bands cost more than the one launch without
 them (6% of the transform at T32), hence the default of no bands there. With the Legendre transform in
-bands the Fourier transform is most of the transform (85% at T512).
+bands the FFTs are most of the transform (85% at T512), which is what the
+[truncated DFT on GPUs](@ref "The truncated DFT on GPUs") changes.
 
 A time step of the `PrimitiveWetModel` is shorter by 4% at T128, 13% at T256 and 32% at T512 with 8 layers,
 and by 6%, 24% and 48% with 24 layers: 434 instead of 417 simulated years per day at T128, 89 instead of 78
@@ -600,17 +605,25 @@ additional scratch memory, proportional to the number of layers:
 | T512       | 405 MB                          | 213 MB (4 bands)      | 271 MB                                 |
 | T1024      | 3.2 GB                          | 1.4 GB (16 bands)     | 964 MB                                 |
 
-## Truncated discrete Fourier transform on Reactant
+## [Truncated discrete Fourier transform](@id truncated_dft)
 
-On Reactant (see [Reactant Support](@ref)) the Fourier transform of the `SpectralTransform` is not a fast
-Fourier transform but a truncated discrete Fourier transform (DFT), a matrix multiplication that XLA
-compiles together with the rest of a time step. There are no FFTs on Reactant: on a reduced grid they
-would be one per latitude, which XLA can't record into its CUDA graphs (a compiled time step is then split
-into many separately launched kernels) and which take long to compile at high resolution. This section
-describes the DFT, the layout of its matrices that uses the east-west
-symmetry of the latitude rings and treats the rings in bands of similar length (`dft_bands`), the
-corresponding layout of the Legendre transform (`legendre_bands`), and the precision of the matrix
-multiplications (`full_precision`).
+The Fourier transform of the `SpectralTransform` does not have to be a fast Fourier transform. Only the
+orders up to the spectral truncation are needed, so it can also be a truncated discrete Fourier transform
+(DFT), a matrix multiplication. Two architectures use it:
+
+- On Reactant (see [Reactant Support](@ref)) it is the only Fourier transform, a matrix multiplication that
+  XLA compiles together with the rest of a time step. There are no FFTs on Reactant: on a reduced grid they
+  would be one per latitude, which XLA can't record into its CUDA graphs (a compiled time step is then split
+  into many separately launched kernels) and which take long to compile at high resolution.
+- On GPUs it replaces the FFTs, one per latitude ring on a reduced grid, whose number and not their size
+  sets the time of a transform. It is the default there up to T1024, see
+  [The truncated DFT on GPUs](@ref).
+
+This section describes the DFT, the layout of its matrices that uses the symmetries of the latitude rings
+(east-west, and the same again a quarter of a ring further) and treats the rings in bands of similar length
+(`dft_bands`), the shift that keeps its zonal mean accurate (`dft_shift`), the corresponding layout of the
+Legendre transform (`legendre_bands`), and the precision of the matrix multiplications on Reactant
+(`full_precision`).
 
 ### The Fourier transform of a latitude ring
 
@@ -636,14 +649,14 @@ f(\phi_i) = \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \left[ \Re(\hat{f}_m) \cos(m\
 Only the orders up to the spectral truncation ``m_{max}`` are needed, far fewer than the ``N/2`` orders an FFT
 of the ring returns, hence a *truncated* DFT. A ring can't resolve orders above its Nyquist frequency
 ``m = N/2``; these are zero (and at ``m = N/2`` the factor ``2 - \delta_{m0}`` is 1). The quadrature weight of
-the ring is part of the matrix of the first equation and left out here.
+the ring multiplies ``\hat{f}_m`` and is left out here.
 
 Written with real numbers, the synthesis of one ring is a matrix of ``N`` rows and ``2(m_{max} + 1)`` columns
 (cosines and sines) applied to the real and imaginary parts of the coefficients, and the analysis its
 counterpart with rows and columns swapped. In the simplest layout (`dft_bands = 0`) all rings are
 padded to the longest ring with ``N_{max}`` points and to all orders, so that the transform of all rings is
 one batched matrix multiplication with a matrix of ``N_{max} \times 2(m_{max} + 1)`` elements per ring.
-The default layout needs much smaller matrices, for two reasons that follow.
+The default layout needs much smaller matrices, for three reasons that follow.
 
 ### East-west symmetry
 
@@ -694,11 +707,60 @@ one of cosines and one of sines: half the elements and half the multiplications.
 [Synthesis](@ref synthesis). It needs an even number of points on every ring, which the grids of
 [RingGrids](@ref) have.
 
+The analysis and the synthesis use the same two matrices ``\cos(m\mu_p)`` and ``\sin(m\mu_p)``, summed over
+the pairs in one direction and over the orders in the other. The factor ``2 - \delta_{m0}`` and the
+quadrature weight are applied to the coefficients together with the rotations ``e^{\pm imc}``, elementwise.
+
+### Four-point symmetry
+
+The ring has a second symmetry. Half a ring further, at ``\mu + \pi``, the basis functions only change
+their sign with the parity of the order,
+
+```math
+\cos(m(\mu + \pi)) = (-1)^m \cos(m\mu), \qquad \sin(m(\mu + \pi)) = (-1)^m \sin(m\mu),
+```
+
+so that the pair of points at ``c \pm (\mu_p + \pi)`` needs the cosines and sines of the pair at
+``c \pm \mu_p``. If ``N`` is a multiple of four these are points of the ring too, and all its points fall
+into ``N/4`` groups of four, the quads: two such pairs each, one opposite the other on the ring,
+
+```math
+\phi_q = c + \mu_q, \quad \phi_{N+1-q} = c - \mu_q, \quad
+\phi_{N/2+q} = c + \mu_q + \pi, \quad \phi_{N/2+1-q} = c - \mu_q - \pi, \qquad q = 1, \dots, \frac{N}{4}.
+```
+
+A ring of 8 points at 0˚, 45˚, ..., 315˚E has ``N/4 = 2`` quads of four points each: the points at 0˚, 315˚,
+180˚ and 135˚E, and those at 45˚, 270˚, 225˚ and 90˚E. With the sums ``E_q`` and ``O_q`` from above split into their even and odd orders,
+``E_q = E^0_q + E^1_q`` and ``O_q = O^0_q + O^1_q``, the synthesis of a quad is
+
+```math
+\begin{aligned}
+f(\phi_q) &= (E^0_q + E^1_q) + (O^0_q + O^1_q), & f(\phi_{N+1-q}) &= (E^0_q + E^1_q) - (O^0_q + O^1_q), \\
+f(\phi_{N/2+q}) &= (E^0_q - E^1_q) + (O^0_q - O^1_q), & f(\phi_{N/2+1-q}) &= (E^0_q - E^1_q) - (O^0_q - O^1_q),
+\end{aligned}
+```
+
+and in the analysis the even orders only see the sum of the two pairs of a quad and the odd orders their
+difference,
+
+```math
+\begin{aligned}
+A_m &= \sum_{q=1}^{N/4} \left[ \left( f(\phi_q) + f(\phi_{N+1-q}) \right) + (-1)^m \left( f(\phi_{N/2+q}) + f(\phi_{N/2+1-q}) \right) \right] \cos(m\mu_q), \\
+B_m &= \sum_{q=1}^{N/4} \left[ \left( f(\phi_q) - f(\phi_{N+1-q}) \right) + (-1)^m \left( f(\phi_{N/2+q}) - f(\phi_{N/2+1-q}) \right) \right] \sin(m\mu_q).
+\end{aligned}
+```
+
+The two matrices of ``N/2 \times (m_{max} + 1)`` elements become four of ``N/4 \times (m_{max} + 1)/2``, the
+cosines and the sines for the even and for the odd orders: again half the elements and half the
+multiplications, with a few more additions before and after them. All grids of [RingGrids](@ref) have a
+multiple of four points on every ring.
+
 ### Bands of latitude rings
 
 On a reduced grid the rings towards the poles are much shorter than those at the Equator, and a ring with
 ``N_j`` points only resolves the orders up to its Nyquist frequency,
-``M_j = \min(m_{max}, N_j / 2)``. The work the rings need and the work of the padded transform are
+``M_j = \min(m_{max}, N_j / 2)`` (fewer if the `LegendreShortcut` keeps fewer, as only the orders the
+Legendre transform uses are computed). The work the rings need and the work of the padded transform are
 
 ```math
 \sum_j N_j \, (M_j + 1) \qquad \text{and} \qquad \sum_j N_{max} \, (m_{max} + 1).
@@ -707,42 +769,117 @@ On a reduced grid the rings towards the poles are much shorter than those at the
 On the octahedral Gaussian grid the first is about half of the second (44% at T256). Instead of padding
 all rings to the longest one, the rings are therefore grouped into a few bands of consecutive rings. Every
 band is only padded to its own longest ring and its own highest order, and is one batched matrix
-multiplication. On a full grid all rings have the same length and there is only one band.
+multiplication. On a full grid all rings have the same length and there is only one band. Its rings also
+have the same matrix, which is then kept only once on GPUs, with the rings as further columns of the one
+matrix multiplication (Reactant keeps a copy per ring).
 
 ### Usage and memory
 
-Both are controlled by the keyword `dft_bands`, the largest number of bands: 1 uses the symmetry only,
-0 is the padded transform without the symmetry. By default the number of bands grows with the resolution:
-1 up to T128, 4 up to T512 and 16 above (`SpeedyTransforms.DEFAULT_BANDS`,
-`SpeedyTransforms.default_dft_bands`).
+All three are controlled by the keyword `dft_bands`, the largest number of bands: 1 uses the symmetries only,
+0 is no DFT in bands (FFTs; on Reactant the padded DFT without the symmetry). The default depends on the
+architecture (`SpeedyTransforms.default_dft_bands`), and where it is a DFT the number of bands grows with
+the resolution (`SpeedyTransforms.DEFAULT_BANDS`):
+
+| Architecture           | Default `dft_bands`                                 | Fourier transform                         |
+| ---------------------- | --------------------------------------------------- | ----------------------------------------- |
+| CPU                    | 0                                                   | FFTs (FFTW)                               |
+| GPU with CUDA          | 1 up to T128, 4 up to T512, 16 up to T1024, 0 above | DFT with cuBLAS, above T1024 FFTs (cuFFT) |
+| GPU with Metal         | as with CUDA                                        | DFT with MPSGraph, above T1024 FFTs       |
+| GPU with AMDGPU        | as with CUDA                                        | DFT with rocBLAS, above T1024 FFTs        |
+| Reactant               | 1 up to T128, 4 up to T512, 16 above                | DFT with XLA                              |
 
 ```julia
-using Reactant, CUDA
+using CUDA
 using SpeedyWeather
 
-spectral_grid = SpectralGrid(truncation = 256, nlayers = 8, architecture = SpeedyWeather.ReactantDevice())
-spectral_transform = SpectralTransform(spectral_grid; dft_bands = 8)
+spectral_grid = SpectralGrid(truncation = 256, nlayers = 8, architecture = SpeedyWeather.GPU())
+spectral_transform = SpectralTransform(spectral_grid; dft_bands = 8)    # 0: FFTs
 model = PrimitiveWetModel(spectral_grid; spectral_transform)
 ```
 
-The results are the same sums in another order, so they only differ in rounding. The matrices of the
-analysis and the synthesis together need the following memory in Float32 on the default
-`OctahedralGaussianGrid`:
+The results are the same sums in another order, so they only differ in rounding. The bands and their
+matrices are the same on all architectures (`SpeedyTransforms.FourierBands`), only the way they are
+executed differs. The matrices need the following memory in Float32 on the default
+`OctahedralGaussianGrid`. The padded transform has one matrix for each direction. In bands both directions
+use the same matrix.
 
-| Truncation | Padded (`dft_bands = 0`) | Symmetry (`dft_bands = 1`) | 4 bands | 8 bands | 16 bands | No padding |
-| ---------- | ------------------------ | -------------------------- | ------- | ------- | -------- | ---------- |
-| T128       | 79 MB                    | 39 MB                      | 23 MB   | 20 MB   | 19 MB    | 18 MB      |
-| T256       | 617 MB                   | 308 MB                     | 175 MB  | 155 MB  | 146 MB   | 137 MB     |
-| T512       | 4.9 GB                   | 2.4 GB                     | 1.4 GB  | 1.2 GB  | 1.1 GB   | 1.1 GB     |
-| T1024      | 38.9 GB                  | 19.4 GB                    | 10.8 GB | 9.6 GB  | 9.0 GB   | 8.4 GB     |
-| T2048      | 311 GB                   | 155 GB                     | 86 GB   | 76 GB   | 71 GB    | 66 GB      |
+| Truncation | Padded (`dft_bands = 0`, Reactant) | Symmetries (`dft_bands = 1`) | 4 bands | 8 bands | 16 bands | No padding |
+| ---------- | ---------------------------------- | ---------------------------- | ------- | ------- | -------- | ---------- |
+| T128       | 79 MB                              | 10 MB                        | 6 MB    | 5 MB    | 5 MB     | 5 MB       |
+| T256       | 617 MB                             | 77 MB                        | 44 MB   | 39 MB   | 36 MB    | 34 MB      |
+| T512       | 4.9 GB                             | 610 MB                       | 342 MB  | 303 MB  | 283 MB   | 265 MB     |
+| T1024      | 38.9 GB                            | 4.9 GB                       | 2.7 GB  | 2.4 GB  | 2.2 GB   | 2.1 GB     |
+| T2048      | 310 GB                             | 38.8 GB                      | 21.6 GB | 19.0 GB | 17.8 GB  | 16.6 GB    |
 
 Every band is a few more operations per transform. At T128 and below these cost more than the smaller
 matrices save, hence the default of one band there; the higher the resolution the more bands pay. More
 bands approach the memory of the matrices without any padding (last column) but can't go below it, and
 that memory grows with the cube of the truncation, 8 times per doubling. As there are no FFTs on Reactant
-to fall back to, the matrices of the DFT limit the resolution that fits on a device: on a GPU with 80 GB
-to about T1400 with a model next to them.
+to fall back to, the matrices of the DFT limit the resolution that fits on a device there: they need 2.2 GB
+at T1024 and 18 GB at T2048.
+
+### The truncated DFT on GPUs
+
+On a GPU (`SpeedyWeather.GPU()`) the DFT in bands replaces the FFTs of the latitude rings. A reduced grid
+needs one FFT per ring and hemisphere, hundreds of small FFTs per transform, and their number sets the time
+of the Fourier transform, not their size (also when they are replayed from a GPU graph, see
+[GPU Graphs](@ref)). The DFT is instead one batched matrix multiplication per band of rings, by the BLAS
+library of the backend (called through `NNlib.batched_mul!`, as for the
+[Legendre transform in bands of orders](@ref legendre_bands)), with one kernel before it that forms the sums
+and differences of the four points of every quad of all rings, and one after it that rotates the results
+into the scratch memory of the Legendre transform. It computes what the FFTs compute, so the Legendre transform is
+the same with either.
+
+The kernels need scratch memory for the operands and results of the matrix multiplications, proportional to
+the number of layers: 37 MB at T128, 102 MB at T256, 401 MB at T512 and 1.4 GB at T1024 for 73 layers (what a
+`PrimitiveWetModel` with 8 layers transforms at once), next to the matrices of the table above. With the DFT
+no batched FFT plans are made. A `PrimitiveWetModel` with 8 layers at T1024 then has 12.4 GB in use on the
+device, with FFTs 11.9 GB.
+
+By default the DFT is used on GPUs up to T1024 and FFTs above, where its matrices are many GB; pass
+`dft_bands` to choose. The number of bands and that limit were measured with CUDA on an Nvidia H100. Metal
+and AMDGPU use the same ones, not measured there yet.
+
+On an Nvidia H100 a time step of the `PrimitiveWetModel` takes, with FFTs in CUDA graphs
+(`dft_bands = 0`) and with the DFT in the default number of bands:
+
+| Truncation | FFTs, 8 layers | DFT, 8 layers | FFTs, 24 layers | DFT, 24 layers |
+| ---------- | -------------- | ------------- | --------------- | -------------- |
+| T32        | 0.95 ms        | 0.89 ms       | 1.22 ms         | 0.89 ms        |
+| T64        | 1.75 ms        | 0.84 ms       | 2.23 ms         | 0.97 ms        |
+| T128       | 3.77 ms        | 0.98 ms       | 4.93 ms         | 1.93 ms        |
+| T256       | 9.10 ms        | 2.33 ms       | 12.6 ms         | 5.23 ms        |
+| T512       | 24.2 ms        | 8.50 ms       | 37.1 ms         | 20.6 ms        |
+| T1024      | 68.0 ms        | 36.5 ms       |                 |                |
+
+With 8 layers that is 3913 instead of 1882 simulated years per day at T64, 1675 instead of 436 at T128, 352
+instead of 90 at T256, 48 instead of 17 at T512 and 5.6 instead of 3.0 at T1024. The gain is largest where the
+FFTs are most of a time step. It shrinks with more layers and at high resolution: the matrix multiplications
+grow with both, the time of the FFTs hardly with the layers.
+
+### Accuracy of the zonal mean
+
+A matrix multiplication adds up the points of a ring for its zonal mean (the order ``m = 0``) in Float32,
+for a field like temperature many terms of one sign. An FFT adds them in pairs. The matrix multiplication
+of XLA on Reactant adds them one after the other, with 10 to 30 times the rounding error of an FFT, that of
+cuBLAS has 1.4 to 2.2 times the error of an FFT (T64 to T512). That error is white in the degree ``l``,
+larger than the true zonal-mean coefficients of a smooth field at high degrees, and enters the tendencies
+anew at every time step: in the Jablonowski-Williamson baroclinic wave at T256 the zonal mean of the lowest
+layer drifted from the CPU by an order of magnitude more with Reactant than on the other backends.
+
+With `dft_shift = true` the transform from grid to spectral first subtracts a shift from all points of a
+ring, a value close to them: the mean of the four points of its first quad (with Reactant's padded
+transform, `dft_bands = 0`, its first point). A constant on a ring is only in its order ``m = 0``, as the
+constant times the number of points, which is added back after the multiplication. So any shift cancels
+exactly and the multiplications only add up small remainders. The zonal mean is then more accurate than
+with an FFT (with cuBLAS 0.2 instead of 0.4 times the Float32 precision in the root mean square), and
+for a field with a large mean so are the other orders. The transform from spectral to grid is unchanged.
+The shift is the same on all architectures with a truncated DFT (it is unused with FFTs) and off by
+default:
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; dft_shift = true)
+```
 
 ### Bands of orders in the Legendre transform
 

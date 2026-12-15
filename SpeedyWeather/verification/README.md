@@ -4,7 +4,8 @@ Scripts that check whether the GPU and Reactant code paths reproduce the CPU ref
 Jablonowski-Williamson baroclinic wave (a dynamical-core test of the whole model). Every run is in
 Float32, the model default. The variants are defined in the registry `variants.jl`. In addition,
 `batching/` measures how much faster the model runs on the GPU because it batches its spectral
-transforms. The scripts use the benchmark environment (`--project=SpeedyWeather/benchmark`).
+transforms, and `fourier/` how long a spectral transform takes with each of the three Fourier transforms
+of the CUDA backend and with the matrix transform. The scripts use the benchmark environment (`--project=SpeedyWeather/benchmark`).
 
 In the baroclinic wave, bitwise agreement is not expected: the backends order operations differently
 and the flow is chaotic, so rounding differences grow. A backend's difference from the CPU reference
@@ -34,6 +35,13 @@ The speedup from batching the transforms on the GPU, in `batching/`:
 | `batching/run_batching.jl` | Batched against split (one transform per variable) transforms on CUDA, PrimitiveWet at several truncations: timings and a correctness check. |
 | `batching/report_batching.jl` | Table and figure from the batching results. |
 
+The Fourier transforms of the CUDA backend, in `fourier/`:
+
+| File | Purpose |
+|---|---|
+| `fourier/run_fourier.jl` | cuFFT without graphs, cuFFT with graphs, the truncated DFT in bands and the matrix transform on CUDA: the time of a complete spectral transform of 73 and of 8 layers at several truncations, and a correctness check. |
+| `fourier/report_fourier.jl` | Tables and figure from those results. |
+
 Each test writes its results and figures into `results/` and `figures/` in its own directory, both
 ignored by git.
 
@@ -50,6 +58,7 @@ for seed in 1 2 3; do
 done
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl cuda --truncation 64 --nlayers 8
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl reactant-gpu --truncation 64 --nlayers 8
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl reactant-gpu-noshift --truncation 64 --nlayers 8
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/compare_jw.jl
 ```
 
@@ -111,8 +120,8 @@ julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/b
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl
 ```
 
-Two models per resolution, both with the FFT + Legendre `SpectralTransform`, also below T100 where the
-model's default on the GPU is the dense matrix transform:
+Two models per resolution, both with the FFT + Legendre `SpectralTransform` (`dft_bands = 0`; the model's
+default Fourier transform on the GPU is a truncated DFT, which has no FFT plans per batch size):
 
 - **batched**: the GPU default `transform_batch`, every call is one batched transform;
 - **split**: `transform_batch = [1, nlayers]`, and `run_batching.jl` adds a method of
@@ -147,6 +156,49 @@ rounds to within 0.01. At T128–T512 the batched SYPD matches the benchmark REA
 rows within 1%. The split is bitwise identical without Legendre bands (and at T171); with bands it
 differs at rounding level, less than the CPU model does. The full sweep takes 34 min on one H100
 (job script: 16 CPUs, 64 GB, `gpupreempt`).
+
+## Fourier transforms on the GPU
+
+How long a complete spectral transform (Legendre and Fourier transform) takes on CUDA with each of the
+three Fourier transforms that the `SpectralTransform` has there, and with the `MatrixSpectralTransform`.
+Only the transform is timed, not a model. On a reduced grid the rings have different numbers of points, so
+FFTs are one per latitude ring and hemisphere, hundreds of small ones per transform:
+
+- **cuFFT without graphs** (`dft_bands = 0, gpu_graphs = false`): every FFT is launched on its own;
+- **cuFFT with graphs** (`dft_bands = 0, gpu_graphs = true`): the FFTs of a transform are recorded into a
+  CUDA graph and replayed with one launch;
+- **truncated DFT in bands** (`dft_bands > 0`, the default up to T1024): only the orders up to the
+  truncation, as batched matrix products of cuBLAS, one per band of rings;
+- **matrix transform** (`MatrixSpectralTransform`): the whole transform as one dense matrix per direction.
+  Its two matrices need 5 GB at T128, 17 GB at T171 and 82 GB at T256, so it is only run where they take
+  at most half the memory of the device (up to T171 on an H100 or A40).
+
+```bash
+julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/fourier/run_fourier.jl
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/fourier/report_fourier.jl
+```
+
+The transforms are built as a model with 8 layers builds them (`--nlayers`); the three
+`SpectralTransform`s only differ in these keywords, their Legendre transform is the default of the
+truncation. Timed
+are transforms of 73 layers (9 × 8 + 1, all tendencies of the `PrimitiveWetModel` in one call, the largest
+transform of a time step) and of 8 layers (one variable), from spectral to grid and from grid to spectral.
+Every transform uses the same arrays in all its calls, as in a model, so that the CUDA graphs captured on
+the first call are replayed. A timed run is a number of transforms in one direction with one
+synchronisation of the device at the end; that number is the same for all transforms and is chosen so
+that a run takes about half a second with cuFFT without graphs. There are 10 timed runs per transform and
+round and 3 rounds, the order rotates from round to round. Before timing, all transforms and the CPU
+transform take the same coefficients to the grid and back, and their results are compared to those with
+graphs: the FFTs with and without graphs are the same computation, the DFT and the matrix transform must
+only differ in rounding, by about as much as the CPU transform does.
+
+Defaults: T32, 43, 64, 86, 128, 171, 256, 342 and 512 (`--truncations`). One results file per truncation,
+`fourier/results/T<truncation>L<nlayers>.json`, with both numbers of layers: all timed runs, the medians
+per direction, the speedups, the number of CUDA graphs, the check, the device, the commit and the package
+versions. An existing file is skipped unless `--overwrite`. `report_fourier.jl` writes
+`fourier_summary.md`, `fourier.csv` and the figure `fourier.{png,pdf}` into `fourier/figures/`: the time
+of a transform to grid and back against truncation, one panel for 8 and one for 73 layers.
+
 
 ## Adding a variant
 

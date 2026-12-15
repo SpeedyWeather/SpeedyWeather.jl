@@ -32,7 +32,8 @@ run!(simulation, period=Day(10))
 
 ## GPU Graphs
 
-On GPU, the batched Fourier transform (part of the spectral transform) can be accelerated with
+On GPU, the batched Fourier transform with FFTs (part of the spectral transform; `dft_bands = 0`, see
+[Truncated discrete Fourier transform](@ref truncated_dft) for when that is the default) can be accelerated with
 GPU graphs (CUDA graphs / HIP graphs). With reduced ring grids used, rings / latitudes have different
 numbers of grid points per latitude. 
 This means that the Fourier transform can't be computed as just one large batched FFT. 
@@ -53,7 +54,7 @@ spectral_transform = SpectralTransform(spectral_grid; gpu_graphs = true)
 model = PrimitiveWetModel(spectral_grid; spectral_transform)
 ```
 
-On **CUDA**, GPU graphs are enabled by default.
+On **CUDA**, GPU graphs are enabled by default for the FFTs.
 
 On **AMDGPU**, the HIP-graphs implementation mirrors the CUDA one but is **disabled by default**.
 It has been verified stable on datacenter/CDNA hardware (e.g. LUMI), but caused failures on the
@@ -83,14 +84,13 @@ polynomials once for all layers, which makes the Legendre transform several time
 resolution: on an Nvidia H100 a transform there and back of 73 layers takes 5.6 instead of 7.0 ms at T256,
 15 instead of 28 ms at T512 and 44 instead of 150 ms at T1024. A `PrimitiveWetModel` with 8 layers then
 runs at 89 instead of 78 simulated years per day at T256 and at 17 instead of 11 at T512, with 24 layers
-at 65 instead of 49 and at 11 instead of 5.7.
+at 65 instead of 49 and at 11 instead of 5.7 (all with FFTs as the Fourier transform, `dft_bands = 0`).
 
 As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
 
-- On **CUDA** and **Metal** the bands are the default from T128 on (1 band at T128, 4 up to T512, 16
-  above).
-- On **AMDGPU** the bands are implemented but have not been measured, so the kernels without bands stay the
-  default. Pass `legendre_bands` to try them.
+- On **CUDA**, **Metal** and **AMDGPU** the bands are the default from T128 on (1 band at T128, 4 up to
+  T512, 16 above). They were measured with CUDA and Metal; AMDGPU uses the same numbers, not measured there
+  yet.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands
@@ -165,8 +165,8 @@ the rest of the time step:
 
 - The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
   Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
-  similar length (see [Truncated discrete Fourier transform on Reactant](@ref)). Its matrices need
-  memory that grows with the cube of the truncation: 175 MB at T256, 1.4 GB at T512 and 9.0 GB at T1024
+  similar length (see [Truncated discrete Fourier transform](@ref truncated_dft)). Its matrices need
+  memory that grows with the cube of the truncation: 44 MB at T256, 342 MB at T512 and 2.2 GB at T1024
   in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
   on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
   into many separately launched kernels, one FFT per latitude on a reduced grid.
@@ -202,7 +202,7 @@ A model runs stably with TF32 transforms but its results deviate from those in F
 on the CPU or with CUDA.jl).
 
 **The matrix products of the `SpectralTransform` are therefore in Float32 by default**, independent of
-the default of the device, see [Truncated discrete Fourier transform on Reactant](@ref). Nothing needs
+the default of the device, see [Truncated discrete Fourier transform](@ref truncated_dft). Nothing needs
 to be set for a model with the default transform. With `SpectralTransform(spectral_grid; full_precision
 = false)` they are in the default precision of the device, which makes a time step of the
 `PrimitiveWetModel` on an H100 10% (T128, 8 layers) to 14% (T512, 24 layers) faster.

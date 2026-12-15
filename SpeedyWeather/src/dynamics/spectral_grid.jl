@@ -346,17 +346,14 @@ Largest batch dimension `K` (number of columns) any model emits in a single tran
 max_transform_batch(nlayers::Integer) = 9 * nlayers + 1
 
 """$(TYPEDSIGNATURES)
-Chooses the transform based on resolution and architecture. For low-resolution
-GPU a MatrixSpectralTransform is returned, otherwise the SpectralTransform. On Reactant
-always the SpectralTransform: it computes the Fourier transform as a truncated DFT (matrix
-multiplies that XLA can accelerate more efficently)."""
-function WhichTransform(spectral_grid::SpectralGrid; kwargs...)
-    if (spectral_grid.truncation <= 100 && spectral_grid.architecture isa GPU)
-        return MatrixSpectralTransform(spectral_grid; kwargs...)
-    else
-        return SpectralTransform(spectral_grid; kwargs...)
-    end
-end
+Chooses the transform of a model: the `SpectralTransform` at every resolution and on every architecture.
+Until its Fourier transform became a truncated DFT on GPUs (`SpeedyTransforms.default_dft_bands`, as it
+always was on Reactant) this was the `MatrixSpectralTransform` on GPUs up to T100. On an Nvidia H100 with CUDA
+a time step of the `PrimitiveWetModel` with 8 layers now takes as long with the `SpectralTransform` as with
+the matrix transform at T32 and T43 (1 to 2% longer) and less from T64 on (1.2 times at T64, 7 times at T128),
+of the `ShallowWaterModel` less from T32 on, and its matrices are far smaller. Pass a
+`MatrixSpectralTransform` as `spectral_transform` to a model to use that instead."""
+WhichTransform(spectral_grid::SpectralGrid; kwargs...) = SpectralTransform(spectral_grid; kwargs...)
 
 """$(TYPEDSIGNATURES)
 Default `transform_batch` for a `SpectralGrid`. Architecture-dependent because:

@@ -10,8 +10,9 @@
 #                    register the device array types), e.g. [:CUDA] or [:CUDA, :Reactant]
 #   setup            called once after the packages are loaded, e.g. to choose Reactant's backend
 #   architecture     () -> architecture, called after `setup`
-#   transform        spectral_grid -> spectral transform, ALWAYS explicit: the model default
-#                    depends on the architecture (e.g. the dense matrix transform on GPU() up to T100)
+#   transform        spectral_grid -> spectral transform, ALWAYS explicit: what the default
+#                    `SpectralTransform` is depends on the architecture and the truncation (FFTs or a
+#                    truncated DFT, the Legendre transform with or without bands)
 #   device           () -> String describing the device, for the results file
 #
 # Functions in `setup`, `architecture` and `device` that use a backend package refer to it as
@@ -32,7 +33,7 @@ const VARIANTS = Dict(
     ),
     "cuda" => (;
         label = "CUDA",
-        description = "CUDA.jl GPU: KernelAbstractions kernels, cuFFT with graphs (default SpectralTransform)",
+        description = "CUDA.jl GPU: KernelAbstractions kernels, truncated DFT in bands with cuBLAS and its zonal-mean shift, banded Legendre from T128 (default SpectralTransform)",
         packages = [:CUDA],
         setup = () -> nothing,
         architecture = () -> SpeedyWeather.GPU(),
@@ -41,20 +42,20 @@ const VARIANTS = Dict(
     ),
     "reactant-gpu" => (;
         label = "Reactant GPU",
-        description = "Reactant on the GPU: banded Legendre, truncated DFT in bands (default SpectralTransform)",
+        description = "Reactant on the GPU: banded Legendre, truncated DFT in bands with its zonal-mean shift (default SpectralTransform)",
         packages = [:CUDA, :Reactant],      # CUDA for Reactant's raising of KernelAbstractions kernels
         setup = () -> reactant_backend!("gpu"),
         architecture = () -> SpeedyWeather.ReactantDevice(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
         device = () -> reactant_device(),
     ),
-    "reactant-gpu-shift" => (;
-        label = "Reactant GPU, zonal-mean shift",
-        description = "Reactant on the GPU with the zonal-mean shift of the truncated DFT (SpectralTransform with dft_shift = true), otherwise as reactant-gpu",
+    "reactant-gpu-noshift" => (;
+        label = "Reactant GPU, zonal-mean shift off",
+        description = "Reactant on the GPU without the zonal-mean shift of the truncated DFT (SpectralTransform with dft_shift = false), otherwise as reactant-gpu",
         packages = [:CUDA, :Reactant],
         setup = () -> reactant_backend!("gpu"),
         architecture = () -> SpeedyWeather.ReactantDevice(),
-        transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = true),
+        transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = false),
         device = () -> reactant_device(),
     ),
     "reactant-cpu" => (;

@@ -25,7 +25,7 @@ struct SpectralTransform{
         BRFFTSerialType,            # <: Vector{<:AbstractFFTs.Plan}  (K=1, 1-D inverse plans)
         RFFTBatchedType,            # <: Dict{Int, <:Vector{<:AbstractFFTs.Plan}}  (K>1, 2-D forward)
         BRFFTBatchedType,           # <: Dict{Int, <:Vector{<:AbstractFFTs.Plan}}  (K>1, 2-D inverse)
-        DFTBandsType,               # Nothing, or the matrices of the DFT in bands of latitude rings (Reactant)
+        DFTBandsType,               # Nothing, or the FourierBands of the Fourier transform as DFT in bands of latitude rings
         LegendreBandsType,          # Nothing, or the LegendreBands of the Legendre transform in bands of orders
     } <: AbstractSpectralTransform{NF, AR}
 
@@ -122,10 +122,12 @@ struct SpectralTransform{
     # (backend-dependent, see below) rather than a flat `true`/`false`.
     gpu_graphs::Bool
 
-    # TRUNCATED DFT IN BANDS OF LATITUDE RINGS with the east-west symmetry of the rings, only on Reactant, see
-    # `default_dft_bands`, `fourier_band_matrices` and SpeedyTransformsReactantExt: the matrices per band and
-    # their layout, `nothing` with `dft_bands = 0` (then `fourier_matrix_forward` and `fourier_matrix_inverse`
-    # are used, all rings padded to the longest) and on other architectures.
+    # TRUNCATED DFT IN BANDS OF LATITUDE RINGS with the four-point symmetry of the rings, one batched matrix
+    # product per band and direction in place of the FFTs of the rings, see `default_dft_bands` and
+    # fourier_bands.jl: a `FourierBands` with the matrices per band and, for the kernels of the architectures
+    # other than Reactant, their index tables and scratch memory (on Reactant its rotations). `nothing` with
+    # `dft_bands = 0`: then FFTs, and on Reactant `fourier_matrix_forward` and `fourier_matrix_inverse` (all
+    # rings padded to the longest).
     dft_bands::DFTBandsType
 
     # LEGENDRE TRANSFORM IN BANDS OF ORDERS, one batched matrix product per band and direction, see
@@ -142,14 +144,15 @@ struct SpectralTransform{
     # architectures.
     full_precision::Bool
 
-    # ZONAL-MEAN SHIFT OF THE TRUNCATED DFT on Reactant, see SpeedyTransformsReactantExt: the matrix products
-    # accumulate the sum of a ring (its zonal mean, the order m = 0) sequentially in Float32, with 10-30 times the
-    # rounding error of an FFT, enough to drift the zonal mean of a model (docs/dev/2026-12/2026-12-04-reactant-
-    # zonal-difference.md). With `true` the forward transform subtracts a per-ring shift (half the sum of the
-    # first east-west pair from both points of every pair, or the first point without the symmetry) from the grid
-    # points, so that the products only accumulate small residuals, and adds it back to m = 0 in Float64 (the
-    # extension takes the ring's weight from the grid when it traces the transform: no array here, which Enzyme
-    # would have to classify). A few percent of the forward transform; unused on other architectures.
+    # ZONAL-MEAN SHIFT OF THE TRUNCATED DFT, see fourier_bands.jl and SpeedyTransformsReactantExt: the matrix
+    # products accumulate the sum of a ring (its zonal mean, the order m = 0) in Float32 from many terms of one
+    # sign, on Reactant with 10-30 times the rounding error of an FFT, enough to drift the zonal mean of a model
+    # (docs/dev/2026-12/2026-12-04-reactant-zonal-difference.md). With `true`, the default, the forward
+    # transform subtracts a per-ring shift from the grid points (a quarter of the sum of the first quad of the
+    # ring with the DFT in bands of rings, the first point of the ring with Reactant's DFT without bands), so
+    # that the products only accumulate small residuals, and adds it back to m = 0 (nothing of it is stored
+    # here: the kernels read the points again, the extension takes what it needs from the grid when it traces
+    # the transform). On Reactant 1 % of a time step, not measurable with the kernels; unused with FFTs.
     dft_shift::Bool
 end
 
@@ -178,6 +181,12 @@ resolution, the more bands pay."""
 const DEFAULT_BANDS = (128 => 1, 512 => 4)
 const DEFAULT_BANDS_ABOVE = 16
 
+"""Highest spectral truncation (1-based `mmax`) up to which the Fourier transform is a truncated DFT in bands
+of latitude rings by default on the GPU backends, see [`default_dft_bands`](@ref). Its
+matrices grow with the cube of the truncation (2.2 GB at T1024 in Float32) and it was not measured above;
+there FFTs are the default."""
+const GPU_DFT_BANDS_MAX_TRUNCATION = 1024
+
 """Lowest spectral truncation (1-based `mmax`) from which the Legendre transform is in bands of orders by
 default on GPU backends that have them as default, see [`default_legendre_bands`](@ref). Below, the three
 kernel launches of the bands cost more than the one of the kernel without bands (on an Nvidia H100 with one
@@ -196,28 +205,45 @@ end
 
 """$(TYPEDSIGNATURES)
 Default value for the `dft_bands` keyword of [`SpectralTransform`](@ref): the number of bands of latitude
-rings of the truncated DFT with the east-west symmetry of the rings, 0 for the truncated DFT with all rings
-padded to the longest. On Reactant, where the Fourier transform is a truncated DFT, the more bands the
-higher the truncation (see [`DEFAULT_BANDS`](@ref)) if all rings have an even number of longitudes (as the
-symmetry needs), otherwise 0. On other architectures 0 (they use FFTs)."""
-default_dft_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum, grid::AbstractGrid) = 0
-function default_dft_bands(::ReactantDevice, spectrum::AbstractSpectrum, grid::AbstractGrid)
-    even_rings = all(j -> iseven(RingGrids.get_nlon_per_ring(grid, j)), 1:grid.nlat_half)
-    return even_rings ? default_bands(spectrum) : 0
-end
+rings of the Fourier transform as truncated DFT with the four-point symmetry of the rings, one batched matrix
+product per band and direction; 0 for FFTs (on Reactant, where the Fourier transform always is a truncated
+DFT: with all rings padded to the longest). On Reactant the more bands the higher the truncation (see
+[`DEFAULT_BANDS`](@ref)) if all rings have a multiple of four longitudes (as the symmetry needs), otherwise 0.
+On the GPU backends (CUDA, Metal, AMDGPU; a method in their extension) the same number of bands up to
+[`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) and FFTs above, see [`gpu_dft_bands`](@ref). On the CPU 0. As for
+[`default_legendre_bands`](@ref) the method for an architecture dispatches on its device. Passing `dft_bands`
+to `SpectralTransform` overrides this."""
+default_dft_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    default_dft_bands(device(architecture), spectrum, grid)
+default_dft_bands(backend, spectrum::AbstractSpectrum, grid::AbstractGrid) = 0    # fallback: the CPU, other backends
+
+"""$(TYPEDSIGNATURES)
+The default number of bands of the truncated DFT on the GPU backends, the same on all of them: that of
+[`DEFAULT_BANDS`](@ref) for the truncation of `spectrum` up to [`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) if all
+rings of `grid` have a multiple of four longitudes, otherwise 0 (FFTs). Measured with CUDA on an Nvidia H100;
+with Metal and AMDGPU the same number is used without a measurement there."""
+gpu_dft_bands(spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    spectrum.mmax <= GPU_DFT_BANDS_MAX_TRUNCATION && has_symmetric_rings(grid) ? default_bands(spectrum) : 0
+default_dft_bands(::ReactantDevice, spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    has_symmetric_rings(grid) ? default_bands(spectrum) : 0
+
+"""$(TYPEDSIGNATURES)
+Do all latitude rings of `grid` have a multiple of four longitudes, as the four-point symmetry of the truncated
+DFT in bands of rings needs? All grids of RingGrids have."""
+has_symmetric_rings(grid::AbstractGrid) = all(j -> RingGrids.get_nlon_per_ring(grid, j) % 4 == 0, 1:grid.nlat_half)
 
 """$(TYPEDSIGNATURES)
 Default value for the `legendre_bands` keyword of [`SpectralTransform`](@ref): the number of bands of
 orders of the Legendre transform as batched matrix products, 0 for the Legendre transform without bands.
-On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on Nvidia GPUs
-(CUDA) and Apple GPUs (Metal) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on. Otherwise 0: loops on the CPU,
-one kernel per direction on GPUs at low resolution and on GPU backends where the bands have not been
-measured (AMDGPU). As for
+On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on the GPU
+backends (CUDA, Metal, AMDGPU) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on; measured with CUDA and Metal, with
+AMDGPU the same numbers without a measurement there. Otherwise 0: loops on the CPU, one kernel per direction
+on GPUs at low resolution. As for
 [`default_gpu_graphs`](@ref) the method for an architecture dispatches on its device, and the extension of
 a backend adds its method. Passing `legendre_bands` to `SpectralTransform` overrides this."""
 default_legendre_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum) =
     default_legendre_bands(device(architecture), spectrum)
-default_legendre_bands(backend, spectrum::AbstractSpectrum) = 0     # fallback: the CPU, backends not measured
+default_legendre_bands(backend, spectrum::AbstractSpectrum) = 0     # fallback: the CPU, other backends
 default_legendre_bands(::ReactantDevice, spectrum::AbstractSpectrum) = default_bands(spectrum)
 
 """
@@ -225,9 +251,9 @@ $(TYPEDSIGNATURES)
 Generator function for a SpectralTransform struct. With `NF` the number format,
 `Grid` the grid type `<:AbstractGrid` and spectral truncation `lmax, mmax` this function sets up
 necessary constants for the spetral transform. Also plans the Fourier transforms, retrieves the colatitudes,
-and preallocates the Legendre polynomials and quadrature weights. On Reactant the Fourier transform is a
-truncated DFT in `dft_bands` bands of rings; `dft_shift = true` makes its zonal mean as accurate as an FFT's
-(see the struct)."""
+and preallocates the Legendre polynomials and quadrature weights. With `dft_bands > 0` (and always on
+Reactant) the Fourier transform is a truncated DFT; `dft_shift = true`, the default, makes its zonal mean
+as accurate as an FFT's (see the struct)."""
 function SpectralTransform(
         spectrum::AbstractSpectrum,                     # Spectral truncation
         grid::AbstractGrid;                             # grid used and resolution, e.g. FullGaussianGrid
@@ -236,13 +262,11 @@ function SpectralTransform(
         transform_batch::AbstractVector{<:Integer} = Int[1, nlayers],                   # list of batch sizes K to pre-plan FFTs for (independent of scratch size)
         LegendreShortcut::Type{<:AbstractLegendreShortcut} = LegendreShortcutLinear,    # shorten Legendre loop over order m
         gpu_graphs::Bool = default_gpu_graphs(spectrum.architecture),               # use GPU-graphs accelerated Fourier path (CUDA, AMDGPU); backend-dependent default
-        dft_bands::Integer = default_dft_bands(spectrum.architecture, spectrum, grid),                  # bands of latitude rings of the symmetric truncated DFT, 0: all rings padded to the longest (Reactant only)
+        dft_bands::Integer = default_dft_bands(spectrum.architecture, spectrum, grid),                  # bands of latitude rings of the Fourier transform as truncated DFT, 0: FFTs (Reactant: all rings padded to the longest)
         legendre_bands::Integer = default_legendre_bands(spectrum.architecture, spectrum),              # bands of orders of the Legendre transform as batched matrix products, 0: without bands
         full_precision::Bool = true,            # matrix products in the highest precision instead of the default of the device (Reactant only)
-        dft_shift::Bool = false,                # per-ring shift before the truncated DFT for an accurate zonal mean (Reactant only)
+        dft_shift::Bool = true,                 # per-ring shift before the truncated DFT for an accurate zonal mean (unused with FFTs)
     )
-    dft_bands > 0 && !(spectrum.architecture isa ReactantDevice) &&
-        throw(ArgumentError("dft_bands > 0 (the Fourier transform as truncated DFT) is only implemented for ReactantDevice, not $(spectrum.architecture)."))
     (dft_bands < 0 || legendre_bands < 0) &&
         throw(ArgumentError("dft_bands = $dft_bands and legendre_bands = $legendre_bands can't be negative."))
     # planned_K controls which Ks get pre-built FFT plans. K=1 is always planned (it is the
@@ -321,8 +345,14 @@ function SpectralTransform(
     fourier_matrix_forward, fourier_matrix_inverse = dft_bands > 0 ?
         (on_architecture(architecture, zeros(NF, 0)), on_architecture(architecture, zeros(NF, 0))) :
         dense_fourier_matrices(architecture, NF, nlons, lon_offsets, solid_angles, mmax)
+    # ... or in bands of latitude rings on every architecture, see the struct field: its matrices, and for its
+    # kernels index tables and scratch memory of as many layers as the scratch memory of the transform (on
+    # Reactant rotations with the solid angles and the longitude offsets)
     dft_band_matrices = dft_bands > 0 ?
-        fourier_band_matrices(architecture, NF, dft_bands, nlons, lon1s, solid_angles, mmax) : nothing
+        fourier_band_matrices(
+            architecture, NF, dft_bands, nlons, mmax_truncation;
+            nlayers = _scratch_nlayers(architecture, nlayers, planned_K), rings, nlat, mmax, lon1s, solid_angles,
+        ) : nothing
 
     # SCRATCH MEMORY FOR FOURIER NOT YET LEGENDRE TRANSFORMED AND VICE VERSA
     # CPU always chunks unplanned K down to the largest planned batch, so scratch only needs
@@ -331,8 +361,12 @@ function SpectralTransform(
     scratch_memory = ScratchMemory(NF, architecture, grid, _scratch_nlayers(architecture, nlayers, planned_K))
 
     # PLAN THE FFTs: concretely-typed serial (K=1) plan vectors + batched (K>1) plan Dicts
+    # With the truncated DFT in bands of rings on a GPU only the serial plans (which a call with more layers
+    # than the scratch memory would fall back to): the batched ones are never used there but take time and
+    # device memory, on the CPU they still set the chunks of a call with many layers
+    fft_planned_K = dft_bands > 0 && architecture isa Architectures.GPU ? Int[1] : planned_K
     rfft_plan_serial, brfft_plan_serial, rfft_plans_batched, brfft_plans_batched = plan_FFTs(
-        architecture, planned_K, NF, grid, nlayers, scratch_memory.north, rings, nlons
+        architecture, fft_planned_K, NF, grid, nlayers, scratch_memory.north, rings, nlons
     )
 
     # PRECOMPUTE (j, m) INDICES FOR THE GPU LEGENDRE TRANSFORM

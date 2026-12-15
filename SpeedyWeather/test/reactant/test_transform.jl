@@ -22,7 +22,7 @@
 end
 
 # The SpectralTransform on Reactant (SpeedyTransformsReactantExt) in its layouts: the default (Fourier transform as
-# truncated DFT with the east-west symmetry in bands of rings, Legendre transform in bands of orders, one band of
+# truncated DFT with the four-point symmetry in bands of rings, Legendre transform in bands of orders, one band of
 # each at this resolution), with several bands, and with the matrices of all rings and all orders (`dense`: all
 # rings padded to the longest, all orders to all degrees and rings). There are no FFTs on Reactant.
 # Compared with the CPU transform (FFTW) eagerly (outside of compilation) and compiled, on views into a fused parent
@@ -59,7 +59,10 @@ end
             @test 1 <= length(S.dft_bands.bands) <= (layout == :default || Grid == FullGaussianGrid ? 1 : 3)
             layout == :bands && Grid == OctahedralGaussianGrid && @test length(S.dft_bands.bands) == 3
             @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
-            @test nbytes(S.dft_bands) == sizeof(Float32) * 2 * sum(2 * b.npairs * b.N_orders * length(b.rings) for b in S.dft_bands.bands)
+            # the one matrix of every band, for both directions
+            @test nbytes(S.dft_bands) == sizeof(Float32) * sum(prod(SpeedyWeather.SpeedyTransforms.band_matrix_size(b)) for b in S.dft_bands.bands)
+            @test length(S.dft_bands.matrices) == length(S.dft_bands.bands)
+            @test !haskey(S.dft_bands.workspace, :inverse)
         else
             @test isnothing(S.dft_bands)
             dft_size = 2mmax * maximum(S.nlons) * nlat_half
@@ -294,7 +297,19 @@ end
     @test default_dft_bands(SpeedyWeather.CPU(), high, spectral_grid_cpu.grid) == default_legendre_bands(SpeedyWeather.CPU(), high) == 0
     S_cpu = SpectralTransform(spectral_grid_cpu)
     @test isnothing(S_cpu.dft_bands) && isnothing(S_cpu.legendre_bands)
-    @test_throws ArgumentError SpectralTransform(spectral_grid_cpu; dft_bands = 2)                     # only on Reactant
+    # the same bands and matrices on the other architectures, there with kernels (tested in SpeedyTransforms)
+    S_cpu_bands = SpectralTransform(spectral_grid_cpu; dft_bands = 4)
+    S_bands = SpectralTransform(spectral_grid; dft_bands = 4)
+    @test S_cpu_bands.dft_bands.bands == S_bands.dft_bands.bands
+    # ... of which the kernels keep one for all rings of a band that are alike (a full grid), Reactant one
+    # per ring
+    (; band_matrix_size) = SpeedyWeather.SpeedyTransforms
+    @test [length(W) for W in S_bands.dft_bands.matrices] == [prod(band_matrix_size(band)) for band in S_bands.dft_bands.bands]
+    @test all(zip(S_bands.dft_bands.bands, S_bands.dft_bands.matrices, S_cpu_bands.dft_bands.matrices)) do (band, W, W_cpu)
+        nrows, nquads, _ = band_matrix_size(band)
+        nmatrix = length(W_cpu) ÷ (nrows * nquads * 4)      # all rings of the band, or one that they share
+        reshape(Array(W), nrows, nquads, length(band.rings), 4)[:, :, 1:nmatrix, :] ≈ reshape(W_cpu, nrows, nquads, nmatrix, 4)
+    end
     # the Legendre transform in bands of orders has the same bands and matrices on every architecture, on
     # Reactant without the index tables and scratch memory of the kernels
     S_bands, S_cpu_bands = SpectralTransform(spectral_grid; legendre_bands = 4), SpectralTransform(spectral_grid_cpu; legendre_bands = 4)
@@ -336,9 +351,10 @@ end
 end
 
 # The zonal-mean shift of the truncated DFT (`dft_shift`): a per-ring shift subtracted before the matrix product and
-# added back to m = 0, so that the product doesn't accumulate the ring sums sequentially in Float32. With and without
-# the east-west symmetry, on a grid of north/south pairs and one with a lone equator ring. A field constant along
-# every ring has residuals of exactly zero after the shift, so all its coefficients of order m > 0 are exactly zero.
+# added back to m = 0, so that the product doesn't accumulate the ring sums sequentially in Float32. Tested in bands of
+# rings (where the shift is the mean of the four points of a ring's first quad, as in the kernels on the CPU and on
+# GPUs) and without bands (where it is the ring's first point). A field constant along every ring has residuals of
+# exactly zero after the shift, so all its coefficients of order m > 0 are exactly zero.
 @testset "SpectralTransform on Reactant with the zonal-mean shift, $layout" for (layout, keywords) in pairs(
         (bands = (; dft_shift = true), dense = (; dft_bands = 0, dft_shift = true))
     )
@@ -351,7 +367,8 @@ end
         S = SpectralTransform(spectral_grid; keywords...)
         S_cpu = SpectralTransform(spectral_grid_cpu)
         @test S.dft_shift
-        @test !SpectralTransform(spectral_grid).dft_shift          # off by default
+        @test SpectralTransform(spectral_grid).dft_shift           # on by default
+        @test !SpectralTransform(spectral_grid; dft_shift = false).dft_shift
         @test occursin("zonal-mean shift", sprint(show, S))
         @test (layout == :dense) == isnothing(S.dft_bands)
 

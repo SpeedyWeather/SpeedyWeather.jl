@@ -78,11 +78,23 @@ const TRANSFORM_STYLES = (
     (transform = "matrix", short = "MT", marker = :diamond, linestyle = :dash),
 )
 
-# Lines of the same architecture share a colour, chosen by its position in `labels` so that
-# it is the same in every figure
-function architecture_color(j::Integer)
+# Lines of the same architecture share a colour, the architecture's index into `Makie.wong_colors()`,
+# fixed so that it keeps its colour when other architectures are added or missing (as in the long-integration
+# figure, SpeedyWeather/benchmark/plot_long_integration.jl). Architectures without an entry are coloured by
+# their position `j` in `labels`.
+const ARCHITECTURE_COLORS = Dict(
+    "cpu-arm" => 1,
+    "cpu-x86" => 2,
+    "gpu-nvidia" => 3,
+    "gpu-amd" => 4,
+    "reactant-cpu" => 5,
+    "reactant-nvidia-gpu" => 6,
+    "gpu-apple" => 7,
+)
+
+function architecture_color(label, j::Integer)
     palette = Makie.wong_colors()
-    return palette[mod1(j, length(palette))]
+    return palette[mod1(get(ARCHITECTURE_COLORS, label, j), length(palette))]
 end
 
 # Legend entry showing a series' line style AND marker (scatterlines' auto-legend entry only renders as a solid line)
@@ -103,7 +115,7 @@ function plot_overview!(ax, all_results, labels, nlayers_target; fontsize = 12)
     for (j, label) in enumerate(labels)
         ov = get(all_results[label], "overview", nothing)
         ov === nothing && continue
-        color = architecture_color(j)
+        color = architecture_color(label, j)
         transforms = get(ov, "spectral_transform", fill("default", length(ov["truncation"])))
 
         for style in TRANSFORM_STYLES
