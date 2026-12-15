@@ -351,9 +351,10 @@ end
 end
 
 # The zonal-mean shift of the truncated DFT (`dft_shift`): a per-ring shift subtracted before the matrix product and
-# added back to m = 0, so that the product doesn't accumulate the ring sums sequentially in Float32. With and without
-# the east-west symmetry, on a grid of north/south pairs and one with a lone equator ring. A field constant along
-# every ring has residuals of exactly zero after the shift, so all its coefficients of order m > 0 are exactly zero.
+# added back to m = 0, so that the product doesn't accumulate the ring sums sequentially in Float32. Tested in bands of
+# rings (where the shift is the mean of the four points of a ring's first quad, as in the kernels on the CPU and on
+# GPUs) and without bands (where it is the ring's first point). A field constant along every ring has residuals of
+# exactly zero after the shift, so all its coefficients of order m > 0 are exactly zero.
 @testset "SpectralTransform on Reactant with the zonal-mean shift, $layout" for (layout, keywords) in pairs(
         (bands = (; dft_shift = true), dense = (; dft_bands = 0, dft_shift = true))
     )

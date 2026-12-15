@@ -47,8 +47,11 @@ import SpeedyTransforms: dense_position, dense_lhalf, band_indices, ring_rotatio
 #    With `dft_shift` of the `SpectralTransform` both subtract a per-ring shift from the grid points before
 #    the product and add it back to the zonal mean (m = 0): the product accumulates the ring sums sequentially
 #    in Float32, with 10-30 times the rounding error of an FFT's pairwise butterflies, which drifts the zonal
-#    mean of a model; shifted, it only accumulates small residuals, and any per-ring shift cancels exactly
-#    (see docs/dev/2026-12/2026-12-04-reactant-zonal-difference.md).
+#    mean of a model; shifted, it only accumulates small residuals, and any per-ring shift cancels exactly.
+#    Which value is subtracted from the
+#    points of a ring depends on the layout. In bands of rings (`dft_bands > 0`) it is the mean of the four
+#    points of the ring's first quad: the same value that the kernels on the CPU and on GPUs subtract, see
+#    "ZONAL-MEAN SHIFT" in src/fourier_bands.jl. Without bands (`dft_bands = 0`) it is the ring's first point.
 #  - Legendre: `dot_general`s batched over the parity (even or odd degree l-m, which gives the
 #    north/south symmetry) and the order m, two ways (`legendre_bands` of the `SpectralTransform`):
 #    - in bands of orders (`legendre_bands > 0`, the default), one per band and direction, see "LEGENDRE
@@ -651,11 +654,13 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
         quad_points = band_gather_indices(S, band)
         x₁, x₂, x₃, x₄ = (reshape(padded[points, :], nquads, nrings, 2, K) for points in quad_points)
         if S.dft_shift
-            # a quarter of the sum of the first quad of every ring (one value per ring, hemisphere and field,
-            # gathered on its own) off all four points: of their sums and differences below only the one for
-            # the cosines of the even orders changes, to small residuals. The points are shifted and not that
-            # sum, as for the pairs of the east-west symmetry, where the pairs so kept the form that XLA fuses
-            # with the gathers into one kernel (a shift of the sums alone gave a kernel 50 % slower)
+            # the zonal-mean shift, the same as in the kernels on the CPU and on GPUs ("ZONAL-MEAN SHIFT" in
+            # src/fourier_bands.jl): the mean of the four points of the first quad of every ring (one value
+            # per ring, hemisphere and field, gathered on its own) is subtracted from all points of the ring.
+            # Of their sums and differences below only the one for the cosines of the even orders changes, to
+            # small residuals. The points are shifted and not that sum, as #1478 did for the pairs of the
+            # east-west symmetry: shifted pairs kept the form that XLA fuses with the gathers into one kernel
+            # (a shift of the sums alone gave a kernel 50 % slower)
             q₁, q₂, q₃, q₄ = (padded[points[1:nquads:end], :] for points in quad_points)
             shift = reshape((q₁ .+ q₂) .+ (q₃ .+ q₄), 1, nrings, 2, K)
             quarter_shift = shift ./ 4

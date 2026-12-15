@@ -10,8 +10,9 @@
 #                    register the device array types), e.g. [:CUDA] or [:CUDA, :Reactant]
 #   setup            called once after the packages are loaded, e.g. to choose Reactant's backend
 #   architecture     () -> architecture, called after `setup`
-#   transform        spectral_grid -> spectral transform, ALWAYS explicit: the model default
-#                    depends on the architecture (e.g. the dense matrix transform on GPU() up to T100)
+#   transform        spectral_grid -> spectral transform, ALWAYS explicit: what the default
+#                    `SpectralTransform` is depends on the architecture and the truncation (FFTs or a
+#                    truncated DFT, the Legendre transform with or without bands)
 #   device           () -> String describing the device, for the results file
 #
 # Functions in `setup`, `architecture` and `device` that use a backend package refer to it as
@@ -32,11 +33,29 @@ const VARIANTS = Dict(
     ),
     "cuda" => (;
         label = "CUDA",
-        description = "CUDA.jl GPU: KernelAbstractions kernels, cuFFT with graphs (default SpectralTransform)",
+        description = "CUDA.jl GPU: KernelAbstractions kernels, truncated DFT in bands with cuBLAS, banded Legendre from T128 (default SpectralTransform)",
         packages = [:CUDA],
         setup = () -> nothing,
         architecture = () -> SpeedyWeather.GPU(),
         transform = spectral_grid -> SpectralTransform(spectral_grid),
+        device = () -> cuda_device(),
+    ),
+    "cuda-shift" => (;
+        label = "CUDA, zonal-mean shift",
+        description = "CUDA.jl GPU with the zonal-mean shift of the truncated DFT (SpectralTransform with dft_shift = true), otherwise as cuda",
+        packages = [:CUDA],
+        setup = () -> nothing,
+        architecture = () -> SpeedyWeather.GPU(),
+        transform = spectral_grid -> SpectralTransform(spectral_grid; dft_shift = true),
+        device = () -> cuda_device(),
+    ),
+    "cuda-fft" => (;
+        label = "CUDA, FFTs",
+        description = "CUDA.jl GPU with cuFFT in CUDA graphs as the Fourier transform (SpectralTransform with dft_bands = 0, the default before the truncated DFT), otherwise as cuda",
+        packages = [:CUDA],
+        setup = () -> nothing,
+        architecture = () -> SpeedyWeather.GPU(),
+        transform = spectral_grid -> SpectralTransform(spectral_grid; dft_bands = 0),
         device = () -> cuda_device(),
     ),
     "reactant-gpu" => (;

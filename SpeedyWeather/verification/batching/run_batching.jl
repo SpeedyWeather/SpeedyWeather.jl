@@ -96,8 +96,10 @@ end
 function build_models(truncation::Integer, nlayers::Integer)
     architecture = SpeedyWeather.GPU()
     spectral_grid = SpectralGrid(; truncation, nlayers, architecture)
-    batched = SpectralTransform(spectral_grid)
-    split = SpectralTransform(spectral_grid; transform_batch = [1, nlayers])
+    # with FFTs (`dft_bands = 0`): the truncated DFT in bands, the default on the GPU since, has no FFT plans
+    # per batch size and is not what this study is about
+    batched = SpectralTransform(spectral_grid; dft_bands = 0)
+    split = SpectralTransform(spectral_grid; dft_bands = 0, transform_batch = [1, nlayers])
     push!(SPLIT_TRANSFORMS, split)
     # Feedback(verbose = true) as in the benchmarks (`run_benchmark!`)
     model(transform) = PrimitiveWetModel(spectral_grid; spectral_transform = transform, feedback = Feedback(verbose = true))

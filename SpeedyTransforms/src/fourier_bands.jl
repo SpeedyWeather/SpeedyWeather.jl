@@ -50,6 +50,21 @@
 #   grid → spectral:  A, B[row, ring]   = Σ_quad W[row, quad, ring, part] (sums, differences)[quad, ring]
 #   spectral → grid:  E, O[quad, ring]  = Σ_row  W[row, quad, ring, part] (Re, Im G)[row, ring]
 #
+# ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`). The products accumulate the order m = 0 of a ring,
+# its sum, in the number format of the transform, from many terms of one sign: with a rounding error that is
+# several times (on Reactant 10 to 30 times) that of an FFT, which adds in pairs. A constant taken off all
+# points of a ring only changes that order, by the constant times the number of points. With the shift the
+# transform from grid to spectral therefore takes a constant near its points off every ring, so that the
+# products only add small residuals, and adds it back to m = 0:
+#
+#   shift s of a ring:  the sum of the four points of its first quad
+#   before the product: s/4 off the four points of every quad of the ring; only the sum for the cosines of the
+#                       even orders changes with it
+#   after the product:  s times the sum of the row of m = 0 in the matrix, the number of quads of the ring
+#                       (`dft_shift_weight`), onto A_0
+#
+# The transform from spectral to grid and the matrices are the same with and without it.
+#
 # SHARED BY ALL ARCHITECTURES (the first part of this file): the bands (`ring_bands`), their matrices
 # (`fourier_band_matrices`), the rotations exp(-imc) (`ring_rotation`) and the `FourierBands` that hold them.
 # The batch dimensions (ring, part) are the last of a matrix: XLA wants them there, and a strided batched
@@ -127,10 +142,10 @@ shares_ring_matrices(backend) = true
 shares_ring_matrices(::ReactantDevice) = false
 
 """$(TYPEDSIGNATURES)
-What the zonal-mean shift of a ring with `nlon` points (`dft_shift` of the `SpectralTransform`: the sum of
-the four points of its first quad, taken off the sums of all its quads for the cosines of the even orders) is
-multiplied with when it is added back to the order m = 0: the sum of the row of m = 0 in the matrix of the
-ring, which is its number of quads."""
+What the zonal-mean shift of a ring with `nlon` points (`dft_shift` of the `SpectralTransform`: the sum of the
+four points of its first quad, a quarter of which
+is taken off all points of the ring) is multiplied with when it is added back to the order m = 0: the sum of
+the row of m = 0 in the matrix of the ring, which is its number of quads. The same on all architectures."""
 dft_shift_weight(nlon::Integer) = nlon ÷ 4
 
 """$(TYPEDSIGNATURES)
@@ -204,10 +219,10 @@ end
 # With the four-point symmetry. Three steps per direction, the kernels each one launch for all bands:
 #
 #   grid → spectral:  1. `fold_points_kernel!`: the sums and differences of the four points of every quad
-#                        into X
+#                        into X, with the zonal-mean shift of their ring off the points first
 #                     2. Y = W ⊠ X per band
 #                     3. `rotate_orders_kernel!`: exp(-imc) (A_m - i B_m) from Y into the scratch memory of the
-#                        Legendre transform
+#                        Legendre transform, with the zonal-mean shift back onto A_0
 #   spectral → grid:  1. `unrotate_orders_kernel!`: real and imaginary parts of G_m into Y
 #                     2. X = Wᵀ ⊠ Y per band
 #                     3. `unfold_points_kernel!`: the four points of every quad from X into the field
@@ -361,15 +376,24 @@ end
 # parts the outer: a part is `nrows * 2K * nrings` further than the one before
 @inline ring_band_index(offset, nrows, row, column, batch, K) = offset + row + nrows * (column - 1 + 2 * K * batch)
 
-# The four points of quad q of a ring of `nlon` points that starts after `first_point`, in layer k: x₁ and x₂
-# at c ± μ, x₃ and x₄ at c ∓ (μ + π), as what the four parts of the matrix are multiplied with: for the
-# cosines of the even and of the odd orders, for the sines of the even and of the odd orders
-Base.@propagate_inbounds function fold_points(field_data, first_point, q, nlon, k)
+# The zonal-mean shift of a ring of `nlon` points that starts after `first_point`, in layer k: the sum of
+# the four points of its first quad (added as the sum for the cosines of the even orders in `fold_points`)
+Base.@propagate_inbounds function ring_shift(field_data, first_point, nlon, k)
     half = nlon >> 1
-    x₁ = field_data[first_point + q, k]
-    x₂ = field_data[first_point + nlon + 1 - q, k]
-    x₃ = field_data[first_point + half + 1 - q, k]
-    x₄ = field_data[first_point + half + q, k]
+    return (field_data[first_point + 1, k] + field_data[first_point + nlon, k]) +
+        (field_data[first_point + half, k] + field_data[first_point + half + 1, k])
+end
+
+# The four points of quad q of a ring of `nlon` points that starts after `first_point`, in layer k: x₁ and x₂
+# at c ± μ, x₃ and x₄ at c ∓ (μ + π), each less `offset` (a quarter of the zonal-mean shift of the ring, or
+# zero), as what the four parts of the matrix are multiplied with: for the cosines of the even and of the odd
+# orders, for the sines of the even and of the odd orders
+Base.@propagate_inbounds function fold_points(field_data, first_point, q, nlon, k, offset)
+    half = nlon >> 1
+    x₁ = field_data[first_point + q, k] - offset
+    x₂ = field_data[first_point + nlon + 1 - q, k] - offset
+    x₃ = field_data[first_point + half + 1 - q, k] - offset
+    x₄ = field_data[first_point + half + q, k] - offset
     sum_near, difference_near = x₁ + x₂, x₁ - x₂
     sum_far, difference_far = x₃ + x₄, x₃ - x₄
     return sum_near + sum_far, sum_near - sum_far, difference_near - difference_far, difference_near + difference_far
@@ -404,6 +428,7 @@ end
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
         band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
+        dft_shift,                  # with the zonal-mean shift?
     )
     row, k = @index(Global, NTuple)
     j = quad_rows[row, 1]
@@ -421,10 +446,14 @@ end
     north = zero_parts
     south = zero_parts
     if 4 * q <= nlon
-        north = fold_points(field_data, ring_layout[j, 3], q, nlon, k)
+        # with the zonal-mean shift a quarter of the shift of the ring off its points
+        first_north = ring_layout[j, 3]
+        offset = dft_shift ? ring_shift(field_data, first_north, nlon, k) / 4 : zero(eltype(quads))
+        north = fold_points(field_data, first_north, q, nlon, k, offset)
         first_south = ring_layout[j, 4]
         if first_south >= 0
-            south = fold_points(field_data, first_south, q, nlon, k)
+            offset = dft_shift ? ring_shift(field_data, first_south, nlon, k) / 4 : zero(eltype(quads))
+            south = fold_points(field_data, first_south, q, nlon, k, offset)
         end
     end
     quads[north_index] = north[1]
@@ -442,11 +471,13 @@ end
         f_north,                    # output, scratch memory for the Legendre transform, northern rings
         f_south,                    # and southern rings
         orders,                     # input, results Y of all bands
+        field_data,                 # input, grid points (for the zonal-mean shift)
         order_rows,                 # (ring, order) per row
         rotation,                   # exp(-imc) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
         band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
+        dft_shift,                  # with the zonal-mean shift?
     )
     row, k = @index(Global, NTuple)
     j = order_rows[row, 1]
@@ -461,10 +492,24 @@ end
         south_index = north_index + nrows * K
         sines = nrows * 2 * K * 2 * nrings
 
-        # F = exp(-imc) (A - iB) with the sums A of the cosines and B of the sines
+        # the sums A of the cosines; with the zonal-mean shift the shift of the ring back onto the order
+        # m = 0, times the sum of its row of the matrix (not for the southern copy of the ring on the Equator)
+        cosines_north = orders[north_index]
+        cosines_south = orders[south_index]
+        if dft_shift & (m == 1)
+            nlon = ring_layout[j, 1]
+            weight = dft_shift_weight(nlon)
+            cosines_north += weight * ring_shift(field_data, ring_layout[j, 3], nlon, k)
+            first_south = ring_layout[j, 4]
+            if first_south >= 0
+                cosines_south += weight * ring_shift(field_data, first_south, nlon, k)
+            end
+        end
+
+        # F = exp(-imc) (A - iB) with the sums B of the sines
         o = rotation[row]
-        f_north[m, k, j] = o * Complex(orders[north_index], -orders[north_index + sines])
-        f_south[m, k, j] = o * Complex(orders[south_index], -orders[south_index + sines])
+        f_north[m, k, j] = o * Complex(cosines_north, -orders[north_index + sines])
+        f_south[m, k, j] = o * Complex(cosines_south, -orders[south_index + sines])
     end
 end
 
@@ -540,7 +585,8 @@ end
 """$(TYPEDSIGNATURES)
 (Forward) Fourier transform (grid to spectral) as truncated DFT in bands of latitude rings with kernels and
 `NNlib.batched_mul!`, see the comment above. Called from `_fourier!` in place of the FFTs with
-`S.dft_bands > 0`, with the same arguments and the same result on the orders the Legendre transform reads."""
+`S.dft_bands > 0`, with the same arguments and the same result on the orders the Legendre transform reads.
+With `S.dft_shift` with the zonal-mean shift, see the comment at the top of the file."""
 function _fourier_bands!(                   # GRID TO SPECTRAL
         f_north::AbstractArray{<:Complex, 3},   # Fourier-transformed output
         f_south::AbstractArray{<:Complex, 3},   # and for southern latitudes
@@ -562,7 +608,7 @@ function _fourier_bands!(                   # GRID TO SPECTRAL
 
     launch!(
         architecture, ArrayWorkOrder, (size(quad_rows, 1), K), fold_points_kernel!,
-        quads, field.data, quad_rows, ring_layout, band_layout, K
+        quads, field.data, quad_rows, ring_layout, band_layout, K, S.dft_shift
     )
 
     for b in eachindex(fourier_bands.bands)
@@ -572,7 +618,7 @@ function _fourier_bands!(                   # GRID TO SPECTRAL
 
     launch!(
         architecture, ArrayWorkOrder, (size(order_rows, 1), K), rotate_orders_kernel!,
-        f_north, f_south, orders, order_rows, rotation, ring_layout, band_layout, K
+        f_north, f_south, orders, field.data, order_rows, rotation, ring_layout, band_layout, K, S.dft_shift
     )
     return nothing
 end

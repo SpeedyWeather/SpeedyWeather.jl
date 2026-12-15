@@ -641,6 +641,76 @@ end
             @test transform(field, S_shortcut) ≈ transform(field, S_shortcut_reference) rtol = rtol
         end
     end
+
+    # the zonal-mean shift (`dft_shift`): a quarter of the sum of the first quad of a ring off all its points
+    # before the products, and the sum times the number of quads back onto the order m = 0 after them; also
+    # on grids with a ring on the Equator, which is transformed once
+    @testset "Zonal-mean shift, $Grid, $NF" for (Grid, NF) in (
+            (OctahedralGaussianGrid, Float32), (FullGaussianGrid, Float64), (HEALPixGrid, Float32),
+            (OctahedralClenshawGrid, Float64),
+        )
+        grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
+        nlayers = 3
+        rtol = 100 * eps(NF)
+        S_reference = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 0, legendre_bands = 0)
+        S_unshifted = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3)
+        S = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3, dft_shift = true)
+        @test S.dft_shift && !S_unshifted.dft_shift
+        @test occursin("zonal-mean shift", sprint(show, S))
+        @test !occursin("zonal-mean shift", sprint(show, S_unshifted))
+        @test SpeedyTransforms.dft_shift_weight.(S.nlons) == S.nlons .÷ 4
+
+        # the same transform as with FFTs, of fields far from zero too, for fewer layers than the transform
+        # was created for and for more (in chunks); from spectral to grid there is no shift
+        for K in (nlayers, nlayers - 1, 2nlayers + 1)
+            field = 250 .+ rand(NF, grid, K)
+            @test transform(field, S) ≈ transform(field, S_reference) rtol = rtol
+            coeffs = rand(Complex{NF}, spectrum, K)
+            @test transform(coeffs, S) == transform(coeffs, S_unshifted)
+        end
+        field = rand(NF, grid)
+        @test transform(field, S) ≈ transform(field, S_reference) rtol = rtol
+
+        # a field that is constant along every ring is zero after the shift: the Fourier stage is exactly zero
+        # in the orders m > 0 and exactly the number of points times the constant in m = 0
+        rings = RingGrids.eachring(grid)
+        latd = RingGrids.get_latd(grid)
+        zonal = zeros(NF, grid, nlayers)
+        for (j, ring) in enumerate(rings), k in 1:nlayers
+            zonal.data[ring, k] .= 250 + 30 * cosd(latd[j]) + k
+        end
+        norders = SpeedyTransforms.ring_orders(S.nlons, S.mmax_truncation)
+        (; north, south) = S.scratch_memory
+        SpeedyTransforms._fourier!(north, south, zonal, S)
+        nlat = length(rings)
+        for j in 1:grid.nlat_half, k in 1:nlayers
+            j_south = nlat - j + 1
+            @test north[1, k, j] == S.nlons[j] * zonal.data[first(rings[j]), k]
+            @test all(iszero, north[2:norders[j], k, j])
+            # the ring on the Equator has no southern copy
+            @test south[1, k, j] == (j == j_south ? 0 : S.nlons[j] * zonal.data[first(rings[j_south]), k])
+            @test all(iszero, south[2:norders[j], k, j])
+        end
+        zonal_coeffs = transform(zonal, S)
+        (; lmax) = spectrum
+        @test all(iszero, zonal_coeffs.data[(lmax + 1):end, :])
+        @test zonal_coeffs ≈ transform(zonal, S_reference) rtol = rtol
+
+        # the sum of a ring of values around 250, as of a temperature: its rounding error is that of the
+        # multiplication and the addition of the shift, and of adding up the small remainders
+        if NF == Float32
+            londs, _ = RingGrids.get_londlatds(grid)
+            wavy = zeros(NF, grid, nlayers)
+            for k in 1:nlayers
+                wavy.data[:, k] .= 250 .+ 10 .* sind.(3 .* londs) .+ 5 .* cosd.(7 .* londs .+ 20k)
+            end
+            SpeedyTransforms._fourier!(north, south, wavy, S)
+            for j in 1:grid.nlat_half, k in 1:nlayers
+                ring_sum = sum(Float64, view(wavy.data, rings[j], k))
+                @test abs(real(north[1, k, j]) - ring_sum) <= 2 * eps(NF) * abs(ring_sum)
+            end
+        end
+    end
 end
 
 # The Legendre transform in bands of consecutive orders, one batched matrix product per band and direction
