@@ -59,14 +59,15 @@ import SpeedyTransforms: dense_position, dense_lhalf, band_indices     # layouts
 #      `dense_indices` and `dense_legendre_polynomials`.
 #
 # Everything here is traced: outside of compilation (e.g. for initial conditions) the transform is
-# compiled on the fly with `@maybe_jit`. The CUDA graphs of SpeedyTransformsCUDAExt are never used,
-# XLA runs a compiled program as one CUDA graph itself.
+# compiled on the fly with `@maybe_jit`. 
 #
 # LAYOUT OF THE MATRICES. XLA wants the batch dimensions of the operands of a batched matrix multiply as
 # their last (Julia order). With them first it transposes the operand in the kernel of the product, which
 # makes a transform compiled on its own about twice as slow. In a compiled time loop the matrices are
 # constant, XLA transposes them once before the loop and only the second copy in memory remains as cost.
 # The matrices of the bands have their batch dimensions last, those of the dense Legendre layout first.
+# 
+# See also Gelbrecht et al 2027 for a manuscript on the transforms.
 # =====================================================================================
 
 const ReactantSpectralTransform = SpectralTransform{NF, <:ReactantDevice} where {NF}
@@ -83,21 +84,21 @@ plan_FFTs(
 """$(TYPEDSIGNATURES)
 Index maps between the packed lower-triangular coefficients (lm) and the dense (parity, order,
 degree) layout, both as linear indices: `lm_of_dense` (length 2mmax*lhalf, `nharmonics + 1` for the
-zero padding) and `dense_of_lm` (length nharmonics). Julia arrays, constants in the traced program."""
+zero padding) and `rows_of_lm` (length nharmonics). Julia arrays, constants in the traced program."""
 function dense_indices(spectrum::AbstractSpectrum)
     (; lmax, mmax) = spectrum
     nharmonics = LowerTriangularArrays.nonzeros(spectrum)
     lm_of_dense = fill(nharmonics + 1, 2, mmax, dense_lhalf(lmax))
-    dense_of_lm = zeros(Int, nharmonics)
+    rows_of_lm = zeros(Int, nharmonics)
     dense = LinearIndices(lm_of_dense)
     lm = 0
     for m in 1:mmax, l in m:lmax
         lm += 1
         p, i = dense_position(l, m)
         lm_of_dense[p, m, i] = lm
-        dense_of_lm[lm] = dense[p, m, i]
+        rows_of_lm[lm] = dense[p, m, i]
     end
-    return vec(lm_of_dense), dense_of_lm
+    return vec(lm_of_dense), rows_of_lm
 end
 
 """$(TYPEDSIGNATURES)
@@ -112,9 +113,9 @@ function dense_legendre_polynomials(
     (; lmax, mmax) = spectrum                                   # 1-based
     polynomials = on_architecture(CPU(), legendre_polynomials.data)    # (lm, j)
     nlat_half = size(polynomials, 2)
-    _, dense_of_lm = dense_indices(spectrum)
+    _, rows_of_lm = dense_indices(spectrum)
     P = zeros(eltype(polynomials), 2, mmax, dense_lhalf(lmax), nlat_half)
-    reshape(P, :, nlat_half)[dense_of_lm, :] = polynomials
+    reshape(P, :, nlat_half)[rows_of_lm, :] = polynomials
     for j in 1:nlat_half                    # Legendre shortcut: orders m > mmax_truncation[j] (0-based) of ring j
         P[:, (mmax_truncation[j] + 2):mmax, :, j] .= 0
     end
@@ -208,6 +209,8 @@ end
 # LEGENDRE
 # =====================================================================================
 
+# simple versions without bands
+
 """$(TYPEDSIGNATURES)
 Forward Legendre transform from the weighted and rotated Fourier coefficients `spectra` (nlat_half,
 mmax, real/imaginary, north/south, K) of `dft_fourier_forward` to the packed
@@ -227,8 +230,8 @@ function legendre_forward(spectra, S::ReactantSpectralTransform)
 
     # P[p, m, i, j] * symmetric[p, j, m, c, k] summed over the rings j -> [p, m, i, c, k]
     sums = dot_product(polynomials, symmetric, S; batching_dimensions = ([1, 2], [1, 3]), contracting_dimensions = ([4], [2]))
-    _, dense_of_lm = dense_indices(spectrum)
-    parts = reshape(sums, 2 * mmax * lhalf, 2, K)[dense_of_lm, :, :]
+    _, rows_of_lm = dense_indices(spectrum)
+    parts = reshape(sums, 2 * mmax * lhalf, 2, K)[rows_of_lm, :, :]
     return complex.(parts[:, 1, :], parts[:, 2, :])
 end
 
@@ -283,7 +286,8 @@ end
 # The batch dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the
 # comment at the top. One band is the dense layout with the batch dimensions last. Every band more is three
 # kernels more per time step of a model, which costs more than its smaller matrices save at low resolution,
-# see `default_legendre_bands`.
+# see `default_legendre_bands`. See also SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
+# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
@@ -333,16 +337,22 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
         matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * symmetric[j, m, p, c, k] summed over the rings j -> [m, p, i, c, k]
         product = dot_product(matrix, symmetric, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([1], [1]))
-        reshape(product, N_orders * 2 * band.ndegrees, 2, size(product, 5))
+        # (order, parity, degree) flattened into rows, order fastest: the order in which `rows_of_lm` of
+        # `band_indices` counts the rows of a band
+        reshape(product, N_orders * 2 * band.ndegrees, 2, size(product, 5))    # (rows, real/imaginary, K)
     end
     # one gather of the packed coefficients from the results of all bands, one after the other: with a gather
     # per band XLA writes the coefficients of every variable of a model with a kernel of its own (the same for
     # the operands of the products doesn't help, XLA splits one gather for all bands into one per band again)
+
+    # first row (0-based) of each band's block in the results of all bands stacked along the rows
     offsets = cumsum([0; [length(band.orders) * 2 * band.ndegrees for band in bands[1:(end - 1)]]])
-    dense_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
-    dense = length(sums) == 1 ? only(sums) : cat(sums...; dims = 1)
-    parts = dense[dense_of_lm, :, :]
-    return complex.(parts[:, 1, :], parts[:, 2, :])
+
+    # rows_of_lm[lm] = the row (index into the first dimension) of `dense` that holds harmonic lm; padding rows are never indexed
+    rows_of_lm = reduce(vcat, [band_indices(S.spectrum, band)[2] .+ offset for (band, offset) in zip(bands, offsets)])
+    dense = length(sums) == 1 ? only(sums) : cat(sums...; dims = 1)     # (rows of all bands, real/imaginary, K)
+    parts = dense[rows_of_lm, :, :]                                     # (nharmonics, real/imaginary, K)
+    return complex.(parts[:, 1, :], parts[:, 2, :])                     # (nharmonics, K), packed lower-triangular
 end
 
 """$(TYPEDSIGNATURES)
@@ -369,11 +379,13 @@ end
 #   spectral → grid: (order, ring, real/imaginary, north/south, K) → inverse DFT → (ring, longitude,
 #       north/south, K) → gather the grid points
 #
-# The index tables of the gathers are Julia arrays, constants in the traced program.
+# The index tables of the gathers are Julia arrays, constants in the traced program. See also
+#  SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
+# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
-Forward and inverse matrices of the Fourier transform as a truncated DFT, in Float64 on the host, for
+Forward and inverse matrices of the Fourier transform coefficent for truncated DFT, in Float64 on the host, for
 rings with `nlons` longitudes (northern hemisphere, a southern ring has the matrices of its northern
 counterpart), their longitude offsets `lon_offsets` (mmax, nlat_half), solid angles `solid_angles` and
 the orders m = 0..mmax-1.
@@ -519,7 +531,7 @@ end
 #    last dimensions of the matrices, see LAYOUT OF THE MATRICES in the comment at the top).
 #
 # With the default precision of TF32 the products are limited by reading the matrices and the bands save
-# memory more than time, in full precision they also save a third of the time of the transform.
+# memory more than time, in full precision they also save a third of the time of the transform. 
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)

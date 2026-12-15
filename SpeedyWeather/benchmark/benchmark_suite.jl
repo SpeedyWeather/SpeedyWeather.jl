@@ -218,23 +218,30 @@ function speedy_time_stepping(spectral_grid)
 end
 
 # Build the model with the spectral transform of `transform_kind` for `arch`
-# (`:default` for FFT+Legendre, `:matrix` for MatrixSpectralTransform).
-function build_model(Model, spectral_grid, arch; transform_kind::Symbol = :default, kwargs...)
+# (`:default` for FFT+Legendre, `:matrix` for MatrixSpectralTransform). Both are passed explicitly
+# on every architecture: the models' own default (`WhichTransform`) is the MatrixSpectralTransform
+# on GPU up to T100, which would silently benchmark the matrix transform in the LT+FT rows.
+# `gpu_graphs` is passed to the SpectralTransform if not `nothing` (else its backend default).
+function build_model(
+        Model, spectral_grid, arch;
+        transform_kind::Symbol = :default,
+        gpu_graphs::Union{Nothing, Bool} = nothing,
+        kwargs...
+    )
+    S = if transform_kind == :matrix
+        MatrixSpectralTransform(spectral_grid)
+    elseif transform_kind == :default
+        isnothing(gpu_graphs) ? SpectralTransform(spectral_grid) : SpectralTransform(spectral_grid; gpu_graphs)
+    else
+        error("Unknown transform_kind = $transform_kind. Use :default or :matrix.")
+    end
+
     if arch isa ReactantDevice
-        transform_kind in (:default, :matrix) || error("Unknown transform_kind = $transform_kind. Use :default or :matrix.")
-        # `:default` explicitly the FFT-based SpectralTransform: the models' default on Reactant
-        # (`WhichTransform`) is the MatrixSpectralTransform at every resolution
-        S = transform_kind == :matrix ? MatrixSpectralTransform(spectral_grid) : SpectralTransform(spectral_grid)
         # no progress meter or output: they would read the clock from the device every time step,
         # synchronizing it. Passed last as repeated keyword arguments silently take the last value
         return Model(spectral_grid; kwargs..., spectral_transform = S, feedback = nothing, output = nothing)
-    elseif transform_kind == :matrix
-        M = MatrixSpectralTransform(spectral_grid)
-        return Model(spectral_grid; spectral_transform = M, kwargs...)
-    elseif transform_kind == :default
-        return Model(spectral_grid; kwargs...)
     else
-        error("Unknown transform_kind = $transform_kind. Use :default or :matrix.")
+        return Model(spectral_grid; spectral_transform = S, kwargs...)
     end
 end
 
@@ -307,6 +314,9 @@ abstract type AbstractBenchmarkSuite end
     # run once all timed runs together would take longer than `max_repeat_time` [s]
     repeats::Int = 5
     max_repeat_time::Float64 = 30
+    # GPU graphs of the Fourier transform in the SpectralTransform (`:default`), `nothing` for the
+    # backend's `default_gpu_graphs`. Set by the driver (`true` on AMDGPU, where they are opt-in)
+    gpu_graphs::Union{Nothing, Bool} = nothing
 end
 
 default_nlayers(::Type{<:Barotropic}) = 1
@@ -405,7 +415,10 @@ function run_benchmark!(suite::BenchmarkSuite, i::Integer)
     suite.nlat[i] = spectral_grid.nlat
 
     extra_components = resolve_model_kwargs(suite.model_kwargs[i], spectral_grid)
-    model = build_model(Model, spectral_grid, architecture; transform_kind, extra_components..., feedback = Feedback(verbose = true))
+    model = build_model(
+        Model, spectral_grid, architecture; transform_kind, suite.gpu_graphs,
+        extra_components..., feedback = Feedback(verbose = true)
+    )
     if Model <: PrimitiveEquation
         model.dynamics = dynamics
         model.dynamics_only = !physics

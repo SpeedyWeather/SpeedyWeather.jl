@@ -61,7 +61,7 @@ end
 """$(TYPEDSIGNATURES)
 Index maps of a band of orders between the packed lower-triangular coefficients (lm) and the layouts of its
 matrix products, as linear indices on the host: `lm_of_dense` for the (degree, order, parity) operand of
-the inverse transform (`nharmonics + 1` for the padding, a zero row on Reactant) and `dense_of_lm`, the
+the inverse transform (`nharmonics + 1` for the padding, a zero row on Reactant) and `rows_of_lm`, the
 position of every harmonic of the band in the (order, parity, degree) result of the forward transform on
 Reactant (`dot_general` puts the batch dimensions of its result first)."""
 function band_indices(spectrum::AbstractSpectrum, band)
@@ -69,13 +69,13 @@ function band_indices(spectrum::AbstractSpectrum, band)
     first_harmonics = first_harmonic_of_order(spectrum)
     lm_of_dense = fill(nharmonics + 1, band.ndegrees, length(band.orders), 2)
     dense = LinearIndices((length(band.orders), 2, band.ndegrees))
-    dense_of_lm = Int[]
+    rows_of_lm = Int[]
     for (mb, m) in enumerate(band.orders), l in m:spectrum.lmax
         p, i = dense_position(l, m)
         lm_of_dense[i, mb, p] = first_harmonics[m] + l - m
-        push!(dense_of_lm, dense[mb, p, i])
+        push!(rows_of_lm, dense[mb, p, i])
     end
-    return vec(lm_of_dense), dense_of_lm
+    return vec(lm_of_dense), rows_of_lm
 end
 
 """Legendre transform in bands of orders, the value of the field `legendre_bands` of a
@@ -94,7 +94,7 @@ struct LegendreBands{PolynomialsType, WorkspaceType}
 end
 
 """$(TYPEDSIGNATURES)
-Matrices of the Legendre transform in bands of orders (see the comment at the top of the file) for any
+Matrices of the Legendre polynomials for the transform in bands of orders for any
 architecture: the `bands` of `order_bands` and per band the `polynomials` (ring, degree, order, parity),
 flattened, zero outside the lower triangle and where the Legendre shortcut `mmax_truncation` skips an order
 on a ring. `legendre_polynomials` are the polynomials (harmonic, ring) on the host. `workspace` is what
@@ -208,8 +208,14 @@ function legendre_bands_workspace(
         band_layout[b, :] .= (operand_offsets[b], band.ndegrees, result_offsets[b], length(band.rings), length(band.orders))
     end
 
-    # OPERANDS: the index maps that Reactant gathers with, one row per (degree, order, parity) of every band
-    nharmonics = LowerTriangularArrays.nonzeros(spectrum)
+    
+    # OPERANDS: for the kernels, one row per (degree, order, parity) of every band with the harmonic lm (0 for
+    # padding) and its place in the operands of its band; 
+    # With the transform solved as 
+    # Y_b[ring, col, (m,p)] = Σ_i  P_b[ring, i, (m,p)] · X_b[i, col, (m,p)]     # spectral → grid
+    # X_b[i, col, (m,p)]    = Σ_ring P_b[ring, i, (m,p)] · Y_b[ring, col, (m,p)]  # grid → spectral
+    # the `operand_rows` encode how to gather/ensemble X_b as a table 
+    nharmonics = LowerTriangularArrays.nonzeros(spectrum)   
     operand_rows = zeros(Int32, sum(band -> 2 * band.ndegrees * length(band.orders), bands), 4)
     row = 0
     for (b, band) in enumerate(bands)
@@ -226,6 +232,9 @@ function legendre_bands_workspace(
     # marks the frequencies beyond the Legendre shortcut, which only get zeros). Sorted by ring first, not by
     # order as `jm_indices`: neighbouring threads then write neighbouring frequencies of a ring and read the
     # results of the products with a stride instead, which is 2.4 times faster on an H100 than strided writes
+    # 
+    # Similar to `operand_rows` as well but for Y_b, this is a look up table to arrange
+    # Y_b -> g_north/g_south for the batched matmul 
     ring_rows = zeros(Int32, size(jm_indices, 1), 5)
     for row in axes(jm_indices, 1)
         j, m, _, ndegrees = view(jm_indices, row, :)
@@ -239,6 +248,9 @@ function legendre_bands_workspace(
 
     # RESULTS: all (ring, order) pairs of the matrices, also those a ring doesn't have (zeros in the matrix,
     # but the forward product reads the scratch memory there)
+    #
+    # Similar to above, and also for Y_b, this is a look up table to arrange 
+    # f_north/f_south -> Y_b for the batched matmul
     result_rows = zeros(Int32, sum(band -> length(band.rings) * length(band.orders), bands), 5)
     row = 0
     for (b, band) in enumerate(bands), (mb, m) in enumerate(band.orders), (jb, j) in enumerate(band.rings)
