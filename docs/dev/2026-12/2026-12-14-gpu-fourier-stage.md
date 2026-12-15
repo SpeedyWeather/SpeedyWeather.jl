@@ -1,6 +1,6 @@
 # The Fourier stage of the `SpectralTransform` on the GPU architectures, after Breeze.jl#1328
 
-> Status: **in progress**. Phases 0, 1 and 2 are committed (`0a889f94`): the truncated DFT in bands of rings is the Fourier transform of the `SpectralTransform` with CUDA, sharing its bands and matrices with Reactant, and the models use the `SpectralTransform` at every resolution on every architecture. Phases 3 and 4 are committed too (`c8c22673`, 2026-12-15): the four-point symmetry of the rings on all architectures (half the matrices; on an H100 the `PrimitiveWetModel` 15 % faster per time step at T512 with 8 layers, 7 % at T256, Reactant 2 % at T256 and 8 % at T512), one DFT matrix per band for both directions also on Reactant (its timing against two copies is still running, job 4032985), the DFT as the default with CUDA up to T1024, one matrix for all rings of a full grid; paired FFTs, one batched FFT for full grids and the changes to the Legendre kernels did not meet their gates and are not implemented. Phase 5 (a comparison suite in the benchmark suite) is dropped on the user's word. Open: the `ShallowWaterModel` is 8 % slower at T86 with the four-point symmetry on the H100 (left as it is, the user to decide), the DFT is the default with Metal and AMDGPU without a measurement there, and the merge with `dft_shift` of #1478 on the pull-request branch. The Fourier sums of Breeze.jl#1328 are deferred to [`2026-12-14-gpu-fourier-sums.md`](2026-12-14-gpu-fourier-sums.md). Progress is logged in [`2026-12-14-gpu-fourier-stage-progress.md`](2026-12-14-gpu-fourier-stage-progress.md).
+> Status: **in progress**. Phases 0, 1 and 2 are committed (`0a889f94`): the truncated DFT in bands of rings is the Fourier transform of the `SpectralTransform` with CUDA, sharing its bands and matrices with Reactant, and the models use the `SpectralTransform` at every resolution on every architecture. Phases 3 and 4 are committed too (`c8c22673`, 2026-12-15): the four-point symmetry of the rings on all architectures (half the matrices; on an H100 the `PrimitiveWetModel` 15 % faster per time step at T512 with 8 layers, 7 % at T256, Reactant 2 % at T256 and 8 % at T512), one DFT matrix per band for both directions also on Reactant (0.4 to 1.0 % slower per time step than with two copies, job 4032985), the DFT as the default with CUDA up to T1024, one matrix for all rings of a full grid; paired FFTs, one batched FFT for full grids and the changes to the Legendre kernels did not meet their gates and are not implemented. Phase 5 (a comparison suite in the benchmark suite) is dropped on the user's word. The `ShallowWaterModel` is 8 % slower at T86 with the four-point symmetry on the H100, which the user accepted. Still to do (section "To do"): run the new defaults with Metal and AMDGPU, the line in `CHANGELOG.md`, the timing of Reactant's one matrix, the merge with `dft_shift` of #1478 on the pull-request branch. The Fourier sums of Breeze.jl#1328 are deferred to [`2026-12-14-gpu-fourier-sums.md`](2026-12-14-gpu-fourier-sums.md). Progress is logged in [`2026-12-14-gpu-fourier-stage-progress.md`](2026-12-14-gpu-fourier-stage-progress.md).
 
 Date of initial draft: 2026-12-14
 
@@ -145,6 +145,18 @@ Base revision: 1c8442523520506792d68a7b042526f7481380f8 (`mg/more-transform-thin
   Reactant uses the one matrix of a band in both directions, as the kernels do, and its DFT matrices take half
   the memory (2.2 GB instead of 4.5 GB at T1024). Job 4032985 times it against the two copies with the
   four-point symmetry; the result goes into the progress file.
+- 2026-12-15, on the open points after the commit of phases 3 and 4 (`c8c22673`; the slower
+  `ShallowWaterModel`, the defaults with Metal and AMDGPU that have not run there, the merge with #1478, the
+  line in `CHANGELOG.md`, the plan files):
+
+  > 1) It's okay that the ShallowWater is slighlty slower.
+  > 2) Mark this as a still to-do
+  > 3) why will it conflict
+  > 4) mark this as a todo
+  > 5) we commited it now
+
+  The slower `ShallowWaterModel` at T86 is accepted. The section "To do" is new. The plans are committed
+  (`c6234d19`).
 - 2026-12-14: the suite of phase 5 (`benchmark202`, transforms `:dft` and `:fft`) is added to the benchmark
   suite ahead of phases 3 and 4, as it only needs phase 1, and was run once on the A40 at low resolution. Its
   run on the H100 with the whole suite is still phase 5.
@@ -656,8 +668,9 @@ What was done on 2026-12-15 (numbers and logs in the progress file):
   per step at T86, three rounds of each), within the spread of the rounds from T32 to T64 and at T128 and
   5 % faster at T256; on the A40 nothing is slower. It transforms one to three columns per call, for which
   the stage is bound by launching its kernels and products up to T86 (0.05 ms whatever the layout), so that
-  the smaller matrices gain nothing there and single shapes of the batched product are slower. The `PrimitiveWetModel` is equal up to T86 and faster from T128 on. Left as it is: the alternative is
-  both layouts with a switch by truncation, and the regime is that of the deferred plan for the Fourier sums.
+  the smaller matrices gain nothing there and single shapes of the batched product are slower. The `PrimitiveWetModel` is equal up to T86 and faster from T128 on. Accepted by the user on
+  2026-12-15: the alternative is both layouts with a switch by truncation, and the regime is that of the
+  deferred plan for the Fourier sums.
 - **Paired FFTs: the gate is not met, they are not implemented.** With the four-point symmetry the DFT in bands
   takes 2.69 ms for the round trip of 73 columns at T512 and 0.88 ms for 18 columns; the paired FFTs of the
   probe of phase 0 took 4.79 ms for 73 columns and 3.1 ms for one. They are behind in every call of a model
@@ -735,6 +748,25 @@ pull request. New `gpu-nvidia` benchmarks after phases 1, 2 and 3.
   a `SpectralTransform` is the largest number of columns of a call (suggestion 4).
 - Docstrings of `SpectralTransform`, `default_dft_bands`, `WhichTransform` and the new functions.
 
+## To do
+
+As of 2026-12-15, after the commits `0a889f94` and `c8c22673`:
+
+- [ ] **Run the new defaults with Metal and AMDGPU.** The DFT in bands (up to T1024) and, with AMDGPU, the
+  Legendre bands (from T128) are the default there since 2026-12-15 with the numbers of bands of CUDA, but
+  neither has run on those backends: first the GPU test files (`SpeedyWeather/test/GPU/runtests.jl`, on
+  Buildkite for AMDGPU, on the M3 for Metal), then the benchmark suite there to see that the DFT is not slower
+  than their FFTs.
+- [ ] **A line in `CHANGELOG.md`** for the pull request.
+- [x] **The timing of Reactant with one DFT matrix per band** against two copies (job 4032985, H100,
+  2026-12-15): the time step of the `PrimitiveWetModel` with 8 layers is 0.4 % (T128), 0.9 % (T256) and 1.0 %
+  (T512) slower with one matrix, for half the memory of the DFT matrices; the table is in the progress file.
+  One matrix stays.
+- [x] **The merge with `origin/mg/reactant-precision`** (#1478, `dft_shift`): merge commit `bf60d3a4` of
+  2026-12-15, with the shift rewritten for the quads on Reactant; the shift for the kernels of the other
+  architectures, the Jablonowski-Williamson runs with it and the comparison of the Fourier transforms on CUDA
+  are in `2026-12-15-dft-shift-kernels-verification.md`.
+
 ## Known limitations
 
 As of 2026-12-15 (the list of the draft of 2026-12-14 is replaced: its timings were from the A40 alone).
@@ -743,7 +775,7 @@ As of 2026-12-15 (the list of the draft of 2026-12-14 is replaced: its timings w
   short rollouts as in the benchmark suite. No long run was made with the DFT.
 - The DFT in bands is launch-bound for few columns at low resolution: its stage takes 0.05 ms on the H100
   for one to eighteen columns up to T86. The `ShallowWaterModel` is 8 % slower at T86 and 2 % at T171 with the
-  four-point symmetry than with the east-west symmetry of `0a889f94`.
+  four-point symmetry than with the east-west symmetry of `0a889f94` (accepted by the user on 2026-12-15).
 - The DFT costs in proportion to the number of columns. A default by truncation alone is tuned to our 18 to
   73 columns per call; Breeze has up to 392. At T1024 only 8 layers were run in a model.
 - The matrices of the DFT in bands grow with the cube of the truncation: 342 MB at T512, 2.2 GB at T1024 and

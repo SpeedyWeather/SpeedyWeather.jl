@@ -584,23 +584,6 @@ measured):
 | T512       | 27.9 ms       | 15.1 ms  | 15.1 ms                         | 2.3 ms                     |
 | T1024      | 149.8 ms      | 44.0 ms  | 116.3 ms                        | 10.6 ms                    |
 
-### Accuracy of the zonal mean
-
-The matrix products accumulate the sum of a ring (its zonal mean, the order ``m = 0``) sequentially in
-Float32, with 10 to 30 times the rounding error of an FFT, whose butterflies add pairwise. That error is
-white in the degree ``l``, larger than the true zonal-mean coefficients of a smooth field at high degrees,
-and enters the tendencies anew at every time step: in the Jablonowski-Williamson baroclinic wave at T256
-the zonal mean of the lowest layer drifted from the CPU by an order of magnitude more than on the other
-backends. With `dft_shift = true` the forward transform first subtracts a shift from every ring (half the
-sum of the ring's first east-west pair from both points of every pair, or the first point without the
-symmetry) and adds it back to ``m = 0`` in Float64. Any per-ring shift cancels exactly, so the products only
-accumulate small residuals, and the zonal mean is as accurate as with an FFT (the orders ``m > 0`` even
-more so). It costs 2-4% of the forward transform, the inverse is unchanged; off by default.
-
-```julia
-spectral_transform = SpectralTransform(spectral_grid; dft_shift = true)
-```
-
 The gain grows with the resolution and with the number of layers; for a single layer the bands are as fast
 as the kernels. Below T128 the three kernel launches of the bands cost more than the one launch without
 them (6% of the transform at T32), hence the default of no bands there. With the Legendre transform in
@@ -638,8 +621,9 @@ orders up to the spectral truncation are needed, so it can also be a truncated d
 
 This section describes the DFT, the layout of its matrices that uses the symmetries of the latitude rings
 (east-west, and the same again a quarter of a ring further) and treats the rings in bands of similar length
-(`dft_bands`), the corresponding layout of the Legendre transform (`legendre_bands`), and the precision of
-the matrix multiplications on Reactant (`full_precision`).
+(`dft_bands`), the shift that keeps its zonal mean accurate (`dft_shift`), the corresponding layout of the
+Legendre transform (`legendre_bands`), and the precision of the matrix multiplications on Reactant
+(`full_precision`).
 
 ### The Fourier transform of a latitude ring
 
@@ -872,6 +856,30 @@ With 8 layers that is 3913 instead of 1882 simulated years per day at T64, 1675 
 instead of 90 at T256, 48 instead of 17 at T512 and 5.6 instead of 3.0 at T1024. The gain is largest where the
 FFTs are most of a time step. It shrinks with more layers and at high resolution: the matrix multiplications
 grow with both, the time of the FFTs hardly with the layers.
+
+### Accuracy of the zonal mean
+
+A matrix multiplication adds up the points of a ring for its zonal mean (the order ``m = 0``) in Float32,
+for a field like temperature many terms of one sign. An FFT adds them in pairs. The matrix multiplication
+of XLA on Reactant adds them one after the other, with 10 to 30 times the rounding error of an FFT, that of
+cuBLAS has 1.4 to 2.2 times the error of an FFT (T64 to T512). That error is white in the degree ``l``,
+larger than the true zonal-mean coefficients of a smooth field at high degrees, and enters the tendencies
+anew at every time step: in the Jablonowski-Williamson baroclinic wave at T256 the zonal mean of the lowest
+layer drifted from the CPU by an order of magnitude more with Reactant than on the other backends.
+
+With `dft_shift = true` the transform from grid to spectral first subtracts a shift from all points of a
+ring, a value close to them: the mean of the four points of its first quad (with Reactant's padded
+transform, `dft_bands = 0`, its first point). A constant on a ring is only in its order ``m = 0``, as the
+constant times the number of points, which is added back after the multiplication. So any shift cancels
+exactly and the multiplications only add up small remainders. The zonal mean is then more accurate than
+with an FFT (with cuBLAS 0.2 instead of 0.4 times the Float32 precision in the root mean square), and
+for a field with a large mean so are the other orders. The transform from spectral to grid is unchanged.
+The shift is the same on all architectures with a truncated DFT (it is unused with FFTs) and off by
+default:
+
+```julia
+spectral_transform = SpectralTransform(spectral_grid; dft_shift = true)
+```
 
 ### Bands of orders in the Legendre transform
 
