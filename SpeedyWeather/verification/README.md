@@ -40,7 +40,7 @@ The Fourier transforms of the CUDA backend, in `fourier/`:
 | File | Purpose |
 |---|---|
 | `fourier/run_fourier.jl` | cuFFT without graphs, cuFFT with graphs, the truncated DFT in bands and the matrix transform on CUDA: the time of a complete spectral transform of 73 and of 8 layers at several truncations, and a correctness check. |
-| `fourier/report_fourier.jl` | Tables and figures from those results. |
+| `fourier/report_fourier.jl` | Tables and figure from those results. |
 
 Each test writes its results and figures into `results/` and `figures/` in its own directory, both
 ignored by git.
@@ -198,12 +198,9 @@ Defaults: T32, 43, 64, 86, 128, 171, 256, 342 and 512 (`--truncations`). One res
 `fourier/results/T<truncation>L<nlayers>.json`, with both numbers of layers: all timed runs, the medians
 per direction, the speedups, the number of CUDA graphs, the check, the device, the commit and the package
 versions. An existing file is skipped unless `--overwrite`. `report_fourier.jl` writes
-`fourier_summary.md`, `fourier.csv` and one figure per number of layers,
-`fourier_73_layers.{png,pdf}` and `fourier_8_layers.{png,pdf}`, into `fourier/figures/`: the time of a
-transform to grid and back against truncation, and how many times faster than with cuFFT without graphs
-it is with graphs, with the DFT and with the matrix transform (LT and MT in the legend are the Legendre
-and the matrix transform, as in the figures of the benchmarks page). The figures are formatted as the PrimitiveWet figure of
-the documentation's benchmarks page and reuse its helpers, as that of `batching/`.
+`fourier_summary.md`, `fourier.csv` and the figure `fourier.{png,pdf}` into `fourier/figures/`: the time
+of a transform to grid and back against truncation, one panel for 8 and one for 73 layers.
+
 
 ## Adding a variant
 

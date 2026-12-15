@@ -36,7 +36,7 @@ and the matrix transform must only differ in rounding, i.e. by about as much as 
 
 One results file per truncation, `<results-dir>/T<truncation>L<nlayers>.json`, with both numbers of layers. A
 truncation whose file exists is skipped (the job can be requeued), unless `--overwrite`.
-`run_fourier.jl --help` lists the options. `report_fourier.jl` makes the tables and the figures.
+`run_fourier.jl --help` lists the options. `report_fourier.jl` makes the tables and the figure.
 =#
 
 using ArgParse
