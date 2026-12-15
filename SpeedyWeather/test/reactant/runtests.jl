@@ -72,6 +72,7 @@ if "unit" in GROUPS
     include("test_maybe_jit.jl")
     include("utilities.jl")
     include("test_transform.jl")
+    include("test_gradients.jl")
     include("test_interpolation.jl")
     include("test_output.jl")
     include("test_restart.jl")
