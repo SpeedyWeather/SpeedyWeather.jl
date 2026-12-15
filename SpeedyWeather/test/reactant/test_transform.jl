@@ -367,7 +367,8 @@ end
         S = SpectralTransform(spectral_grid; keywords...)
         S_cpu = SpectralTransform(spectral_grid_cpu)
         @test S.dft_shift
-        @test !SpectralTransform(spectral_grid).dft_shift          # off by default
+        @test SpectralTransform(spectral_grid).dft_shift           # on by default
+        @test !SpectralTransform(spectral_grid; dft_shift = false).dft_shift
         @test occursin("zonal-mean shift", sprint(show, S))
         @test (layout == :dense) == isnothing(S.dft_bands)
 

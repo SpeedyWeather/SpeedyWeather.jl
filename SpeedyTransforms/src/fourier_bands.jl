@@ -50,7 +50,7 @@
 #   grid → spectral:  A, B[row, ring]   = Σ_quad W[row, quad, ring, part] (sums, differences)[quad, ring]
 #   spectral → grid:  E, O[quad, ring]  = Σ_row  W[row, quad, ring, part] (Re, Im G)[row, ring]
 #
-# ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`). The products accumulate the order m = 0 of a ring,
+# ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`, on by default). The products accumulate the order m = 0 of a ring,
 # its sum, in the number format of the transform, from many terms of one sign: with a rounding error that is
 # several times (on Reactant 10 to 30 times) that of an FFT, which adds in pairs. A constant taken off all
 # points of a ring only changes that order, by the constant times the number of points. With the shift the

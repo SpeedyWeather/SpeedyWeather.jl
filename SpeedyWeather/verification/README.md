@@ -57,10 +57,8 @@ for seed in 1 2 3; do
     julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl cpu --truncation 64 --nlayers 8 --seed $seed
 done
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl cuda --truncation 64 --nlayers 8
-julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl cuda-shift --truncation 64 --nlayers 8
-julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl cuda-fft --truncation 64 --nlayers 8
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl reactant-gpu --truncation 64 --nlayers 8
-julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl reactant-gpu-shift --truncation 64 --nlayers 8
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/run.jl reactant-gpu-noshift --truncation 64 --nlayers 8
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/jw/compare_jw.jl
 ```
 

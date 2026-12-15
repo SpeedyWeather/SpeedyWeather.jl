@@ -441,10 +441,10 @@ end
     @test !occursin("truncated DFT", sprint(show, S))
     @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = -1)
 
-    # the zonal-mean shift of the truncated DFT (`dft_shift`) is stored, and unused with FFTs
-    @test S.dft_shift == false
-    S_shift = SpectralTransform(spectrum; dft_shift = true)
-    @test S_shift.dft_shift
+    # the zonal-mean shift of the truncated DFT (`dft_shift`) is on by default, stored, and unused with FFTs
+    @test S.dft_shift
+    S_shift = SpectralTransform(spectrum; dft_shift = false)
+    @test !S_shift.dft_shift
     field = rand(Float32, S.grid)
     @test transform(field, S_shift) == transform(field, S)
 
@@ -652,9 +652,9 @@ end
         grid = Grid(SpeedyTransforms.get_nlat_half(truncation, SpeedyTransforms.default_dealiasing(Grid)))
         nlayers = 3
         rtol = 100 * eps(NF)
-        S_reference = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 0, legendre_bands = 0)
-        S_unshifted = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3)
-        S = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3, dft_shift = true)
+        S_reference = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 0, legendre_bands = 0, dft_shift=true)
+        S_unshifted = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3, dft_shift = false)
+        S = SpectralTransform(spectrum, grid; NF, nlayers, dft_bands = 3)       # with the shift by default
         @test S.dft_shift && !S_unshifted.dft_shift
         @test occursin("zonal-mean shift", sprint(show, S))
         @test !occursin("zonal-mean shift", sprint(show, S_unshifted))
