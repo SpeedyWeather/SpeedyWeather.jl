@@ -63,7 +63,8 @@ function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
     if architecture isa ReactantDevice      # Fourier transform as truncated DFT, only on Reactant
         dft_size_str = prettymemory(nbytes(S.fourier_matrix_forward) + nbytes(S.fourier_matrix_inverse) + nbytes(S.dft_bands))
         bands_str = bands_string(S.dft_bands, "rings")
-        println(io, styled"├ {info:Fourier}:      truncated DFT$bands_str, matrices $dft_size_str")
+        shift_str = S.dft_shift ? ", zonal-mean shift" : ""
+        println(io, styled"├ {info:Fourier}:      truncated DFT$bands_str$shift_str, matrices $dft_size_str")
     end
     println(io, styled"├ {info:Legendre}:     Polynomials $polysize_str, shortcut: $(short_name(S.LegendreShortcut))")
     # precision of the matrix products of the transform, only used on Reactant
