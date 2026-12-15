@@ -127,6 +127,13 @@ shares_ring_matrices(backend) = true
 shares_ring_matrices(::ReactantDevice) = false
 
 """$(TYPEDSIGNATURES)
+What the zonal-mean shift of a ring with `nlon` points (`dft_shift` of the `SpectralTransform`: the sum of
+the four points of its first quad, taken off the sums of all its quads for the cosines of the even orders) is
+multiplied with when it is added back to the order m = 0: the sum of the row of m = 0 in the matrix of the
+ring, which is its number of quads."""
+dft_shift_weight(nlon::Integer) = nlon ÷ 4
+
+"""$(TYPEDSIGNATURES)
 Size of the matrix W (row, quad, ring × part) of a band of the truncated DFT: the rows are the orders of a
 parity, the quads those of the points of its longest ring, and every ring has the four parts of the
 symmetry."""

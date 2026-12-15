@@ -441,6 +441,13 @@ end
     @test !occursin("truncated DFT", sprint(show, S))
     @test_throws ArgumentError SpectralTransform(spectrum; dft_bands = -1)
 
+    # the zonal-mean shift of the truncated DFT (`dft_shift`) is stored, and unused with FFTs
+    @test S.dft_shift == false
+    S_shift = SpectralTransform(spectrum; dft_shift = true)
+    @test S_shift.dft_shift
+    field = rand(Float32, S.grid)
+    @test transform(field, S_shift) == transform(field, S)
+
     # the number of bands that is used by default grows with the truncation
     (; DEFAULT_BANDS, DEFAULT_BANDS_ABOVE, default_bands) = SpeedyTransforms
     @test default_bands(spectrum) == 1

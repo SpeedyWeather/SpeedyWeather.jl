@@ -7,12 +7,12 @@ using SpeedyTransforms: TYPEDSIGNATURES
 using SpeedyTransforms
 using SpeedyTransforms.RingGrids
 using SpeedyTransforms.LowerTriangularArrays
-import SpeedyWeatherInternals.Architectures: ReactantDevice, CPU, on_architecture
+import SpeedyWeatherInternals.Architectures: ReactantDevice, CPU, on_architecture, nonparametric_type
 import SpeedyWeatherInternals.Utils: @maybe_jit
 
 import SpeedyTransforms: SpectralTransform, ScratchMemory, plan_FFTs, dense_legendre_polynomials,
     dense_fourier_matrices, fourier_bands_workspace, _transform_grid!, _transform_spec!
-import SpeedyTransforms: dense_position, dense_lhalf, band_indices, ring_rotation, RingBand, band_matrix_size   # shared with the other architectures
+import SpeedyTransforms: dense_position, dense_lhalf, band_indices, ring_rotation, RingBand, band_matrix_size, dft_shift_weight   # shared with the other architectures
 
 # Note this code is only used for Reactant. Reactant XLA compiliation includes a lot of optimisations 
 # that e.g. eliminate allocations (and in this case here for example the need for explicit scratch 
@@ -44,6 +44,11 @@ import SpeedyTransforms: dense_position, dense_lhalf, band_indices, ring_rotatio
 #      other architectures (SpeedyTransforms/src/fourier_bands.jl), as for the Legendre transform;
 #    - one per direction over all rings zero-padded to the longest (`dft_bands = 0`, for grids without a
 #      multiple of four longitudes on every ring), see "FOURIER AS TRUNCATED DFT".
+#    With `dft_shift` of the `SpectralTransform` both subtract a per-ring shift from the grid points before
+#    the product and add it back to the zonal mean (m = 0): the product accumulates the ring sums sequentially
+#    in Float32, with 10-30 times the rounding error of an FFT's pairwise butterflies, which drifts the zonal
+#    mean of a model; shifted, it only accumulates small residuals, and any per-ring shift cancels exactly
+#    (see docs/dev/2026-12/2026-12-04-reactant-zonal-difference.md).
 #  - Legendre: `dot_general`s batched over the parity (even or odd degree l-m, which gives the
 #    north/south symmetry) and the order m, two ways (`legendre_bands` of the `SpectralTransform`):
 #    - in bands of orders (`legendre_bands > 0`, the default), one per band and direction, see "LEGENDRE
@@ -351,6 +356,16 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
     return complex.(parts[:, 1, :], parts[:, 2, :])                     # (nharmonics, K), packed lower-triangular
 end
 
+"""$(TYPEDSIGNATURES)
+Solid angle (quadrature weight) of every latitude ring rounded to the number format of the transform, as the
+matrices of the truncated DFT have it: the m = 0 cosine row of a ring is its weight for every point. Host
+constants for the add-back of the zonal-mean shift (`S.dft_shift`), computed from the grid when the transform
+is traced (`S.solid_angles` is a device array then)."""
+function dft_shift_weights(S::ReactantSpectralTransform)
+    (; nlat_half) = S.grid
+    return eltype(S).(RingGrids.get_solid_angles(nonparametric_type(S.grid), nlat_half))
+end
+
 # =====================================================================================
 # FOURIER AS TRUNCATED DFT (dft_bands = 0)
 #
@@ -460,10 +475,20 @@ function dft_fourier_forward(data, S::ReactantSpectralTransform)
     gather, _ = ring_indices(S)
     padded = cat(data, zeros(eltype(data), 1, K); dims = 1)                 # zero row for the padding
     rings = reshape(padded[gather, :], nlon_max, nlat_half, 2, K)
+    if S.dft_shift      # the first point of every ring (and hemisphere) off all its points, see `bands_fourier_forward`
+        shift = reshape(padded[gather[1:nlon_max:end], :], 1, nlat_half, 2, K)
+        rings = rings .- shift
+    end
     matrix = reshape(S.fourier_matrix_forward, 2mmax, nlon_max, nlat_half)
 
     # W[r, i, j] * rings[i, j, h, k] summed over the longitudes i -> [j, r, h, k]
     spectra = dot_product(matrix, rings, S; batching_dimensions = ([3], [2]), contracting_dimensions = ([2], [1]))
+    if S.dft_shift      # the shift back into the real part of m = 0 (the first row): times the ring's points times its weight
+        weights = dft_shift_weights(S)
+        row_sums = reshape([S.nlons[j] * Float64(weights[j]) for j in 1:nlat_half], nlat_half, 1, 1, 1)
+        correction = eltype(data).(reshape(Float64.(shift), nlat_half, 1, 2, K) .* row_sums)       # (ring, 1, north/south, K)
+        spectra = cat(spectra[:, 1:1, :, :] .+ correction, spectra[:, 2:end, :, :]; dims = 2)
+    end
     return reshape(spectra, nlat_half, mmax, 2, 2, K)
 end
 
@@ -622,9 +647,22 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
     for (b, band) in enumerate(bands)
         nrings = length(band.rings)
         nrows, nquads, _ = band_matrix_size(band)
-        # the four points of every quad, x₁ and x₂ at c ± μ, x₃ and x₄ at c ∓ (μ + π), and their sums and
-        # differences: for the cosines of the even and of the odd orders, the sines of the even and of the odd
-        x₁, x₂, x₃, x₄ = (reshape(padded[points, :], nquads, nrings, 2, K) for points in band_gather_indices(S, band))
+        # the four points of every quad, x₁ and x₂ at c ± μ, x₃ and x₄ at c ∓ (μ + π)
+        quad_points = band_gather_indices(S, band)
+        x₁, x₂, x₃, x₄ = (reshape(padded[points, :], nquads, nrings, 2, K) for points in quad_points)
+        if S.dft_shift
+            # a quarter of the sum of the first quad of every ring (one value per ring, hemisphere and field,
+            # gathered on its own) off all four points: of their sums and differences below only the one for
+            # the cosines of the even orders changes, to small residuals. The points are shifted and not that
+            # sum, as for the pairs of the east-west symmetry, where the pairs so kept the form that XLA fuses
+            # with the gathers into one kernel (a shift of the sums alone gave a kernel 50 % slower)
+            q₁, q₂, q₃, q₄ = (padded[points[1:nquads:end], :] for points in quad_points)
+            shift = reshape((q₁ .+ q₂) .+ (q₃ .+ q₄), 1, nrings, 2, K)
+            quarter_shift = shift ./ 4
+            x₁, x₂, x₃, x₄ = x₁ .- quarter_shift, x₂ .- quarter_shift, x₃ .- quarter_shift, x₄ .- quarter_shift
+        end
+        # their sums and differences: for the cosines of the even and of the odd orders, the sines of the even
+        # and of the odd
         sum_near, difference_near = x₁ .+ x₂, x₁ .- x₂
         sum_far, difference_far = x₃ .+ x₄, x₃ .- x₄
         quads = stack_parts(                                    # (quad, ring, part, north/south, K)
@@ -638,6 +676,13 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
         norders = min(2nrows, mmax)
         cosines = reshape(sums[:, 1:2, :, :, :], nrings, 2nrows, 2, K)[:, 1:norders, :, :]
         sines = reshape(sums[:, 3:4, :, :, :], nrings, 2nrows, 2, K)[:, 1:norders, :, :]
+        if S.dft_shift
+            # the shift back into m = 0: times the sum of the row of m = 0 in the matrix, the number of quads
+            # of the ring (a host constant; the solid angle of the ring comes with the rotation below)
+            row_sums = reshape(eltype(S)[dft_shift_weight(S.nlons[j]) for j in band.rings], nrings, 1, 1, 1)
+            correction = reshape(shift, nrings, 1, 2, K) .* row_sums                        # (ring, 1, north/south, K)
+            cosines = cat(cosines[:, 1:1, :, :] .+ correction, cosines[:, 2:end, :, :]; dims = 2)
+        end
         if norders < mmax                                       # zero beyond the orders of the band
             padding = zeros(eltype(sums), nrings, mmax - norders, 2, K)
             cosines, sines = cat(cosines, padding; dims = 2), cat(sines, padding; dims = 2)
