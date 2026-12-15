@@ -3,7 +3,9 @@
 # missing K on the fly (GPU) or fall back to the serial path (K=1 plan, looped) when no batched
 # plan exists for that K (CPU), see `ensure_batched_plans!`. The batch dim K is the sum of number
 # of vertical layers batched together in a single FFT plan.
+# With `dft_bands > 0` a truncated DFT in bands of latitude rings in place of the FFTs, see fourier_bands.jl
 function _fourier!(f_north, f_south, field::AbstractField, S::SpectralTransform)
+    fourier_in_bands(S, size(field, 2)) && return _fourier_bands!(f_north, f_south, field, S)
     if ensure_batched_plans!(S, size(field, 2))
         return _fourier_batched!(f_north, f_south, field, S)
     else
@@ -12,6 +14,7 @@ function _fourier!(f_north, f_south, field::AbstractField, S::SpectralTransform)
 end
 
 function _fourier!(field::AbstractField, f_north, f_south, S::SpectralTransform; add::Bool = false)
+    fourier_in_bands(S, size(field, 2)) && return _fourier_bands!(field, f_north, f_south, S; add)
     if ensure_batched_plans!(S, size(field, 2))
         return _fourier_batched!(field, f_north, f_south, S; add)
     else
@@ -324,12 +327,6 @@ function dense_fourier_matrices(
     empty_vector() = on_architecture(architecture, zeros(NF, 0))
     return empty_vector(), empty_vector()
 end
-
-"""$(TYPEDSIGNATURES)
-Matrices of the Fourier transform as a truncated DFT in `dft_bands` bands of latitude rings with the
-east-west symmetry of the rings, only implemented on Reactant, see SpeedyTransformsReactantExt."""
-fourier_band_matrices(architecture::AbstractArchitecture, NF, dft_bands, nlons, lon1s, solid_angles, mmax) =
-    throw(ArgumentError("dft_bands > 0 is only implemented for ReactantDevice, not $architecture."))
 
 """$(TYPEDSIGNATURES)
 Generate the per-ring FFT plans for `architecture` from the arrays they will be applied to, see the

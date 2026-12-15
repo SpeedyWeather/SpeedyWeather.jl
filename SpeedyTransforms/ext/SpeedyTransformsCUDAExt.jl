@@ -10,7 +10,8 @@ using SpeedyTransforms.RingGrids
 using SpeedyTransforms.LowerTriangularArrays
 
 import SpeedyTransforms: SpectralTransform, _fourier_batched!, default_legendre_bands, default_bands,
-    GPU_BANDS_MIN_TRUNCATION, GraphBackend, get_cache, run_graph!, forward_loop!, inverse_loop!, graph_key
+    default_dft_bands, has_even_rings, GPU_BANDS_MIN_TRUNCATION, GPU_DFT_BANDS_MAX_TRUNCATION,
+    GraphBackend, get_cache, run_graph!, forward_loop!, inverse_loop!, graph_key
 import SpeedyTransforms.RingGrids: AbstractField
 
 import SpeedyWeatherInternals.Architectures: GPU
@@ -22,8 +23,16 @@ import SpeedyWeatherInternals.Architectures: GPU
 default_legendre_bands(::CUDA.CUDABackend, spectrum::AbstractSpectrum) =
     spectrum.mmax < GPU_BANDS_MIN_TRUNCATION ? 0 : default_bands(spectrum)
 
+# The Fourier transform as truncated DFT in bands of latitude rings (batched matrix products with cuBLAS,
+# fourier_bands.jl) by default on CUDA up to T512, with the same number of bands as on Reactant, in place of
+# one cuFFT per ring and hemisphere in a CUDA graph (below, with `dft_bands = 0`). The FFTs are bound by their
+# number, not by their size: on an H100 the time step of the PrimitiveWetModel with 8 layers is 2 times
+# faster with the DFT at T64 and 3.7 to 3.9 times at T128 to T256.
+default_dft_bands(::CUDA.CUDABackend, spectrum::AbstractSpectrum, grid::AbstractGrid) =
+    spectrum.mmax <= GPU_DFT_BANDS_MAX_TRUNCATION && has_even_rings(grid) ? default_bands(spectrum) : 0
+
 # =====================================================================================
-# CUDA GRAPHS ACCELERATION OF THE BATCHED FOURIER TRANSFORM
+# CUDA GRAPHS ACCELERATION OF THE BATCHED FOURIER TRANSFORM (with FFTs, `dft_bands = 0`)
 #
 # The batched Fourier transform on a (reduced) grid applies one cuFFT per latitude ring
 # (≈ 2*nlat_half tiny FFTs). On the GPU this is heavily launch-bound: the CPU spends far

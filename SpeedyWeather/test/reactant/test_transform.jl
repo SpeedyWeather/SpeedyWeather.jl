@@ -59,7 +59,9 @@ end
             @test 1 <= length(S.dft_bands.bands) <= (layout == :default || Grid == FullGaussianGrid ? 1 : 3)
             layout == :bands && Grid == OctahedralGaussianGrid && @test length(S.dft_bands.bands) == 3
             @test length(S.fourier_matrix_forward) == length(S.fourier_matrix_inverse) == 0
+            # the matrix of every band and its copy for the other direction
             @test nbytes(S.dft_bands) == sizeof(Float32) * 2 * sum(2 * b.npairs * b.N_orders * length(b.rings) for b in S.dft_bands.bands)
+            @test length(S.dft_bands.workspace.inverse) == length(S.dft_bands.matrices) == length(S.dft_bands.bands)
         else
             @test isnothing(S.dft_bands)
             dft_size = 2mmax * maximum(S.nlons) * nlat_half
@@ -294,7 +296,11 @@ end
     @test default_dft_bands(SpeedyWeather.CPU(), high, spectral_grid_cpu.grid) == default_legendre_bands(SpeedyWeather.CPU(), high) == 0
     S_cpu = SpectralTransform(spectral_grid_cpu)
     @test isnothing(S_cpu.dft_bands) && isnothing(S_cpu.legendre_bands)
-    @test_throws ArgumentError SpectralTransform(spectral_grid_cpu; dft_bands = 2)                     # only on Reactant
+    # the same bands and matrices on the other architectures, there with kernels (tested in SpeedyTransforms)
+    S_cpu_bands = SpectralTransform(spectral_grid_cpu; dft_bands = 4)
+    S_bands = SpectralTransform(spectral_grid; dft_bands = 4)
+    @test S_cpu_bands.dft_bands.bands == S_bands.dft_bands.bands
+    @test all(Array(W) ≈ W_cpu for (W, W_cpu) in zip(S_bands.dft_bands.matrices, S_cpu_bands.dft_bands.matrices))
     # the Legendre transform in bands of orders has the same bands and matrices on every architecture, on
     # Reactant without the index tables and scratch memory of the kernels
     S_bands, S_cpu_bands = SpectralTransform(spectral_grid; legendre_bands = 4), SpectralTransform(spectral_grid_cpu; legendre_bands = 4)
