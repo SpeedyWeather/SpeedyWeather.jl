@@ -185,13 +185,15 @@ end
     end
 
     # the traced Fourier stages on Reactant (the truncated DFT of all rings and in bands of rings, which share
-    # their interface) vs FFTW, ring by ring
+    # their interface) vs FFTW, ring by ring. Without the zonal-mean shift (tested in its own testset below): on
+    # zero-mean random data, the shift and its add-back to m = 0 cancel, which raises the Float32 error of the DFT
+    # of all rings (shifted by a ring's first point) about 5x, past the tolerance in a few % of draws
     (; dft_fourier_forward, dft_fourier_inverse, bands_fourier_forward, bands_fourier_inverse) = SpeedyTransformsReactantExt
     @testset "Traced Fourier stages, $fourier_forward, $Grid, $NF" for (fourier_forward, fourier_inverse, dft_bands) in
             ((dft_fourier_forward, dft_fourier_inverse, 0), (bands_fourier_forward, bands_fourier_inverse, 3)),
             Grid in (OctahedralGaussianGrid, HEALPixGrid, OctahedralClenshawGrid), NF in (Float64, Float32)
         spectral_grid = SpectralGrid(; truncation = TRUNCATION, nlayers = K, Grid, NF, architecture = arch)
-        S = SpectralTransform(spectral_grid; dft_bands)     # the matrices of the DFT of all rings or of its bands
+        S = SpectralTransform(spectral_grid; dft_bands, dft_shift = false)     # the matrices of the DFT of all rings or of its bands
         S64 = SpectralTransform(SpectralGrid(; truncation = TRUNCATION, nlayers = K, Grid, NF = Float64))
         (; mmax) = S.spectrum
         nlat_half = spectral_grid.grid.nlat_half
