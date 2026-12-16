@@ -627,23 +627,28 @@ Legendre transform (`legendre_bands`), and the precision of the matrix multiplic
 
 ### The Fourier transform of a latitude ring
 
-Take one latitude ring with ``N`` equally spaced points at the longitudes
+Take one latitude ring, at the latitude ``\phi_j``, with ``N`` equally spaced points at the longitudes
 
 ```math
-\phi_i = \phi_1 + \frac{2\pi (i-1)}{N}, \qquad i = 1, \dots, N.
+\lambda_i = \lambda_1 + \frac{2\pi (i-1)}{N}, \qquad i = 1, \dots, N.
 ```
 
-The Fourier transform of the [analysis](@ref analysis) (the term in brackets there) turns the grid-point
-values ``f(\phi_i)`` of the ring into Fourier coefficients ``\hat{f}_m`` of the orders ``m``,
+In this section ``\lambda`` is the longitude and ``\phi`` the latitude. A field ``f(\lambda, \phi)`` has the
+values ``f(\lambda_i, \phi_j)`` on the ring; as the latitude is the same for all points of a ring, we write
+them as ``f(\lambda_i)``. (The [analysis](@ref analysis) and the [synthesis](@ref synthesis) write the
+longitude as ``\phi`` and the latitude as ``\theta``, and use ``\lambda`` for the associated Legendre
+polynomials ``\lambda_l^m``, which don't appear here.)
+The Fourier transform of the analysis (the term in brackets there) turns the grid-point values
+``f(\lambda_i)`` of the ring into Fourier coefficients ``\hat{f}_m`` of the orders ``m``,
 
 ```math
-\hat{f}_m = \sum_{i=1}^{N} f(\phi_i) \, e^{-im\phi_i}, \qquad m = 0, \dots, m_{max},
+\hat{f}_m = \sum_{i=1}^{N} f(\lambda_i) \, e^{-im\lambda_i}, \qquad m = 0, \dots, m_{max},
 ```
 
 and the one of the [synthesis](@ref synthesis) goes back,
 
 ```math
-f(\phi_i) = \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \left[ \Re(\hat{f}_m) \cos(m\phi_i) - \Im(\hat{f}_m) \sin(m\phi_i) \right].
+f(\lambda_i) = \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \left[ \Re(\hat{f}_m) \cos(m\lambda_i) - \Im(\hat{f}_m) \sin(m\lambda_i) \right].
 ```
 
 Only the orders up to the spectral truncation ``m_{max}`` are needed, far fewer than the ``N/2`` orders an FFT
@@ -663,20 +668,20 @@ The default layout needs much smaller matrices, for three reasons that follow.
 ``N`` equally spaced longitudes are
 symmetric about any longitude halfway between two neighbouring points, i.e. for every point to the east of
 that longitude there is one at the same distance to the west of it. The elements of the matrix above are
-the basis functions ``\cos(m\phi_i)`` and ``\sin(m\phi_i)`` . With the longitude measured from such an axis,
-``\mu = \phi - c``, ``\cos(m\mu)`` has the same value at the two points of a pair and ``\sin(m\mu)`` the
+the basis functions ``\cos(m\lambda_i)`` and ``\sin(m\lambda_i)`` . With the longitude measured from such an axis,
+``\mu = \lambda - c``, ``\cos(m\mu)`` has the same value at the two points of a pair and ``\sin(m\mu)`` the
 opposite one, so that half of the matrix repeats the other half. Which of these axes is used does not
 matter; we take the one halfway between the points ``N/2`` and ``N/2 + 1``,
 
 ```math
-c = \phi_1 + \frac{\pi (N-1)}{N}.
+c = \lambda_1 + \frac{\pi (N-1)}{N}.
 ```
 
 No point lies on such an axis (as would on one through a point), so that all points of a ring with an even
 ``N`` fall into ``N/2`` pairs: the points ``p`` and ``N + 1 - p`` are on either side of it,
 
 ```math
-\phi_p = c + \mu_p, \qquad \phi_{N+1-p} = c - \mu_p, \qquad \mu_p = \frac{\pi (2p - N - 1)}{N},
+\lambda_p = c + \mu_p, \qquad \lambda_{N+1-p} = c - \mu_p, \qquad \mu_p = \frac{\pi (2p - N - 1)}{N},
 \qquad p = 1, \dots, \frac{N}{2}.
 ```
 
@@ -685,7 +690,7 @@ and using that the cosine is even and the sine is odd in ``\mu``, the synthesis 
 
 ```math
 \begin{aligned}
-f(\phi_p) &= E_p + O_p, \qquad f(\phi_{N+1-p}) = E_p - O_p, \\
+f(\lambda_p) &= E_p + O_p, \qquad f(\lambda_{N+1-p}) = E_p - O_p, \\
 E_p &= \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \cos(m\mu_p) \, \Re(\hat{g}_m), \\
 O_p &= -\sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \sin(m\mu_p) \, \Im(\hat{g}_m).
 \end{aligned}
@@ -696,8 +701,8 @@ imaginary parts. The analysis is the mirror image, with the sums and the differe
 
 ```math
 \begin{aligned}
-A_m &= \sum_{p=1}^{N/2} \left[ f(\phi_p) + f(\phi_{N+1-p}) \right] \cos(m\mu_p), \\
-B_m &= \sum_{p=1}^{N/2} \left[ f(\phi_p) - f(\phi_{N+1-p}) \right] \sin(m\mu_p), \\
+A_m &= \sum_{p=1}^{N/2} \left[ f(\lambda_p) + f(\lambda_{N+1-p}) \right] \cos(m\mu_p), \\
+B_m &= \sum_{p=1}^{N/2} \left[ f(\lambda_p) - f(\lambda_{N+1-p}) \right] \sin(m\mu_p), \\
 \hat{f}_m &= e^{-imc} \left( A_m - i B_m \right).
 \end{aligned}
 ```
@@ -725,8 +730,8 @@ so that the pair of points at ``c \pm (\mu_p + \pi)`` needs the cosines and sine
 into ``N/4`` groups of four, the quads: two such pairs each, one opposite the other on the ring,
 
 ```math
-\phi_q = c + \mu_q, \quad \phi_{N+1-q} = c - \mu_q, \quad
-\phi_{N/2+q} = c + \mu_q + \pi, \quad \phi_{N/2+1-q} = c - \mu_q - \pi, \qquad q = 1, \dots, \frac{N}{4}.
+\lambda_q = c + \mu_q, \quad \lambda_{N+1-q} = c - \mu_q, \quad
+\lambda_{N/2+q} = c + \mu_q + \pi, \quad \lambda_{N/2+1-q} = c - \mu_q - \pi, \qquad q = 1, \dots, \frac{N}{4}.
 ```
 
 A ring of 8 points at 0˚, 45˚, ..., 315˚E has ``N/4 = 2`` quads of four points each: the points at 0˚, 315˚,
@@ -735,8 +740,8 @@ A ring of 8 points at 0˚, 45˚, ..., 315˚E has ``N/4 = 2`` quads of four point
 
 ```math
 \begin{aligned}
-f(\phi_q) &= (E^0_q + E^1_q) + (O^0_q + O^1_q), & f(\phi_{N+1-q}) &= (E^0_q + E^1_q) - (O^0_q + O^1_q), \\
-f(\phi_{N/2+q}) &= (E^0_q - E^1_q) + (O^0_q - O^1_q), & f(\phi_{N/2+1-q}) &= (E^0_q - E^1_q) - (O^0_q - O^1_q),
+f(\lambda_q) &= (E^0_q + E^1_q) + (O^0_q + O^1_q), & f(\lambda_{N+1-q}) &= (E^0_q + E^1_q) - (O^0_q + O^1_q), \\
+f(\lambda_{N/2+q}) &= (E^0_q - E^1_q) + (O^0_q - O^1_q), & f(\lambda_{N/2+1-q}) &= (E^0_q - E^1_q) - (O^0_q - O^1_q),
 \end{aligned}
 ```
 
@@ -745,8 +750,9 @@ difference,
 
 ```math
 \begin{aligned}
-A_m &= \sum_{q=1}^{N/4} \left[ \left( f(\phi_q) + f(\phi_{N+1-q}) \right) + (-1)^m \left( f(\phi_{N/2+q}) + f(\phi_{N/2+1-q}) \right) \right] \cos(m\mu_q), \\
-B_m &= \sum_{q=1}^{N/4} \left[ \left( f(\phi_q) - f(\phi_{N+1-q}) \right) + (-1)^m \left( f(\phi_{N/2+q}) - f(\phi_{N/2+1-q}) \right) \right] \sin(m\mu_q).
+A_m &= \sum_{q=1}^{N/4} \left[ \left( f(\lambda_q) + f(\lambda_{N+1-q}) \right) + (-1)^m \left( f(\lambda_{N/2+q}) + f(\lambda_{N/2+1-q}) \right) \right] \cos(m\mu_q), \\
+B_m &= \sum_{q=1}^{N/4} \left[ \left( f(\lambda_q) - f(\lambda_{N+1-q}) \right) + (-1)^m \left( f(\lambda_{N/2+q}) - f(\lambda_{N/2+1-q}) \right) \right] \sin(m\mu_q), \\
+\hat{f}_m &= e^{-imc} \left( A_m - i B_m \right).
 \end{aligned}
 ```
 
