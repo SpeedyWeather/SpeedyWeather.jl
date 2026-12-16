@@ -7,15 +7,18 @@ layer-variables in one call ("batched", the default) instead of one variable at 
         --truncations 32,128 --repeats 2 --length 0.1 --results-dir /tmp/batching
 
 The PrimitiveWetModel on CUDA in Float32 with physics, as in the PrimitiveWet resolution sweep of the
-benchmarks, always with the FFT + Legendre `SpectralTransform` (also below T100, where the model's
-default on the GPU is the dense matrix transform). Two arms per resolution, built from one SpectralGrid:
+benchmarks, with the `SpectralTransform` and FFTs as its Fourier transform (`dft_bands = 0`), or with `--dft`
+the truncated DFT in bands, the model's default Fourier transform on the GPU; the Legendre transform is the
+default of the truncation in both. Two arms per resolution, built from one SpectralGrid:
 
   batched   SpectralTransform(spectral_grid): the GPU default `transform_batch`. Every call is one
-            batched transform, also a K that was not planned in advance (planned on its first call).
-  split     SpectralTransform(spectral_grid; transform_batch = [1, nlayers]) plus the method of
-            `SpeedyTransforms._needs_chunking` below: a call with an unplanned K is split into chunks
-            of nlayers and 1 columns (`_transform_chunked!`, the CPU's path), i.e. one transform per
-            variable, e.g. the 73 = 9×8 + 1 columns of the PrimitiveWet tendencies become 10 calls.
+            batched transform (with FFTs also a K that was not planned in advance: planned on its first call).
+  split     SpectralTransform(spectral_grid; transform_batch = [1, nlayers]) plus the methods of
+            `SpeedyTransforms._needs_chunking` and `_largest_planned_batch` below: a call of more than one
+            column with another K than nlayers is split into chunks of nlayers and 1 columns
+            (`_transform_chunked!`, the CPU's path), i.e. one transform per variable, e.g. the 73 = 9×8 + 1
+            columns of the PrimitiveWet tendencies become 10 calls. The chunks are those of the FFT plans of
+            `transform_batch` on the CPU, given here explicitly: the DFT has no FFT plans.
 
 Timing as `run_benchmark!` in SpeedyWeather/benchmark/benchmark_suite.jl, whose helpers are reused (the
 same steps, warm-up, reset to the same initial state in the warm-up's buffers so the captured CUDA graphs
@@ -61,6 +64,9 @@ const ARGUMENT_SETTINGS = ArgParseSettings(description = "Transform batching on 
     "--overwrite"
     help = "run resolutions whose results file exists again"
     action = :store_true
+    "--dft"
+    help = "with the truncated DFT in bands as the Fourier transform (the model's default on the GPU) instead of FFTs"
+    action = :store_true
 end
 const ARGUMENTS = parse_args(ARGUMENT_SETTINGS)
 
@@ -81,26 +87,42 @@ const ARM_DESCRIPTIONS = Dict(
 )
 
 # THE SPLIT ARM: chunk the calls of the split transforms like on the CPU. Only the transforms in this
-# set are split, those of the batched arm keep the default behaviour (their unplanned K, e.g. 5L+1, are
-# planned on first use). A new method, more specific than `_needs_chunking(::Integer, ::SpectralTransform)`.
-const SPLIT_TRANSFORMS = Base.IdSet{Any}()
+# dictionary (transform => nlayers, the columns of one variable) are split, those of the batched arm keep the
+# default behaviour. New methods, more specific than those for `::SpectralTransform`: a call of K > 1 columns
+# other than nlayers is chunked, into chunks of nlayers columns and the rest one by one (on the CPU these are
+# the batch sizes of the FFT plans of `transform_batch = [1, nlayers]`; the DFT has no FFT plans). The batch
+# sizes that were chunked are recorded, to check that the chunking took effect.
+const SPLIT_TRANSFORMS = IdDict{Any, Int}()
+const CHUNKED_BATCHES = IdDict{Any, Set{Int}}()
+const GPUSpectralTransform = SpeedyWeather.SpeedyTransforms.SpectralTransform{NF, <:SpeedyWeather.SpeedyTransforms.GPU} where {NF}
 
-@inline function SpeedyWeather.SpeedyTransforms._needs_chunking(
-        K::Integer,
-        S::SpeedyWeather.SpeedyTransforms.SpectralTransform{NF, <:SpeedyWeather.SpeedyTransforms.GPU},
-    ) where {NF}
-    return K > 1 && !haskey(S.rfft_plans_batched, K) && (S in SPLIT_TRANSFORMS)
+@inline function SpeedyWeather.SpeedyTransforms._needs_chunking(K::Integer, S::GPUSpectralTransform)
+    chunk = get(SPLIT_TRANSFORMS, S, 0)
+    chunked = chunk > 0 && K > 1 && K != chunk
+    chunked && push!(get!(Set{Int}, CHUNKED_BATCHES, S), K)
+    return chunked
 end
+
+function SpeedyWeather.SpeedyTransforms._largest_planned_batch(K_total::Integer, S::GPUSpectralTransform)
+    chunk = get(SPLIT_TRANSFORMS, S, 0)
+    chunk > 0 && return chunk <= K_total ? chunk : 1
+    return invoke(SpeedyWeather.SpeedyTransforms._largest_planned_batch, Tuple{Integer, SpeedyWeather.SpeedyTransforms.SpectralTransform}, K_total, S)
+end
+
+# the batch sizes that `transform` split into chunks
+chunked_batches(transform) = sort!(collect(get(CHUNKED_BATCHES, transform, Set{Int}())))
 
 """The two models of one resolution, from one SpectralGrid, differing only in their transform."""
 function build_models(truncation::Integer, nlayers::Integer)
     architecture = SpeedyWeather.GPU()
     spectral_grid = SpectralGrid(; truncation, nlayers, architecture)
-    # with FFTs (`dft_bands = 0`): the truncated DFT in bands, the default on the GPU since, has no FFT plans
-    # per batch size and is not what this study is about
-    batched = SpectralTransform(spectral_grid; dft_bands = 0)
-    split = SpectralTransform(spectral_grid; dft_bands = 0, transform_batch = [1, nlayers])
-    push!(SPLIT_TRANSFORMS, split)
+    # with FFTs (`dft_bands = 0`), or with `--dft` the default: the truncated DFT in bands
+    fourier = ARGUMENTS["dft"] ? (;) : (; dft_bands = 0)
+    batched = SpectralTransform(spectral_grid; fourier...)
+    split = SpectralTransform(spectral_grid; fourier..., transform_batch = [1, nlayers])
+    ARGUMENTS["dft"] == !isnothing(batched.dft_bands) == !isnothing(split.dft_bands) ||
+        error("The transforms are not those of `--dft` = $(ARGUMENTS["dft"]).")
+    SPLIT_TRANSFORMS[split] = nlayers
     # Feedback(verbose = true) as in the benchmarks (`run_benchmark!`)
     model(transform) = PrimitiveWetModel(spectral_grid; spectral_transform = transform, feedback = Feedback(verbose = true))
     return spectral_grid, (; batched = model(batched), split = model(split))
@@ -229,15 +251,24 @@ function run_resolution(truncation::Integer, nlayers::Integer, results_path::Abs
         push!(orders, collect(String.(order)))
         for arm in order
             push!(times[arm], timed_runs(prepared[arm], ARGUMENTS["repeats"]))
-            @info @sprintf("T%dL%d round %d %-7s median %.3g s (fastest %.3g s, slowest %.3g s)", truncation, nlayers,
-                round, arm, median(times[arm][end]), minimum(times[arm][end]), maximum(times[arm][end]))
+            @info @sprintf(
+                "T%dL%d round %d %-7s median %.3g s (fastest %.3g s, slowest %.3g s)", truncation, nlayers,
+                round, arm, median(times[arm][end]), minimum(times[arm][end]), maximum(times[arm][end])
+            )
         end
     end
 
-    # the override must affect the split arm and only the split arm
+    # the override must affect the split arm and only the split arm: the split arm chunked the largest batch
+    # (the 9 nlayers + 1 columns of the tendencies), the batched arm nothing; with FFTs the split arm has plans
+    # only for 1 and nlayers, the batched one up to 9 nlayers + 1 columns
+    chunked = Dict(arm => chunked_batches(models[arm].spectral_transform) for arm in ARMS)
+    (9nlayers + 1) in chunked[:split] || error("Split transform chunked $(chunked[:split]), expected $(9nlayers + 1) among them: the chunking did not take effect.")
+    isempty(chunked[:batched]) || error("Batched transform chunked $(chunked[:batched]), expected none.")
     batches = Dict(arm => planned_batches(models[arm].spectral_transform) for arm in ARMS)
-    batches[:split] == [1, nlayers] || error("Split transform has plans for $(batches[:split]), expected [1, $nlayers]: the chunking did not take effect.")
-    maximum(batches[:batched]) == 9nlayers + 1 || error("Batched transform has plans for $(batches[:batched]), expected up to $(9nlayers + 1).")
+    if !ARGUMENTS["dft"]
+        batches[:split] == [1, nlayers] || error("Split transform has plans for $(batches[:split]), expected [1, $nlayers]: the chunking did not take effect.")
+        maximum(batches[:batched]) == 9nlayers + 1 || error("Batched transform has plans for $(batches[:batched]), expected up to $(9nlayers + 1).")
+    end
 
     Δt = models.batched.time_stepping.Δt
     nsteps = prepared.batched.nsteps_run
@@ -250,7 +281,8 @@ function run_resolution(truncation::Integer, nlayers::Integer, results_path::Abs
             "description" => ARM_DESCRIPTIONS[arm],
             "transform" => transform_options(transform),
             "transform_batch" => arm == :batched ? spectral_grid.transform_batch : [1, nlayers],
-            "planned_batches" => batches[arm],
+            "planned_batches" => batches[arm],      # batch sizes with FFT plans (none with the DFT)
+            "chunked_batches" => chunked[arm],      # batch sizes that were split into chunks
             "graphs" => graph_counts(transform),
             "times_s" => times[arm],
             "median_time_s" => median(all_times),
@@ -262,8 +294,10 @@ function run_resolution(truncation::Integer, nlayers::Integer, results_path::Abs
     end
     speedup = median_time(:split) / median_time(:batched)
     speedup_per_round = [median(s) / median(b) for (s, b) in zip(times[:split], times[:batched])]
-    @info @sprintf("T%dL%d: batched %.4g SYPD, split %.4g SYPD, speedup from batching %.3g (rounds: %s)", truncation, nlayers,
-        arms["batched"]["SYPD"], arms["split"]["SYPD"], speedup, join((@sprintf("%.3g", s) for s in speedup_per_round), ", "))
+    @info @sprintf(
+        "T%dL%d: batched %.4g SYPD, split %.4g SYPD, speedup from batching %.3g (rounds: %s)", truncation, nlayers,
+        arms["batched"]["SYPD"], arms["split"]["SYPD"], speedup, join((@sprintf("%.3g", s) for s in speedup_per_round), ", ")
+    )
 
     result = Dict(
         "experiment" => "transform batching on the GPU, see SpeedyWeather/verification/batching/run_batching.jl",
@@ -279,6 +313,7 @@ function run_resolution(truncation::Integer, nlayers::Integer, results_path::Abs
         "settings" => Dict(
             "repeats" => ARGUMENTS["repeats"], "rounds" => ARGUMENTS["rounds"], "length" => ARGUMENTS["length"],
             "check_steps" => ARGUMENTS["check-steps"], "orders" => orders,
+            "fourier" => ARGUMENTS["dft"] ? "dft" : "fft",      # the Fourier transform of both arms
         ),
         "model" => "PrimitiveWetModel",
         "NF" => string(spectral_grid.NF),
@@ -303,6 +338,7 @@ end
 hold on to their transforms though, as in the benchmarks' `free_memory!`."""
 function free_memory!()
     empty!(SPLIT_TRANSFORMS)
+    empty!(CHUNKED_BATCHES)
     SpeedyWeather.SpeedyTransforms.clear_fourier_graph_cache!(SpeedyWeather.GPU())
     return nothing
 end

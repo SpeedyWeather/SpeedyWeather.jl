@@ -64,10 +64,15 @@ bitwise(result, comparison) = all(d["bitwise_identical"] for d in values(result[
 format_difference(result, comparison) = bitwise(result, comparison) ? "bitwise" : @sprintf("%.1e", largest_difference(result, comparison))
 most_graphs(arm) = maximum((max(counts["forward"], counts["inverse"]) for counts in values(arm["graphs"])); init = 0)
 
+# the Fourier transform of both arms: FFTs, or with `run_batching.jl --dft` the truncated DFT in bands (results
+# from before that option are with FFTs)
+fourier(result) = get(result["settings"], "fourier", "fft")
+
 function summary_table(results)
     header = [
         "T", "L", "Rings", "Δt [s]", "Steps", "SYPD batched", "SYPD split", "Speedup", "Speedup per round",
         "Check: split vs batched", "Check: CPU vs batched", "Batch sizes planned (batched)", "Most graphs per size (batched / split)",
+        "Batch sizes chunked (split)",
     ]
     rows = map(results) do result
         batched, split = result["arms"]["batched"], result["arms"]["split"]
@@ -82,6 +87,7 @@ function summary_table(results)
             format_difference(result, "cpu_vs_batched"),
             join(batched["planned_batches"], ", "),
             "$(most_graphs(batched)) / $(most_graphs(split))",
+            join(get(split, "chunked_batches", Int[]), ", "),
         ]
     end
     return markdown_table(header, rows)
@@ -166,11 +172,13 @@ function main()
     packages = first_result["packages"]
     versions = join(("$key $(packages[key])" for key in ("SpeedyWeather", "SpeedyTransforms", "CUDA") if haskey(packages, key)), ", ")
     commits = unique(result["git"]["commit"] for result in results)
+    allequal(fourier.(results)) || error("The results in $(ARGUMENTS["results-dir"]) are with different Fourier transforms.")
 
     summary = """
     # Transform batching on the GPU
 
-    PrimitiveWetModel, Float32, $(first_result["grid"]), FFT + Legendre `SpectralTransform` at every truncation.
+    PrimitiveWetModel, Float32, $(first_result["grid"]), `SpectralTransform` with the Legendre transform and
+    $(fourier(first_result) == "dft" ? "the truncated DFT in bands (the default on the GPU)" : "FFTs (`dft_bands = 0`)") at every truncation.
     Batched: the GPU default `transform_batch`, every transform call is one batched transform. Split: one
     transform per variable (chunks of $(first_result["nlayers"]) layers and single layers). Speedup = median time
     split / median time batched over all timed runs ($(settings["repeats"]) per arm and round, $(settings["rounds"])

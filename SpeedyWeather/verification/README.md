@@ -118,20 +118,29 @@ call. Write-up: `docs/dev/2026-12/2026-12-04-transform-batching-verification.md`
 ```bash
 julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl
 julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl
+
+# with the truncated DFT in bands, the model's default Fourier transform on the GPU
+julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl \
+    --dft --results-dir SpeedyWeather/verification/batching/results/dft
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl \
+    --results-dir SpeedyWeather/verification/batching/results/dft --figures-dir SpeedyWeather/verification/batching/figures/dft
 ```
 
-Two models per resolution, both with the FFT + Legendre `SpectralTransform` (`dft_bands = 0`; the model's
-default Fourier transform on the GPU is a truncated DFT, which has no FFT plans per batch size):
+Two models per resolution, both with the `SpectralTransform` and FFTs as its Fourier transform
+(`dft_bands = 0`), or with `--dft` the truncated DFT in bands; the Legendre transform is the default of the
+truncation in both:
 
 - **batched**: the GPU default `transform_batch`, every call is one batched transform;
-- **split**: `transform_batch = [1, nlayers]`, and `run_batching.jl` adds a method of
-  `SpeedyTransforms._needs_chunking` that makes this transform split its calls as on the CPU
-  (`_transform_chunked!`): chunks of `nlayers` columns, the rest one at a time. That is one transform
-  per variable, e.g. 73 columns become 10 calls. Only the transforms are split; the other operations on
-  the fused arrays stay batched.
+- **split**: `transform_batch = [1, nlayers]`, and `run_batching.jl` adds methods of
+  `SpeedyTransforms._needs_chunking` and `_largest_planned_batch` that make this transform split its
+  calls as on the CPU (`_transform_chunked!`): chunks of `nlayers` columns, the rest one at a time. That
+  is one transform per variable, e.g. 73 columns become 10 calls. Only the transforms are split; the
+  other operations on the fused arrays stay batched. On the CPU the chunks are the batch sizes of the
+  FFT plans; the script gives them explicitly, as the DFT has no FFT plans.
 
-Setting `transform_batch = [1, nlayers]` alone would not change anything on the GPU: a batch size that
-was not planned in advance is planned on its first call and cached.
+Setting `transform_batch = [1, nlayers]` alone would not change anything on the GPU: with FFTs a batch
+size that was not planned in advance is planned on its first call and cached, and the DFT takes any number
+of columns in one call.
 
 The timing is that of the benchmarks' `run_benchmark!` (`benchmark/benchmark_suite.jl`, whose helpers
 are reused): the same steps (with `--length 2`, as the paper benchmarks), a warm-up, and every timed run
@@ -139,13 +148,14 @@ reset to the same initial state so the captured CUDA graphs are replayed. There 
 and round and 2 rounds; the order of the arms swaps between rounds. Speedup = median time split / median
 time batched. Before timing, both arms and the CPU model run 10 steps from the same initial state, and
 their prognostic variables are compared to the batched arm. The split must not differ more than the CPU
-model does. The script stops if the split transform has plans for any batch size other than 1 and
-`nlayers`, i.e. if the chunking did not take effect.
+model does. The script stops if the chunking did not take effect: if the split transform did not chunk
+the 9L+1 columns of the tendencies, if the batched one chunked anything, or, with FFTs, if the split
+transform has plans for any batch size other than 1 and `nlayers`.
 
 Defaults: T32, 43, 64, 86, 128, 171, 256, 342 and 512 with 8 layers (`--truncations`, `--nlayers`). One
 results file per resolution, `batching/results/T<truncation>L<nlayers>.json`: all timed runs, SYPD and
-speedup, the batch sizes planned and the number of CUDA graphs per size, the check, the device, the
-commit and the package versions. An existing file is skipped unless `--overwrite`, so a preempted job can
+speedup, the batch sizes planned (FFTs only) and chunked, the number of CUDA graphs per size, the
+Fourier transform, the check, the device, the commit and the package versions. An existing file is skipped unless `--overwrite`, so a preempted job can
 be requeued. `report_batching.jl` writes `batching_summary.md`, `batching.csv` and `batching.{png,pdf}`
 into `batching/figures/`. The figure is formatted as the PrimitiveWet figure of the documentation's
 benchmarks page and reuses its helpers (`docs/benchmark_figures.jl`, the Nvidia GPU's colour there).
