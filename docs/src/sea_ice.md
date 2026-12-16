@@ -35,105 +35,72 @@ lowers the surface longwave emission of the ocean, with any sea ice model and al
 
 Thermodynamic sea ice models do not account for advection through wind and currents or rheological processes
 but are only concerned with local freezing, ice growth and melt and the thermodynamic processes involved.
-The `ThermodynamicSeaIce` model defined here has one prognostic variable, the sea ice volume per unit ocean area
-``V`` [m], stored in `variables.prognostic.ocean.sea_ice_volume`. The sea ice concentration ``ℵ`` (the area fraction
-of the ocean covered by ice, `sea_ice_concentration`) and the ice thickness ``h`` follow from it.
+`ThermodynamicSeaIce` has the sea ice volume per unit ocean area ``V`` [m] as prognostic variable
+(`variables.prognostic.ocean.sea_ice_volume`) and the ice surface temperature ``T_i``
+(`sea_ice_surface_temperature`). The sea ice concentration ``ℵ`` (the area fraction of the ocean covered by ice)
+and the ice thickness ``h`` follow from ``V``.
 
 ### Thickness and concentration
 
-The ice thickness is tied to the concentration
-
-```math
-h(ℵ) = h_{thin} + (h_{pack} - h_{thin}) ℵ
-```
-with ``h_{thin} = 0.2~\text{m}`` (`thin_ice_thickness`) and ``h_{pack} = 2.5~\text{m}`` (`pack_ice_thickness`), such that
-a low concentration represents new, thin ice and full cover thick pack ice. The volume is ``V = ℵ h(ℵ)``,
-which is inverted exactly as
+The ice thickness is tied to the concentration,
+``h(ℵ) = h_{thin} + (h_{pack} - h_{thin}) ℵ``, with ``h_{thin} = 0.2~\text{m}`` (`thin_ice_thickness`) and
+``h_{pack} = 2.5~\text{m}`` (`pack_ice_thickness`): a low concentration is new, thin ice and full cover is thick pack
+ice. This closure is a choice made for SpeedyWeather, not taken from the literature. The volume ``V = ℵ h(ℵ)`` is
+inverted exactly,
 
 ```math
 ℵ(V) = \frac{2V}{h_{thin} + \sqrt{h_{thin}^2 + 4 (h_{pack} - h_{thin}) V}}
 ```
-for ``0 \leq V \leq h_{pack}``. Beyond full cover, ``V > h_{pack}``, the concentration stays 1 and the ice thickens,
-``h = h(1) + V - h_{pack} = V``.
+for ``0 \leq V \leq h_{pack}``. Beyond full cover the ice thickens, ``h = V``.
 
-### Ice surface temperature and conduction
+### Ice surface temperature
 
-Heat is conducted through the ice following a zero-layer model (Semtner, 1976): the conductive flux
-from the ice base at the freezing temperature ``T_f`` to the ice surface at ``T_i`` is
-
-```math
-F_c = \frac{k}{h} (T_f - T_i)
-```
-with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the ice
+Each ocean grid point is split into open water ``1 - ℵ`` at the sea surface temperature and ice ``ℵ`` at its
+surface temperature ``T_i``, which, as the surface tiles of the IFS [IFSCycle50r1](@citep), have their own albedo,
+drag and turbulent fluxes; the atmosphere receives their area-weighted mean. Heat is conducted through the ice
+(zero-layer model, [Semtner1976](@citet)), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
+``T_f`` with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the
 surface energy balance
 
 ```math
-ϵσT_i^4 = (1 - α_i) R_{sd} + R_{ld} + F_c
+ϵσT_i^4 + \frac{k}{h}(T_i - T_f) + c_p C_H (T_i - T_a) + L_v C_Q (q^*(T_i) - q_a) = (1 - α_i) R_{sd} + R_{ld}
 ```
-with ``ϵ`` the ocean emissivity of the longwave scheme, ``α_i`` the albedo of sea ice (`albedo_ice` of the ocean albedo),
-``R_{sd}`` and ``R_{ld}`` the downward shortwave and longwave radiation at the surface. It is solved with
-four Newton steps in the longwave radiation and capped at the melting temperature ``T_m = 0˚C``
-(`melting_temperature`). When capped, the surplus of the balance melts ice at its top.
-`OneBandLongwave` and `JeevanjeeRadiation` use the downward longwave of the same time step, `AnalyticBandLongwave`
-and `ClearSkyEcCKDRadiation` (which compute the upward emission first) that of the previous time step, and
-`ClearSkyEcCKDRadiation` also the previous step's downward shortwave. The stored downward longwave is not part of a
-restart file, so the first step after a restart (as the first step of a run) uses zero there; energy is conserved
-either way, but a restart with these two schemes is not bitwise identical to a continued run. Without an albedo
-scheme the ice albedo ``α_i`` stays zero.
-
-Each ocean grid point is split into the ice-covered part ``ℵ`` and the open water ``1 - ℵ``, which emits at the
-sea surface temperature. The ocean then emits at the flux-equivalent temperature
-
-```math
-T^* = \left( (1 - ℵ) SST^4 + ℵ T_i^4 \right)^{1/4}
-```
-such that ``ϵσT^{*4}`` is exactly the emission of the open water and the ice together. The turbulent heat and
-humidity fluxes over ice remain insulated as before (see below), the albedo blends linearly with the concentration.
+with the ocean emissivity ``ϵ`` of the longwave scheme, the ice albedo ``α_i`` (`albedo_ice` of the ocean albedo),
+the downward shortwave ``R_{sd}`` and longwave ``R_{ld}`` at the surface, and the sensible and latent heat exchange with
+the air of temperature ``T_a`` and humidity ``q_a`` as in the surface fluxes, ``C_H = ρ C_h |V|`` and
+``C_Q = ρ C_q |V|``, with drag coefficients over ice from the bulk Richardson number at ``T_i`` and a roughness length
+of ``10^{-3}`` m (`roughness_length`, as the IFS). Evaporation from ice uses the latent heat of condensation as
+everywhere in SpeedyWeather and does not remove ice. The balance is solved in the sea ice time step with six Newton
+steps (`newton_steps`) from the previous ``T_i`` and capped at the melting temperature ``T_m = 0˚C``
+(`melting_temperature`); the surplus then melts ice at the top. The next time step's radiation, drag and fluxes use
+this ``T_i``. Like open water and land, the ice absorbs all of the downward longwave and emits ``ϵσT_i^4``;
+none of the longwave schemes reflects longwave radiation at the surface.
 
 ### Energy budget
 
-With the radiation split this way, the net surface flux over the ocean part of a grid point equals what the ocean is
-due, the open water's budget, the insulated turbulent fluxes and the conductive heat loss ``ℵF_c`` under the ice,
-plus the top melt ``ℵ \times \text{surplus}``. The `SlabOcean` subtracts the top melt from its budget
-and `ThermodynamicSeaIce` turns it into a loss of ice volume (with ``ρ_i = 917~\text{kg/m}^3`` and
-``L_f = 3.34 \times 10^5~\text{J/kg}``, `density` and `latent_heat_fusion`)
+The ocean under the ice is charged exactly the surface fluxes the atmosphere receives, so energy is conserved. The
+`SlabOcean` subtracts the top melt from its budget and `ThermodynamicSeaIce` turns it into a loss of ice volume,
+``dV/dt = -ℵ \times \text{surplus}/(ρ_i L_f)`` with ``ρ_i = 917~\text{kg/m}^3`` and ``L_f = 3.34 \times 10^5~\text{J/kg}``
+(`density`, `latent_heat_fusion`). After every time step `filter!` applies, with ``C`` the heat capacity per area of
+the mixed layer,
 
-```math
-\frac{dV}{dt} = -\frac{ℵ \times \text{surplus}}{ρ_i L_f}
-```
+1. top melt beyond the ice present warms the ocean instead, ``SST \leftarrow SST + ρ_i L_f \max(-V, 0)/C``;
+2. freezing: the ocean's heat deficit below freezing becomes ice, ``V \leftarrow V + C \max(T_f - SST, 0)/(ρ_i L_f)``;
+3. bottom melt: a flux ``γ \max(SST - T_f, 0)`` per ice area melts at most the ice present, paid for by the ocean,
+   with ``γ = ρ_w c_w c_h u^*`` [MaykutMcPhee1995](@citep), ``c_h = 0.006`` (`basal_heat_transfer_coefficient`) and
+   a fixed ``u^* = 0.005~\text{m/s}`` (`ocean_friction_velocity`) as in Icepack [Icepack2026](@citep), about
+   ``125~\text{W/m}^2\text{/K}``.
 
-After every time step `ThermodynamicSeaIce` applies freezing and bottom melt as exact adjustments in `filter!`,
-with ``C`` the heat capacity per area of the slab ocean's mixed layer
+Then ``ℵ = ℵ(V)``, and ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. Changes of the SST smaller than
+its precision are carried to the next time step (`sea_ice_sst_residual`), so no latent heat is lost to rounding.
+Over a prescribed ocean the SST is not changed; its heat deficit below freezing with a nominal 50 m mixed layer
+(`prescribed_ocean_heat_capacity`) sets a minimum ice volume.
 
-1. Top melt beyond the ice present (``V < 0``) warms the ocean instead: ``SST \leftarrow SST + ρ_i L_f \max(-V, 0)/C``, ``V \leftarrow \max(V, 0)``.
-2. Freezing: the heat the ocean is below freezing becomes ice, ``V \leftarrow V + C \max(T_f - SST, 0)/(ρ_i L_f)``, and ``SST \leftarrow \max(SST, T_f)``.
-3. Bottom melt: a basal flux ``γ \max(SST - T_f, 0)`` with ``γ`` = `basal_melt_coefficient` melts at most the ice present,
-   ``ΔV = \min(γ \max(SST - T_f, 0) Δt/(ρ_i L_f), V)``, paid for by the ocean, ``SST \leftarrow SST - ρ_i L_f ΔV/C``.
-
-Then ``ℵ = ℵ(V)``. Hence the ocean heat content minus the latent heat stored in sea ice, ``C \cdot SST - ρ_i L_f V``,
-changes only by the surface fluxes, in every season. Near freezing the bottom melt's change of the SST can be smaller
-than one step of the SST's number format (about ``3 \cdot 10^{-5}`` K in Float32) and would round away while the ice
-still melts. The part of the SST change that cannot be applied yet is therefore carried over to the next time step in
-`variables.prognostic.ocean.sea_ice_sst_residual` (at most one such step), so that no latent heat is lost to
-rounding. The default ``γ = 6.1~\text{W/m}^2\text{/K}`` matches the
-previous melt rate of ``10^{-7}`` per second and Kelvin for thin ice. Over a prescribed (not interactive) ocean
-the sea surface temperature is not changed, and its heat deficit below freezing with a nominal mixed layer of 50 m
-(`prescribed_ocean_heat_capacity`) sets a minimum ice volume (at most `pack_ice_thickness`), so that the ice does
-not grow faster with a shorter time step.
-
-Air-sea fluxes ``F`` of heat and humidity are reduced following a simple sea ice concentration-dependent
-scaling
-
-```math
-F \leftarrow \frac{F}{1 + \frac{ℵ}{c_s}} \\
-```
-With ``c_s = 0.01`` meaning that at a sea ice concentration of ``ℵ = 1`` only 1% of the
-flux goes through the ice. The albedo ``a`` is chosen linearly with respect to sea ice concentration
-
-```math
-a = a_o + ℵ(a_i - a_o)
-```
-with ``a_o = 0.06`` the albedo of ocean, and ``a_i = 0.6`` the albedo of ice.
+The albedo of the ocean part blends linearly with the concentration, ``α = α_o + ℵ(α_i - α_o)``, with ``α_i = 0.6``
+(`OceanSeaIceAlbedo` and `JinOceanAlbedo`), which also store ``α_i`` for the ice surface balance. With an ocean albedo
+without sea ice (e.g. `GlobalConstantAlbedo`) the ice uses that albedo. `PrescribedSeaIce` and `sea_ice = nothing`
+have no ice surface temperature: their ice emits at the surface air temperature (at most the SST) and the heat and
+humidity fluxes are reduced by ``1 + ℵ/c_s`` with ``c_s = 0.01`` (`sea_ice_insulation` of the ocean fluxes).
 
 Setting the sea ice concentration directly, e.g. with `set!(simulation, sea_ice_concentration=...)`, is overwritten
 by the concentration of the ice volume after the next time step: set the `sea_ice_volume` instead
@@ -168,12 +135,6 @@ albedo (basically an ocean-coloured sea ice), then passed on to the model constr
 model = PrimitiveWetModel(spectral_grid; sea_ice, albedo)
 nothing # hide
 ```
-
-Note that the insulating factor (``r`` above) of sea ice on air-sea fluxes is controlled
-in `SlabOcean` which takes as keyword argument `sea_ice_insulation = (x) -> x` a function
-of one argument (the sea ice concentration) yielding the reduction of air-sea fluxes,
-see [Slab ocean](@ref). So you likely want to map 0 to 0 with that function to have
-no insulation (i.e. no impact) in the case of no ice.
 
 ## Output
 

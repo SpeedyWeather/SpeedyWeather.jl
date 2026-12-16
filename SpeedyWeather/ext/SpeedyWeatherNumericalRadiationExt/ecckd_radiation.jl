@@ -21,6 +21,9 @@ ClearSkyEcCKDRadiation(SG::SpeedyWeather.SpectralGrid, model_pair::Union{Abstrac
 
 SpeedyWeather.initialize!(::ClearSkyEcCKDRadiation, ::SpeedyWeather.PrimitiveEquation) = nothing
 
+# the sea ice surface balance emits with the scheme's surface emissivity
+SpeedyWeather.ocean_emissivity(rad::ClearSkyEcCKDRadiation) = rad.surface_emissivity
+
 number_of_gases(rad::ClearSkyEcCKDRadiation) = length(NumericalRadiation.gas_names(rad.gas_optics))
 
 function SpeedyWeather.variables(rad::ClearSkyEcCKDRadiation{NF}, model::SpeedyWeather.AbstractModel) where NF
@@ -182,10 +185,8 @@ Base.@propagate_inbounds function ecckd_surface_state(ij, vars, rad::ClearSkyEcC
     sst_all = SpeedyWeather.get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature,
                                                 SpeedyWeather.time_stepper(model.time_stepping, :ocean), rad)
     land_fraction = model.land_sea_mask.land_fraction[ij]
-    # sea ice aware, with the previous step's surface downward longwave (the upward emission is computed first)
-    sea_surface_temperature = SpeedyWeather.ocean_surface_emission_temperature(
-        ij, vars, sst_all, vars.parameterizations.surface_longwave_down[ij], rad.surface_emissivity, rad, model
-    )
+    # sea ice aware: open water and ice emit together at this flux-equivalent temperature
+    sea_surface_temperature = SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst_all, rad, model)
     land_surface_temperature = vars.prognostic.land.soil_temperature[ij, 1]
     albedo_ocean = vars.parameterizations.ocean.albedo[ij]
     albedo_land = vars.parameterizations.land.albedo[ij]

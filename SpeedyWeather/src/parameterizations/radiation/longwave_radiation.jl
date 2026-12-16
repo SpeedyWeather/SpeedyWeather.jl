@@ -96,34 +96,25 @@ get_sea_ice(model) = hasproperty(model, :sea_ice) ? model.sea_ice : nothing
 Fourth power `T*⁴` [K⁴] of the flux-equivalent temperature at which the ocean part of grid point `ij` emits
 longwave radiation: the area-weighted mean of the fourth powers of the open water (sea surface temperature `sst`)
 and the sea ice (concentration ℵ) temperature, `T*⁴ = (1 - ℵ) * sst⁴ + ℵ * T_ice⁴`, so that `emissivity * σ * T*⁴`
-is exactly the mean emission of water and ice. Over open water (ℵ = 0) this is exactly `sst⁴`.
-`surface_longwave_down` [W/m²] is the downward longwave radiation the surface receives and `emissivity` the ocean
-emissivity of the radiation `scheme`, the component that reads the prognostic step. For schemes that compute the
-emission themselves, which saves the fourth root of `ocean_surface_emission_temperature`."""
-@propagate_inbounds function ocean_surface_emission_temperature⁴(ij, vars, sst, surface_longwave_down, emissivity, scheme, model)
-    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) = ocean_surface_emission(
-        ij, vars, sst, surface_longwave_down, emissivity, get_sea_ice(model), scheme, model
-    )
-    sea_surface_temperature² = sea_surface_temperature * sea_surface_temperature    # ^4 is expensive on GPUs
-    return ifelse(sea_ice_concentration > 0, temperature⁴, sea_surface_temperature² * sea_surface_temperature²)
+is exactly the mean emission of water and ice. Over open water (ℵ = 0) this is exactly `sst⁴`. `scheme` is the
+radiation component that reads the prognostic step. For schemes that compute the emission themselves, which saves
+the fourth root of `ocean_surface_emission_temperature`."""
+@propagate_inbounds function ocean_surface_emission_temperature⁴(ij, vars, sst, scheme, model)
+    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) =
+        ocean_surface_emission(ij, vars, sst, get_sea_ice(model), scheme, model)
+    # open water as `sst^4`, the same expression as without sea ice, so that runs without ice round identically
+    return ifelse(sea_ice_concentration > 0, temperature⁴, sea_surface_temperature^4)
 end
 
 """$(TYPEDSIGNATURES)
 Flux-equivalent temperature `T* = ((1 - ℵ) * sst⁴ + ℵ * T_ice⁴)^(1/4)` [K] at which the ocean part of grid point `ij`
 emits longwave radiation, see `ocean_surface_emission_temperature⁴`. Over open water (ℵ = 0) this is exactly the sea
 surface temperature `sst`. For schemes that take a surface temperature rather than an emission."""
-@propagate_inbounds function ocean_surface_emission_temperature(ij, vars, sst, surface_longwave_down, emissivity, scheme, model)
-    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) = ocean_surface_emission(
-        ij, vars, sst, surface_longwave_down, emissivity, get_sea_ice(model), scheme, model
-    )
+@propagate_inbounds function ocean_surface_emission_temperature(ij, vars, sst, scheme, model)
+    (; sea_surface_temperature, sea_ice_concentration, temperature⁴) =
+        ocean_surface_emission(ij, vars, sst, get_sea_ice(model), scheme, model)
     return ifelse(sea_ice_concentration > 0, sqrt(sqrt(temperature⁴)), sea_surface_temperature)
 end
-
-"""$(TYPEDSIGNATURES)
-Whether the `ocean_surface_emission` of `sea_ice` needs this time step's downward longwave
-radiation at the surface. Schemes that compute the upward beam first compute the downward surface flux in
-advance only when needed."""
-needs_surface_longwave_down(sea_ice) = false
 
 """$(TYPEDSIGNATURES)
 Sea surface temperature, sea ice concentration ℵ and `T*⁴ = (1 - ℵ) * sst⁴ + ℵ * T_ice⁴` [K⁴] of the ocean part of grid
@@ -134,9 +125,7 @@ air temperature but not to be warmer than the water underneath, `T_ice = min(sst
 a sea ice concentration ℵ = 0. The surface air temperature is computed in the `:boundary_layer` (`SurfaceCondition`),
 which has to run before `:radiation` (see `model.parameterizations`, checked by `check_surface_air_temperature_order`
 when the sea ice model is initialized), so it is from the same time step."""
-@propagate_inbounds function ocean_surface_emission(
-        ij, vars, sst, surface_longwave_down, emissivity, ::Union{Nothing, AbstractSeaIce}, scheme, model
-    )
+@propagate_inbounds function ocean_surface_emission(ij, vars, sst, ::Union{Nothing, AbstractSeaIce}, scheme, model)
     progn_ocean = vars.prognostic.ocean
     ts = time_stepper(model.time_stepping, :ocean)
     sea_surface_temperature = sst[ij]
@@ -179,13 +168,13 @@ end
     # extension to Jeevanjee: Include temperature flux (Stefan-Boltzmann)
     # between surface and lowermost air temperature
     # but zero flux if land/sea not available
-    Fₖ_down = ϵ * σ * T[ij, nlayers]^4                                  # downward, needed by sea ice first
-    Fₖ_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, Fₖ_down, ϵ_ocean, longwave, model)  # [W/m²], sea ice aware
+    Fₖ_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, longwave, model)  # [W/m²], sea ice aware
     vars.parameterizations.ocean.surface_longwave_up[ij] = Fₖ_ocean     # for ocean model forcing
 
     Fₖ_land = ϵ_land * σ * lst[ij, 1]^4                                 # [W/m²]
     vars.parameterizations.land.surface_longwave_up[ij] = Fₖ_land       # for land model forcing
 
+    Fₖ_down = ϵ * σ * T[ij, nlayers]^4
     vars.parameterizations.surface_longwave_down[ij] = Fₖ_down          # for surface energy budget
     dTdt[ij, nlayers] -= surface_flux_to_tendency(Fₖ_down / cₚ, pₛ, model)   # out of layer k
 
@@ -318,10 +307,7 @@ initialize!(::OneBandLongwaveRadiativeTransfer, ::PrimitiveEquation) = nothing
     # TODO use skin temperature?
     lst = get_prognostic_step(vars.prognostic.land.soil_temperature, time_stepper(model.time_stepping, :land), longwave)            
 
-    # the surface downward longwave of this step, computed in advance only if the sea ice needs it
-    D_surface = needs_surface_longwave_down(get_sea_ice(model)) ?
-        surface_longwave_down(ij, T, transmissivity, σ, nlayers) : zero(NF)
-    U_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, D_surface, ϵ_ocean, longwave, model)  # [W/m²], sea ice aware
+    U_ocean = ϵ_ocean * σ * ocean_surface_emission_temperature⁴(ij, vars, sst, longwave, model)  # [W/m²], sea ice aware
     vars.parameterizations.ocean.surface_longwave_up[ij] = U_ocean      # for ocean model forcing
 
     U_land = ϵ_land * σ * lst[ij, 1]^4                                  # [W/m²], 1 for top layer
@@ -367,23 +353,11 @@ initialize!(::OneBandLongwaveRadiativeTransfer, ::PrimitiveEquation) = nothing
         dTdt[ij, k + 1] += flux_to_tendency(D / cₚ, pₛ, k + 1, model)   # into layer k+1
     end
 
-    # Surface downward longwave radiation (as in `surface_longwave_down`)
+    # Surface downward longwave radiation
     t = transmissivity[ij, nlayers]
     D = D * t + (1 - t) * σ * T[ij, nlayers]^4
     vars.parameterizations.surface_longwave_down[ij] = D
     dTdt[ij, nlayers] -= surface_flux_to_tendency(D / cₚ, pₛ, model)    # out of layer k
 
     return nothing
-end
-
-"""$(TYPEDSIGNATURES)
-Downward longwave radiation [W/m²] at the surface of column `ij` from the downward beam of the
-`OneBandLongwaveRadiativeTransfer`, without the tendencies, bitwise as computed there."""
-@propagate_inbounds function surface_longwave_down(ij, T, transmissivity, σ, nlayers)
-    D = zero(eltype(T))         # top boundary condition (no longwave coming from space)
-    for k in 1:nlayers
-        t = transmissivity[ij, k]
-        D = D * t + (1 - t) * σ * T[ij, k]^4
-    end
-    return D
 end

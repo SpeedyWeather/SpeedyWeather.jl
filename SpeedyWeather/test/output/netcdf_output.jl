@@ -402,3 +402,44 @@ end
     @test SpeedyWeather.scratch_fields(output, OutputVariables.Temperature()) === (output.field3D, output.host3D)
     @test SpeedyWeather.scratch_fields(output, OutputVariables.SurfacePressure()) === (output.field2D, output.host2D)
 end
+
+@testset "Sea ice output" begin
+    tmp_output_path = mktempdir(pwd(), prefix = "tmp_testruns_")  # Cleaned up when the process exits
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 8)
+    @testset for sea_ice in (PrescribedSeaIce(), ThermodynamicSeaIce(spectral_grid))
+        thermodynamic = sea_ice isa ThermodynamicSeaIce
+        output = NetCDFOutput(spectral_grid, PrimitiveWet, path = tmp_output_path)
+        model = PrimitiveWetModel(spectral_grid; sea_ice, output)
+        model.feedback.verbose = false
+        add!(model, OutputVariables.SeaIceConcentration())
+        thermodynamic && add!(model, OutputVariables.SeaIceVolume(), OutputVariables.SeaIceSurfaceTemperature())
+        simulation = initialize!(model)
+
+        # sea ice on all ocean points: prescribed concentration, or the volume of thermodynamic ice at freezing
+        ocean = simulation.variables.prognostic.ocean
+        ℵ = 0.5f0
+        if thermodynamic
+            ocean.sea_surface_temperature .= sea_ice.freezing_temperature
+            ocean.sea_ice_volume .= SpeedyWeather.sea_ice_volume(ℵ, sea_ice)
+        end
+        ocean.sea_ice_concentration .= ℵ
+        run!(simulation, output = true, period = Day(1))
+
+        ds = NCDataset(joinpath(model.output.run_path, model.output.filename))
+        sic = filter(!isnan, collect(skipmissing(ds["sic"][:, :, end])))     # scaled by the ocean fraction
+        @test !isempty(sic)
+        @test all(0 .<= sic .<= 1)
+        if thermodynamic        # the concentration follows the volume, still ice after a day at freezing
+            @test maximum(sic) > 0.3
+            siv = filter(!isnan, collect(skipmissing(ds["siv"][:, :, end])))
+            @test all(siv .>= 0) && maximum(siv) > 0
+            sist = filter(!isnan, collect(skipmissing(ds["sist"][:, :, end])))
+            @test all(-90 .< sist .<= 0.01)         # [˚C], at most melting
+            @test minimum(sist) < -1                # colder than freezing somewhere
+        else                    # prescribed: unchanged
+            @test maximum(sic) ≈ ℵ atol = 1.0e-3
+            @test !haskey(ds, "siv")
+        end
+        close(ds)
+    end
+end

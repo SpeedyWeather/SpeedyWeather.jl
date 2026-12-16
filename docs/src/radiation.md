@@ -282,13 +282,12 @@ All schemes that emit from the ocean surface (`OneBandLongwave`, `JeevanjeeRadia
 `ocean_surface_emission_temperature`. Both come from `ocean_surface_emission`, which dispatches on the sea ice
 model `model.sea_ice`. `PrescribedSeaIce` and `sea_ice = nothing` (with a manually set concentration, see
 [Sea ice models](@ref)) use the formula above. ``T_a`` is computed in the boundary layer, which has to run before
-the radiation: initializing a sea ice model checks that `:boundary_layer` comes before `:radiation` in
+the radiation: initializing `PrescribedSeaIce` checks that `:boundary_layer` comes before `:radiation` in
 `model.parameterizations`.
 
-`ThermodynamicSeaIce` has an ice surface temperature ``T_i`` of its own, from the ice surface energy balance
-(see [Sea ice models](@ref)), which needs the downward longwave at the surface: `OneBandLongwave` and
-`JeevanjeeRadiation` use that of the same time step, `AnalyticBandLongwave` and `ClearSkyEcCKDRadiation` that of
-the previous one. The emission is averaged in the same way, with ``T_{ice} = T_i``:
+`ThermodynamicSeaIce` has an ice surface temperature ``T_i`` of its own, solved in the sea ice time step (see
+[Sea ice models](@ref)); the radiation uses that of the previous time step. The emission is averaged in the same
+way, with ``T_{ice} = T_i``:
 
 ```math
 T_*^4 = (1 - ℵ) T_{sst}^4 + ℵ T_i^4

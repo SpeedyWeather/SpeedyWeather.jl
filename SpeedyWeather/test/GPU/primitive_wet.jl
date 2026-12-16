@@ -42,7 +42,7 @@ end
 @testset "GPU surface longwave over sea ice matches CPU" begin
     # the ocean surface emission over sea ice dispatches on the sea ice model, which therefore is a core
     # component available inside the GPU kernels: GPU and CPU give the same emission (Float32 round-off),
-    # with ThermodynamicSeaIce also the same ice surface temperature
+    # with ThermodynamicSeaIce also the same ice surface balance (ice surface temperature, conduction, top melt)
     function set_points!(field, values)     # values per grid point, the same on every layer and step
         data = Array(field.data)
         data .= reshape(values, :, ntuple(_ -> 1, ndims(data) - 1)...)
@@ -72,16 +72,24 @@ end
         set_points!(vars.parameterizations.surface_air_temperature, Float32.(230 .+ 50 .* reverse(x)))
         ice = Float32.(ifelse.(isodd.(1:npoints), x, 0))        # sea ice on every other point
         set_points!(vars.prognostic.ocean.sea_ice_concentration, ice)
-        if sea_ice isa ThermodynamicSeaIce      # its prognostic variable is the volume, ice surface balance needs albedo, shortwave
+        if sea_ice isa ThermodynamicSeaIce      # its prognostic variables: the volume and the ice surface temperature
             set_points!(vars.prognostic.ocean.sea_ice_volume, SpeedyWeather.sea_ice_volume.(ice, Ref(sea_ice)))
-            vars.parameterizations.ocean.sea_ice_albedo .= 0.6f0
-            vars.parameterizations.surface_shortwave_down .= 100.0f0
+            set_points!(vars.prognostic.ocean.sea_ice_surface_temperature, Float32.(235 .+ 35 .* x))
         end
 
         SpeedyWeather.column_parameterizations!(vars, model)
-        ice_surface_temperature = haskey(vars.parameterizations.ocean, :sea_ice_surface_temperature) ?
-            Array(vars.parameterizations.ocean.sea_ice_surface_temperature) : nothing
-        return Array(vars.parameterizations.ocean.surface_longwave_up), ice, ice_surface_temperature
+        balance = nothing
+        if sea_ice isa ThermodynamicSeaIce      # then the ice surface balance with radiation and exchange with the air
+            p = vars.parameterizations
+            p.ocean.sea_ice_albedo .= 0.6f0
+            p.surface_shortwave_down .= 100.0f0
+            p.ocean.sea_ice_air_humidity .= 3.0f-4
+            p.ocean.sea_ice_heat_conductance .= 0.01f0
+            p.ocean.sea_ice_humidity_conductance .= 0.01f0
+            SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
+            balance = Array.((vars.prognostic.ocean.sea_ice_surface_temperature.data, p.ocean.sea_ice_conductive_flux.data, p.ocean.sea_ice_top_melt.data))
+        end
+        return Array(vars.parameterizations.ocean.surface_longwave_up), ice, balance
     end
 
     @testset for Longwave in (OneBandLongwave, JeevanjeeRadiation), SeaIce in (PrescribedSeaIce, ThermodynamicSeaIce)
@@ -89,8 +97,10 @@ end
         gpu, _, T_i_gpu = ocean_longwave(SpeedyWeather.GPU(), Longwave, SeaIce)
         @test all(isfinite, gpu)
         @test gpu ≈ cpu rtol = 1.0e-5
-        if SeaIce === ThermodynamicSeaIce       # ice surface temperature from the ice surface energy balance (Newton)
-            @test T_i_gpu[ice .> 0] ≈ T_i_cpu[ice .> 0] rtol = 1.0e-5
+        if SeaIce === ThermodynamicSeaIce       # ice surface balance (Newton): temperature, conduction, top melt
+            for (g, c) in zip(T_i_gpu, T_i_cpu)
+                @test g[ice .> 0] ≈ c[ice .> 0] rtol = 1.0e-5 atol = 1.0e-2     # top melt: Newton residual only
+            end
         end
     end
 end

@@ -127,9 +127,9 @@ terms have units of ``W/m^2``.
 the ocean, computed with `ThermodynamicSeaIce` (zero otherwise). Under sea ice the ocean then loses the heat
 conducted through the ice, see [Thermodynamic sea ice model](@ref).
 
-Depending on the presence of sea ice, the sensible and latent heat fluxes are subject to
-insulation, see [Thermodynamic sea ice model](@ref). The insulation is applied as a flux reduction
-within the surface flux calculation. The slab ocean is then passed on to the model constructor
+With `ThermodynamicSeaIce` the sensible and latent heat fluxes over the ice part come from the ice surface
+temperature, with `PrescribedSeaIce` they are reduced by an insulation factor instead, see
+[Thermodynamic sea ice model](@ref). The slab ocean is then passed on to the model constructor
 as with all other ocean models
 
 ```@example ocean

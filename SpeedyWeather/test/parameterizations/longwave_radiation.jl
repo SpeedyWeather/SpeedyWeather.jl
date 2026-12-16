@@ -156,7 +156,7 @@ end
         T_eff(ℵ, Ta, S) = (
             sst .= S; vars.prognostic.ocean.sea_ice_concentration .= ℵ;
             vars.parameterizations.surface_air_temperature .= Ta;
-            SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, 0, ϵ, model.radiation.longwave, model)
+            SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, model.radiation.longwave, model)
         )
         @test T_eff(0.5, 243, 271) isa NF
         for ℵ in (0, 0.25, 0.5, 1), Ta in (230, 260, 271, 290), S in (271, 280)
@@ -198,7 +198,7 @@ end
             mean_emission = ϵ * σ * ((1 - ℵ) * 271^4 + ℵ * Ta^4)
             @test surface_longwave_up(ℵ, Ta) ≈ mean_emission rtol = 1.0e-5
             @test ϵ * σ * T_eff(ℵ, Ta, 271)^4 ≈ mean_emission rtol = 1.0e-5
-            @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) ≈
+            @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, model.radiation.longwave, model) ≈
                 T_eff(ℵ, Ta, 271)^4 rtol = 1.0e-5
         end
 
@@ -206,11 +206,9 @@ end
         sst .= 271.3
         vars.prognostic.ocean.sea_ice_concentration .= 0
         vars.parameterizations.surface_air_temperature .= 243
-        @test SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst[ij]
-        # (computed as a square of squares, which can differ from ^4 in the last bit)
-        sst² = sst[ij] * sst[ij]
-        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) == sst² * sst²
-        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, 0, ϵ, model.radiation.longwave, model) ≈ sst[ij]^4
+        @test SpeedyWeather.ocean_surface_emission_temperature(ij, vars, sst, model.radiation.longwave, model) == sst[ij]
+        # (as `sst^4` bit for bit, the same expression as without sea ice)
+        @test SpeedyWeather.ocean_surface_emission_temperature⁴(ij, vars, sst, model.radiation.longwave, model) == sst[ij]^4
     end
 
     # the sea ice model of a model, or nothing for models without one
@@ -229,9 +227,9 @@ end
     vars.parameterizations.surface_air_temperature .= 243
     lw = model.radiation.longwave
     @test model.sea_ice isa ThermodynamicSeaIce
-    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, 0, 1, PrescribedSeaIce(), lw, model).temperature⁴ ≈ 243^4
+    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, PrescribedSeaIce(), lw, model).temperature⁴ ≈ 243^4
     # sea_ice = nothing with a manually set concentration also blends
-    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, 0, 1, nothing, lw, model).temperature⁴ ≈ 243^4
+    @test SpeedyWeather.ocean_surface_emission(1, vars, sst, nothing, lw, model).temperature⁴ ≈ 243^4
 
     # PrescribedSeaIce: the concentration has no time step dimension
     model = PrimitiveWetModel(spectral_grid; sea_ice = PrescribedSeaIce())
@@ -241,19 +239,19 @@ end
     sst .= 271
     vars.prognostic.ocean.sea_ice_concentration .= 1
     vars.parameterizations.surface_air_temperature .= 243
-    @test SpeedyWeather.ocean_surface_emission_temperature(1, vars, sst, 0, 1, model.radiation.longwave, model) ≈ 243
+    @test SpeedyWeather.ocean_surface_emission_temperature(1, vars, sst, model.radiation.longwave, model) ≈ 243
 
     # the surface air temperature is computed (boundary layer) before the radiation uses it
     @test findfirst(==(:boundary_layer), model.parameterizations) < findfirst(==(:radiation), model.parameterizations)
     dry_model = PrimitiveDryModel(spectral_grid)
     @test findfirst(==(:boundary_layer), dry_model.parameterizations) < findfirst(==(:radiation), dry_model.parameterizations)
 
-    # ... and this order is checked when the sea ice model is initialized
+    # ... and this order is checked when PrescribedSeaIce is initialized (ThermodynamicSeaIce emits at its own
+    # surface temperature from the previous sea ice time step, which does not depend on the order)
     swapped = (:radiation, :boundary_layer)
-    for sea_ice in (ThermodynamicSeaIce(spectral_grid), PrescribedSeaIce())
-        @test_throws ArgumentError initialize!(PrimitiveWetModel(spectral_grid; sea_ice, parameterizations = swapped))
-        @test initialize!(PrimitiveWetModel(spectral_grid; sea_ice, parameterizations = (:radiation,))) isa Simulation
-    end
+    @test_throws ArgumentError initialize!(PrimitiveWetModel(spectral_grid; sea_ice = PrescribedSeaIce(), parameterizations = swapped))
+    @test initialize!(PrimitiveWetModel(spectral_grid; sea_ice = PrescribedSeaIce(), parameterizations = (:radiation,))) isa Simulation
+    @test initialize!(PrimitiveWetModel(spectral_grid; parameterizations = swapped)) isa Simulation
     @test initialize!(PrimitiveWetModel(spectral_grid; sea_ice = nothing, parameterizations = swapped)) isa Simulation
 end
 
@@ -264,48 +262,27 @@ end
         model = PrimitiveWetModel(spectral_grid; radiation = Radiation(spectral_grid; longwave))
         @test model.sea_ice isa ThermodynamicSeaIce
         vars = initialize!(model).variables
-        ϵ = model.radiation.longwave isa JeevanjeeRadiation ? model.radiation.longwave.emissivity_ocean :
-            model.radiation.longwave.radiative_transfer.emissivity_ocean
+        ϵ = SpeedyWeather.ocean_emissivity(model)
+        @test ϵ == (longwave isa JeevanjeeRadiation ? longwave.emissivity_ocean : longwave.radiative_transfer.emissivity_ocean)
         σ = model.atmosphere.stefan_boltzmann
-        sea_ice = model.sea_ice
         po, pp = vars.prognostic.ocean, vars.parameterizations.ocean
         ij = 1
-        # ice surface temperature from the ice surface energy balance
-        function emission(ℵ; temperature = 250, shortwave = 0)
+        # the radiation only reads the ice surface temperature of the previous sea ice time step
+        function emission(ℵ, T_i)
             vars.parameterizations.surface_pressure .= 1.0e5
-            vars.grid.temperature .= temperature
-            vars.prognostic.ocean.sea_surface_temperature .= 271.35
-            po.sea_ice_volume .= SpeedyWeather.sea_ice_volume(ℵ, sea_ice)
+            vars.grid.temperature .= 250
+            po.sea_surface_temperature .= 271.35
             po.sea_ice_concentration .= ℵ
-            vars.parameterizations.surface_shortwave_down .= shortwave  # zero: polar night
-            pp.sea_ice_albedo .= 0.6
-            vars.parameterizations.surface_air_temperature .= temperature
+            po.sea_ice_surface_temperature .= T_i
+            pp.sea_ice_top_melt .= 7
             SpeedyWeather.parameterization!(ij, vars, model.radiation.longwave, model)
-            return pp.surface_longwave_up[ij], pp.sea_ice_surface_temperature[ij], vars.parameterizations.surface_longwave_down[ij]
+            @test po.sea_ice_surface_temperature[ij] == T_i         # not changed by the radiation
+            @test pp.sea_ice_top_melt[ij] == 7                      # nor the top melt
+            return pp.surface_longwave_up[ij]
         end
         ϵσ = ϵ * σ
-        T_f = sea_ice.freezing_temperature
-
-        U, T_i, D = emission(0)
-        sst² = 271.35f0 * 271.35f0                                      # fourth power as a square of squares, as in the code
-        @test U == ϵσ * (sst² * sst²)                                   # no ice: exactly the open water emission
-        @test U ≈ ϵσ * 271.35f0^4
-
-        U, T_i, D = emission(1)
-        @test T_i < T_f                                                 # cold ice surface
-        G = sea_ice.conductivity / sea_ice.pack_ice_thickness
-        @test ϵσ * T_i^4 ≈ D + G * (T_f - T_i) rtol = 1.0e-5           # ice surface balance with this step's downward longwave
-        @test U ≈ ϵσ * T_i^4 rtol = 1.0e-5                              # full cover emits at the ice surface temperature
-        @test pp.sea_ice_conductive_flux[ij] ≈ G * (T_f - T_i) rtol = 1.0e-5
-        @test abs(pp.sea_ice_top_melt[ij]) < 1.0e-2                     # no melt below freezing (Newton residual only)
-
-        U, T_i, D = emission(0.5)
-        @test U ≈ ϵσ * (271.35f0^4 / 2 + T_i^4 / 2) rtol = 1.0e-5      # flux-equivalent, no Jensen gap
-
-        U, T_i, D = emission(1, temperature = 300, shortwave = 1000)    # summer: ice surface capped at melting
-        @test T_i == sea_ice.melting_temperature
-        @test pp.sea_ice_top_melt[ij] > 0
-        absorbed = (1 - 0.6f0) * 1000 + D
-        @test pp.sea_ice_top_melt[ij] ≈ absorbed + pp.sea_ice_conductive_flux[ij] - ϵσ * T_i^4 rtol = 1.0e-5
+        @test emission(0, 240) == ϵσ * 271.35f0^4                   # no ice: exactly the open water emission
+        @test emission(1, 240) ≈ ϵσ * 240^4 rtol = 1.0e-5           # full cover emits at the ice surface temperature
+        @test emission(0.5, 240) ≈ ϵσ * (271.35f0^4 / 2 + 240^4 / 2) rtol = 1.0e-5     # flux-equivalent, no Jensen gap
     end
 end

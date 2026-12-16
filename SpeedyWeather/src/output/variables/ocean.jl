@@ -49,7 +49,7 @@ path(::SeaIceVolume, simulation) =
     simulation.variables.prognostic.ocean.sea_ice_volume
 
 """Defines netCDF output for a specific variables, see [`Vorticity`](@ref) for details.
-Sea ice surface temperature of `ThermodynamicSeaIce`, diagnosed in the longwave radiation. Fields are: $(TYPEDFIELDS)"""
+Sea ice surface temperature of `ThermodynamicSeaIce`, solved in the sea ice time step. Fields are: $(TYPEDFIELDS)"""
 @kwdef mutable struct SeaIceSurfaceTemperature{F} <: AbstractOutputVariable
     name::String = "sist"
     unit::String = "degC"
@@ -63,7 +63,7 @@ Sea ice surface temperature of `ThermodynamicSeaIce`, diagnosed in the longwave 
 end
 
 path(::SeaIceSurfaceTemperature, simulation) =
-    simulation.variables.parameterizations.ocean.sea_ice_surface_temperature
+    simulation.variables.prognostic.ocean.sea_ice_surface_temperature
 
 Ocean() = (
     SeaSurfaceTemperature(),
