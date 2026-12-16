@@ -171,8 +171,8 @@ function _legendre!(                        # GRID TO SPECTRAL
     return @inbounds for j_north in 1:nlat_half    # symmetry: loop over northern latitudes only
         j = j_north                         # symmetric index / ring-away from pole index
 
-        # SOLID ANGLES including quadrature weights (sinθ Δθ) and azimuth (Δϕ) on ring j
-        ΔΩ = solid_angles[j]                # = sinθ Δθ Δϕ, solid angle for a grid point
+        # SOLID ANGLES including quadrature weights w_j and longitude 2π/N_j on ring j
+        ΔΩ = solid_angles[j]                # = ΔΩ_j = 2π w_j / N_j, solid angle for a grid point
 
         lm = 1                              # single running index for spherical harmonics
         for m in 1:(mmax_truncation[j] + 1)   # Σ_{m=0}^{mmax}, but 1-based index, shortened to mmax_truncation

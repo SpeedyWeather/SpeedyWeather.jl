@@ -105,7 +105,7 @@ struct SpectralTransform{
     # SOLID ANGLES ΔΩ FOR QUADRATURE
     # (integration for the Legendre polynomials, extra normalisation of π/nlat included)
     # vector is pole to pole although only northern hemisphere required
-    solid_angles::VectorType                    # = ΔΩ = sinθ Δθ Δϕ (solid angle of grid point)
+    solid_angles::VectorType                    # = ΔΩ_j = 2π w_j / N_j (solid angle of a grid point on ring j)
 
     # LAPLACE EIGENVALUES -l*(l+1) and their inverse, for ∇²/∇⁻².
     eigenvalues::VectorType
@@ -334,10 +334,10 @@ function SpectralTransform(
         dense_legendre_polynomials(architecture, legendre_polynomials, mmax_truncation)
 
     # SOLID ANGLES WITH QUADRATURE WEIGHTS (Gaussian, Clenshaw-Curtis, or Riemann depending on grid)
-    # solid angles are ΔΩ = sinθ Δθ Δϕ for every grid point with
-    # sin(θ)dθ are the quadrature weights approximate the integration over latitudes
-    # and sum up to 2 over all latitudes as ∫sin(θ)dθ = 2 over 0...π.
-    # Δϕ = 2π/nlon is the azimuth every grid point covers
+    # solid angles are ΔΩ_j = 2π w_j / N_j for every grid point on ring j with
+    # w_j the quadrature weights that approximate the integration over latitudes φ
+    # and sum up to 2 over all latitudes as ∫cos(φ)dφ = 2 over -π/2...π/2.
+    # 2π/N_j is the longitude every one of the N_j grid points on ring j covers
     solid_angles = get_solid_angles(grid)
 
     # FOURIER TRANSFORM AS TRUNCATED DFT ON REACTANT, see the struct fields, empty elsewhere

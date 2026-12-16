@@ -1,19 +1,35 @@
 # =====================================================================================
 # LEGENDRE TRANSFORM IN BANDS OF ORDERS (legendre_bands > 0)
 #
-# An order m only has the degrees l >= m, and a ring only has the orders up to its Legendre shortcut (on
-# reduced grids the rings near the poles only resolve the lowest orders). The orders are therefore grouped
-# into `legendre_bands` bands of consecutive orders, each with only the degrees l >= its lowest order and the
-# rings from the first that has its lowest order, and the Legendre transform is one batched matrix product
-# per band and direction. Both directions use the same matrix of a band, P (ring, degree, order, parity),
-# zero where a degree or a ring doesn't exist for an order:
+# Notation as in the documentation (docs/src/speedytransforms.md, "Legendre transform in bands of orders") and
+# Gelbrecht et al. 2027, with 0-based degrees l and orders m: for the northern rings j = 1..N_lat/2 at the
+# latitudes φ_j, the spherical harmonic coefficients f_lm, the Legendre polynomials P_lm(sin φ_j), the Fourier
+# coefficients f̂_m(±φ_j) of the rings and their solid angles ΔΩ_j = 2π w_j / N_j, the Legendre transform is,
+# split into the even and odd l - m by the north-south symmetry P_lm(sin(-φ)) = (-1)^(l-m) P_lm(sin φ),
+#
+#   spectral → grid:  g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j),   e_m, o_m = Σ_{l ≥ m, l - m even, odd} f_lm P_lm(sin φ_j)
+#   grid → spectral:  f_lm = Σ_j ΔΩ_j P_lm(sin φ_j) [f̂_m(φ_j) + (-1)^(l-m) f̂_m(-φ_j)]
+#
+# For one order m and parity of l - m, even (+) or odd (-), both directions are a product with the matrix
+# (P_m^±)_jl = P_lm(sin φ_j) of the polynomials, the same for all columns (the real and imaginary parts of
+# all layers):
+#
+#   spectral → grid:  G_m^± = P_m^± F_m^±          with f_lm in F_m^±, e_m(φ_j) in G_m^+ and o_m(φ_j) in G_m^-
+#   grid → spectral:  F_m^± = (P_m^±)ᵀ F̂_m^±       with ΔΩ_j (f̂_m(φ_j) ± f̂_m(-φ_j)) in F̂_m^±
+#
+# An order m only has the degrees l >= m, and a ring only has the orders up to its Legendre shortcut M_j
+# (`mmax_truncation`; on reduced grids the rings near the poles only resolve the lowest orders). The orders
+# are therefore grouped into B (`legendre_bands`) bands of consecutive orders, each with only the
+# ⌈(l_max - m_b + 1)/2⌉ degrees per parity of its lowest order m_b and the rings with M_j >= m_b, and the
+# Legendre transform is one batched matrix product per band and direction. Both directions use the same
+# matrix of a band, P (ring, degree, order, parity): the matrices P_m^± of its orders side by side, zero
+# where a degree or a ring doesn't exist for an order. With the operands X (F_m^±) and Y (G_m^± or F̂_m^±) in
+# the same layout:
 #
 #   spectral → grid:  Y[ring, order, parity]   = Σ_degree P[ring, degree, order, parity] X[degree, order, parity]
 #   grid → spectral:  X[degree, order, parity] = Σ_ring   P[ring, degree, order, parity] Y[ring, order, parity]
 #
-# for every column (the real and imaginary parts of all layers). The parity is that of l - m, which gives
-# the north-south symmetry: north = even + odd, south = even - odd. A matrix product reads the polynomials
-# once for all columns.
+# for every column. A matrix product reads the polynomials once for all columns.
 #
 # SHARED BY ALL (GPU-like) ARCHITECTURES (the first part of this file): the bands (`order_bands`), their matrices
 # (`legendre_band_matrices`) and the index maps between the packed lower-triangular coefficients and the
@@ -43,8 +59,9 @@ const OrderBand = @NamedTuple{orders::UnitRange{Int}, ndegrees::Int, rings::Unit
 """$(TYPEDSIGNATURES)
 Bands of consecutive orders for the Legendre transform: about `nbands` bands of equal numbers of orders,
 each `(; orders, ndegrees, rings)` with its orders (1-based), the number of degrees per parity of its lowest
-order (l = m..lmax) and the rings from the first that has its lowest order (Legendre shortcut
-`mmax_truncation`, 0-based highest order per ring) to the equator."""
+order m_b, ⌈(l_max - m_b + 1)/2⌉ (0-based, l = m..lmax 1-based), and the rings from the first that has its
+lowest order (M_j >= m_b with the Legendre shortcut M_j = `mmax_truncation[j]`, the 0-based highest order of
+ring j) to the equator."""
 function order_bands(spectrum::AbstractSpectrum, mmax_truncation::AbstractVector{<:Integer}, nbands::Integer)
     (; lmax, mmax) = spectrum
     nlat_half = length(mmax_truncation)
@@ -86,7 +103,7 @@ struct LegendreBands{PolynomialsType, WorkspaceType}
     "Bands of consecutive orders, see [`order_bands`](@ref)"
     bands::Vector{OrderBand}
 
-    "Per band its matrix of Legendre polynomials (ring, degree, order, parity), flattened (a vector of them, a tuple on Reactant)"
+    "Per band its matrix of Legendre polynomials (ring, degree, order, parity), the matrices (P_m^±)_jl = P_lm(sin φ_j) of its orders m, flattened (a vector of them, a tuple on Reactant)"
     polynomials::PolynomialsType
 
     "Index tables and scratch memory of the kernels, see [`LegendreBandsWorkspace`](@ref), `nothing` on Reactant"
@@ -95,9 +112,9 @@ end
 
 """$(TYPEDSIGNATURES)
 Matrices of the Legendre polynomials for the transform in bands of orders for any
-architecture: the `bands` of `order_bands` and per band the `polynomials` (ring, degree, order, parity),
-flattened, zero outside the lower triangle and where the Legendre shortcut `mmax_truncation` skips an order
-on a ring. `legendre_polynomials` are the polynomials (harmonic, ring) on the host. `workspace` is what
+architecture: the `bands` of `order_bands` and per band the `polynomials` (ring, degree, order, parity), the
+matrices P_m^± of its orders m and both parities of l - m, flattened, zero outside the lower triangle and where
+the Legendre shortcut `mmax_truncation` skips an order on a ring. `legendre_polynomials` are the polynomials (harmonic, ring) on the host. `workspace` is what
 the transform needs beyond the matrices on `architecture`, see [`legendre_bands_workspace`](@ref)."""
 function legendre_band_matrices(
         architecture::AbstractArchitecture,
@@ -133,15 +150,17 @@ band_container(::ReactantDevice, matrices::AbstractVector) = Tuple(matrices)
 #
 # Three steps per direction, the kernels each one launch for all bands:
 #
-#   spectral → grid:  1. `gather_band_coefficients_kernel!`: the packed coefficients into the operands X
+#   spectral → grid:  1. `gather_band_coefficients_kernel!`: the packed coefficients f_lm into the operands X
 #                     2. Y = P ⊠ X per band
-#                     3. `combine_rings_kernel!`: the northern and southern rings from the even and odd
-#                        parts in Y, rotated by the longitude offset (and unscaled by the cosine of latitude),
-#                        zeros for the frequencies the Legendre transform doesn't have
-#   grid → spectral:  1. `symmetrize_rings_kernel!`: sums and differences of the northern and southern
-#                        rings times the solid angle, rotated back by the longitude offset, into Y
+#                     3. `combine_rings_kernel!`: the northern and southern rings g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j)
+#                        from the even and odd parts e_m, o_m in Y, rotated by the longitude offset (and
+#                        unscaled by the cosine of latitude), zeros for the frequencies the Legendre transform
+#                        doesn't have
+#   grid → spectral:  1. `symmetrize_rings_kernel!`: ΔΩ_j (f̂_m(φ_j) ± f̂_m(-φ_j)), the sums and differences of
+#                        the northern and southern rings times the solid angle, rotated back by the longitude
+#                        offset, into Y
 #                     2. X = Pᵀ ⊠ Y per band
-#                     3. `pack_band_coefficients_kernel!`: X into the packed coefficients
+#                     3. `pack_band_coefficients_kernel!`: X into the packed coefficients f_lm
 #
 # The operands X (degree, column, order × parity) and results Y (ring, column, order × parity) of all bands
 # are two flat scratch vectors, sized for `S.nlayers` layers. The columns are the real and imaginary parts
@@ -211,7 +230,7 @@ function legendre_bands_workspace(
     
     # OPERANDS: for the kernels, one row per (degree, order, parity) of every band with the harmonic lm (0 for
     # padding) and its place in the operands of its band; 
-    # With the transform solved as 
+    # With the transform solved as (G_m^± = P_m^± F_m^± and F_m^± = (P_m^±)ᵀ F̂_m^± for all orders m of band b)
     # Y_b[ring, col, (m,p)] = Σ_i  P_b[ring, i, (m,p)] · X_b[i, col, (m,p)]     # spectral → grid
     # X_b[i, col, (m,p)]    = Σ_ring P_b[ring, i, (m,p)] · Y_b[ring, col, (m,p)]  # grid → spectral
     # the `operand_rows` encode how to gather/ensemble X_b as a table 
@@ -332,14 +351,14 @@ end
         nrings = band_layout[b, 4]
         even_index = band_index(band_layout[b, 3], nrings, ring_rows[row, 4], k, ring_rows[row, 5], K)
         odd_index = even_index + nrings * 2 * K * band_layout[b, 5]     # parity is the outer batch dimension
-        even = Complex(results[even_index], results[even_index + nrings])
-        odd = Complex(results[odd_index], results[odd_index + nrings])
+        even = Complex(results[even_index], results[even_index + nrings])   # e_m(φ_j), l - m even
+        odd = Complex(results[odd_index], results[odd_index + nrings])      # o_m(φ_j), l - m odd
 
         # CORRECT FOR LONGITUDE OFFSETTS (if grid points don't start at 0°E), unscale by cosine of latitude
         o = lon_offsets[m, j]
         o = unscale_coslat ? coslat⁻¹[j] * o : o
-        g_north[m, k, j] = o * (even + odd)
-        g_south[m, k, j] = o * (even - odd)
+        g_north[m, k, j] = o * (even + odd)     # g_m(φ_j) = e_m(φ_j) + o_m(φ_j)
+        g_south[m, k, j] = o * (even - odd)     # g_m(-φ_j) = e_m(φ_j) - o_m(φ_j)
     else
         # the zeros the Fourier transform reads for the frequencies beyond the Legendre shortcut
         g_north[m, k, j] = zero(eltype(g_north))
@@ -369,12 +388,12 @@ end
     even = zero(eltype(f_north))    # zeros where the ring doesn't have the order: the product reads them
     odd = zero(eltype(f_north))
     if m > 0
-        # SOLID ANGLE QUADRATURE WEIGHT (sinθ Δθ Δϕ) and LONGITUDE OFFSET, the complex conjugate rotating
-        # back to the prime meridian
+        # SOLID ANGLE ΔΩ_j = 2π w_j / N_j (with the quadrature weight w_j) and LONGITUDE OFFSET, the complex
+        # conjugate rotating back to the prime meridian
         ΔΩ_rotated = solid_angles[j] * conj(lon_offsets[m, j])
-        north, south = f_north[m, k, j], f_south[m, k, j]
-        even = ΔΩ_rotated * (north + south)
-        odd = ΔΩ_rotated * (north - south)
+        north, south = f_north[m, k, j], f_south[m, k, j]     # f̂_m(φ_j), f̂_m(-φ_j)
+        even = ΔΩ_rotated * (north + south)                   # for l - m even, in F̂_m^+
+        odd = ΔΩ_rotated * (north - south)                    # for l - m odd, in F̂_m^-
     end
     results[even_index] = real(even)
     results[even_index + nrings] = imag(even)

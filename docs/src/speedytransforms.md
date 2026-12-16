@@ -388,29 +388,37 @@ power_spectrum(alms[:, 1])
 
 SpeedyTransforms also provides a `MatrixSpectralTransform`, an alternative spectral transform
 that replaces the ring-by-ring FFT + Legendre recursion of `SpectralTransform` with a single
-dense matrix-matrix multiply. Mathematically the forward (grid → spectral) transform is
-``\text{coeffs} = F \cdot \text{field}`` with a complex matrix ``F`` and the backward (spectral →
-grid) transform ``\text{field} = \Re(B \cdot \text{coeffs})`` with a complex matrix ``B``. Both are
-evaluated as a single real-valued matrix multiply with the real and imaginary parts stacked,
+dense matrix-matrix multiply. Both directions are linear maps between the ``N_\mathrm{p}`` grid-point
+values and the ``N_\mathrm{h}`` complex spherical harmonic coefficients of a field. Collecting the
+coefficients of ``K`` fields (e.g. layers) in ``\mathbf{Y} \in \mathbb{C}^{N_\mathrm{h} \times K}`` and their
+grid-point values in ``\mathbf{X} \in \mathbb{R}^{N_\mathrm{p} \times K}``, the forward (grid → spectral) transform is
+``\mathbf{Y} = \mathbf{M}_\mathrm{f} \mathbf{X}`` with a complex matrix
+``\mathbf{M}_\mathrm{f} \in \mathbb{C}^{N_\mathrm{h} \times N_\mathrm{p}}`` and the inverse (spectral → grid) transform
+``\mathbf{X} = \mathrm{Re}(\mathbf{M}_\mathrm{i} \mathbf{Y})`` with a complex matrix
+``\mathbf{M}_\mathrm{i} \in \mathbb{C}^{N_\mathrm{p} \times N_\mathrm{h}}``. Both are evaluated as a single
+real-valued matrix multiply with the real and imaginary parts stacked,
 
 ```math
-\begin{pmatrix} \Re(\text{coeffs}) \\ \Im(\text{coeffs}) \end{pmatrix}
-= \begin{pmatrix} \Re(F) \\ \Im(F) \end{pmatrix} \cdot \text{field},
+\begin{pmatrix} \mathrm{Re}\,\mathbf{Y} \\ \mathrm{Im}\,\mathbf{Y} \end{pmatrix}
+= \begin{pmatrix} \mathrm{Re}\,\mathbf{M}_\mathrm{f} \\ \mathrm{Im}\,\mathbf{M}_\mathrm{f} \end{pmatrix} \mathbf{X},
 \qquad
-\text{field} = \begin{pmatrix} \Re(B) & -\Im(B) \end{pmatrix} \cdot
-\begin{pmatrix} \Re(\text{coeffs}) \\ \Im(\text{coeffs}) \end{pmatrix}
+\mathbf{X} = \begin{pmatrix} \mathrm{Re}\,\mathbf{M}_\mathrm{i} & -\mathrm{Im}\,\mathbf{M}_\mathrm{i} \end{pmatrix}
+\begin{pmatrix} \mathrm{Re}\,\mathbf{Y} \\ \mathrm{Im}\,\mathbf{Y} \end{pmatrix}
 ```
 
 so that `mul!` dispatches to BLAS (or cuBLAS/rocBLAS on GPU), which a complex × real product
 would not. The stacked matrices are dense real matrices precomputed at construction
-time by probing the existing `SpectralTransform` with unit vectors.
+time by probing the existing `SpectralTransform` with unit vectors: column ``p`` of ``\mathbf{M}_\mathrm{f}``
+is the forward transform of a grid with a single 1 at grid point ``p``, and column ``n`` of
+``\mathrm{Re}\,\mathbf{M}_\mathrm{i}`` (of ``-\mathrm{Im}\,\mathbf{M}_\mathrm{i}``) the inverse transform of
+coefficient ``n`` set to 1 (to the imaginary unit) and all others to zero.
 
 ### When to use it
 
 The `MatrixSpectralTransform` is worth considering when:
 
 - **Working at low resolution.** The dense matrices scale as
-  ``O(N_{\text{grid}} \times N_{\text{harmonics}})``, so at high resolutions they
+  ``\mathcal{O}(N_\mathrm{p} N_\mathrm{h})``, i.e. ``\mathcal{O}(T^4)`` with the truncation ``T``, so at high resolutions they
   can require many GB of memory and become impractical and slow as memory bandwidth 
   also becomes a performacne bottleneck.
 
@@ -506,8 +514,10 @@ used as the default in model construction. However, that may change in the futur
 
 ### Memory considerations
 
-The forward matrix ``F`` is of size `(nharmonics × npoints)` and the backward matrices
-``B_{\Re}, B_{\Im}`` are of size `(npoints × nharmonics)`, all in `NF`.
+The real and imaginary parts of the forward matrix ``\mathbf{M}_\mathrm{f}`` are of size
+``N_\mathrm{h} \times N_\mathrm{p}`` (`nharmonics × npoints`) and those of the inverse matrix,
+``\mathrm{Re}\,\mathbf{M}_\mathrm{i}`` and ``-\mathrm{Im}\,\mathbf{M}_\mathrm{i}``, of size
+``N_\mathrm{p} \times N_\mathrm{h}`` (`npoints × nharmonics`), all in `NF`.
 At T127 resolution on a `FullGaussianGrid` this amounts to several hundred MB,
 compared to the Legendre polynomials of `SpectralTransform` which only store one latitude
 ring at a time. The `show` output prints the total matrix memory:
@@ -519,20 +529,61 @@ MatrixSpectralTransform(spectral_grid)
 
 ## [Legendre transform in bands of orders](@id legendre_bands)
 
-For one order ``m`` the Legendre transform is a matrix multiplication: the Legendre polynomials of that
-order, a matrix (ring, degree), times the spectral coefficients (degree, layer) in the synthesis, or its
-transpose times the Fourier coefficients of the rings (ring, layer) in the analysis, for even and odd
-``l - m`` separately (the north-south symmetry, see [Synthesis](@ref synthesis)). The matrix is the same for
-all layers. By default the `SpectralTransform` computes these sums in loops on the CPU.
+For every latitude ring ``j`` and order ``m``, the Legendre transform
+from spectral to grid space (synthesis) is a dot product of the spherical harmonic coefficients ``f_{lm}``
+with the normalized associated Legendre polynomials ``P_{lm}``,
+
+```math
+g_m(\phi_j) = \sum_{l=m}^{l_\mathrm{max}} f_{lm} \, P_{lm}(\sin\phi_j),
+```
+
+the Fourier coefficients ``g_m(\phi_j)`` of ring ``j`` that the inverse
+[Fourier transform](@ref truncated_dft) then turns into grid-point values. From grid to spectral space
+(analysis) it is the quadrature over all rings of their Fourier coefficients ``\hat{f}_m(\phi_j)``,
+
+```math
+f_{lm} = \sum_j \Delta\Omega_j \, P_{lm}(\sin\phi_j) \, \hat{f}_m(\phi_j),
+```
+
+weighted by the solid angles ``\Delta\Omega_j = 2\pi w_j / N_j``, which combine the quadrature weight ``w_j``
+of the ring with the longitudinal extent ``2\pi / N_j`` of its ``N_j`` grid points. The Legendre polynomials are
+symmetric or antisymmetric about the Equator, ``P_{lm}(\sin(-\phi)) = (-1)^{l-m} P_{lm}(\sin\phi)`` (the
+north-south symmetry, see [Synthesis](@ref synthesis)), so that they are only needed on the northern rings
+``j = 1, \dots, N_\mathrm{lat}/2``, and both directions are split into the even and odd ``l - m``,
+
+```math
+\begin{aligned}
+g_m(\pm\phi_j) &= e_m(\phi_j) \pm o_m(\phi_j), \qquad
+e_m(\phi_j) = \sum_{\substack{l \geq m \\ l-m \text{ even}}} f_{lm} \, P_{lm}(\sin\phi_j), \qquad
+o_m(\phi_j) = \sum_{\substack{l \geq m \\ l-m \text{ odd}}} f_{lm} \, P_{lm}(\sin\phi_j), \\
+f_{lm} &= \sum_{j=1}^{N_\mathrm{lat}/2} \Delta\Omega_j \, P_{lm}(\sin\phi_j) \left[ \hat{f}_m(\phi_j) + (-1)^{l-m} \hat{f}_m(-\phi_j) \right].
+\end{aligned}
+```
+
+For one order ``m`` and one parity of ``l - m`` both directions are a matrix multiplication with the matrix of
+the Legendre polynomials of that order (ring, degree),
+
+```math
+\mathbf{G}_m^\pm = \mathbf{P}_m^\pm \, \mathbf{F}_m^\pm, \qquad
+\mathbf{F}_m^\pm = \left( \mathbf{P}_m^\pm \right)^\mathrm{T} \hat{\mathbf{F}}_m^\pm, \qquad
+\left( \mathbf{P}_m^\pm \right)_{jl} = P_{lm}(\sin\phi_j) \quad \text{for } l - m \text{ even } (+) \text{ or odd } (-),
+```
+
+with the coefficients ``f_{lm}`` of all layers in the columns of ``\mathbf{F}_m^\pm`` (degree, layer),
+``e_m(\phi_j)`` or ``o_m(\phi_j)`` in those of ``\mathbf{G}_m^+`` or ``\mathbf{G}_m^-`` (ring, layer), and
+``\Delta\Omega_j [\hat{f}_m(\phi_j) \pm \hat{f}_m(-\phi_j)]`` in those of ``\hat{\mathbf{F}}_m^\pm`` (ring, layer).
+The matrix ``\mathbf{P}_m^\pm`` is the same for all layers. By default the `SpectralTransform` computes these
+sums in loops on the CPU.
 
 With the keyword `legendre_bands` the Legendre transform is instead a batched matrix multiplication,
 batched over the orders and the parity, which reads the polynomials once for all layers. Padded to all
-degrees and all rings half of these matrices would be zero, as an order ``m`` only has the degrees
-``l \geq m``. And a ring with ``N_j`` points only has the orders up to ``N_j / 2`` (the linear Legendre
-shortcut, the default of `LegendreShortcut`): on the octahedral Gaussian grid the highest orders only
-exist on a third of the rings. The orders are therefore grouped into `legendre_bands` bands of consecutive
-orders. A band only holds the degrees of its lowest order and the rings that have its lowest order, and is
-one batched matrix multiplication per direction.
+degrees and all rings more than half of these matrices would be zero, as an order ``m`` only has the degrees
+``l \geq m``. And a ring with ``N_j`` points only has the orders up to ``M_j = \min(m_\mathrm{max}, N_j / 2)``
+(the linear Legendre shortcut, the default of `LegendreShortcut`): on the octahedral Gaussian grid the highest
+orders only exist on a third of the rings. The orders are therefore grouped into ``B`` bands (`legendre_bands`)
+of consecutive orders. A band with the lowest order ``m_b`` only holds the
+``\lceil (l_\mathrm{max} - m_b + 1)/2 \rceil`` degrees per parity of that order and the rings with
+``M_j \geq m_b``, and is one batched matrix multiplication per direction.
 
 ```julia
 spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)
@@ -591,119 +642,130 @@ Legendre transform (`legendre_bands`), and the precision of the matrix multiplic
 
 ### The Fourier transform of a latitude ring
 
-Take one latitude ring, at the latitude ``\phi_j``, with ``N`` equally spaced points at the longitudes
+Take one latitude ring ``j``, at the latitude ``\phi_j``, with ``N_j`` equally spaced points at the longitudes
 
 ```math
-\lambda_i = \lambda_1 + \frac{2\pi (i-1)}{N}, \qquad i = 1, \dots, N.
+\lambda_i = \lambda_1 + \frac{2\pi (i-1)}{N_j}, \qquad i = 1, \dots, N_j.
 ```
 
 In this section ``\lambda`` is the longitude and ``\phi`` the latitude. A field ``f(\lambda, \phi)`` has the
 values ``f(\lambda_i, \phi_j)`` on the ring; as the latitude is the same for all points of a ring, we write
-them as ``f(\lambda_i)``. 
-The Fourier transform of the analysis (the term in brackets there) turns the grid-point values
-``f(\lambda_i)`` of the ring into Fourier coefficients ``\hat{f}_m`` of the orders ``m``,
+them as ``f(\lambda_i)``.
+The Fourier transform of the analysis turns the grid-point values ``f(\lambda_i)`` of the ring into the Fourier
+coefficients ``\hat{f}_m(\phi_j)`` of the orders ``m``,
 
 ```math
-\hat{f}_m = \sum_{i=1}^{N} f(\lambda_i) \, e^{-im\lambda_i}, \qquad m = 0, \dots, m_{max},
+\hat{f}_m(\phi_j) = \sum_{i=1}^{N_j} f(\lambda_i) \, e^{-im\lambda_i}, \qquad m = 0, \dots, M_j,
 ```
 
-and the one of the [synthesis](@ref synthesis) goes back,
+and the one of the [synthesis](@ref synthesis) goes back from the Fourier coefficients ``g_m(\phi_j)`` that the
+inverse Legendre transform returns,
 
 ```math
-f(\lambda_i) = \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \left[ \Re(\hat{f}_m) \cos(m\lambda_i) - \Im(\hat{f}_m) \sin(m\lambda_i) \right].
+f(\lambda_i) = \sum_{m=0}^{M_j} c_m \, \mathrm{Re}\left( g_m(\phi_j) \, e^{im\lambda_i} \right)
+= \sum_{m=0}^{M_j} c_m \left[ \mathrm{Re}\,g_m(\phi_j) \cos(m\lambda_i) - \mathrm{Im}\,g_m(\phi_j) \sin(m\lambda_i) \right], \qquad
+c_m = \begin{cases} 1 & \text{for } m = 0 \text{ and } m = N_j/2, \\ 2 & \text{otherwise}, \end{cases}
 ```
 
-Only the orders up to the spectral truncation ``m_{max}`` are needed, far fewer than the ``N/2`` orders an FFT
-of the ring returns, hence a *truncated* DFT. A ring can't resolve orders above its Nyquist frequency
-``m = N/2``; these are zero (and at ``m = N/2`` the factor ``2 - \delta_{m0}`` is 1). The quadrature weight of
-the ring multiplies ``\hat{f}_m`` and is left out here.
+with the factor ``c_m = 2`` for the orders ``-m`` of a real field, which have the complex conjugate coefficients.
+Only the orders up to ``M_j = \min(m_\mathrm{max}, N_j/2)`` are needed, far fewer than the ``N_j/2 + 1`` orders an
+FFT of the ring returns, hence a *truncated* DFT: those up to the spectral truncation ``m_\mathrm{max}``, and a ring
+can't resolve orders above its Nyquist frequency ``m = N_j/2`` (``M_j`` is smaller if the `LegendreShortcut`
+keeps fewer orders, as only those the Legendre transform uses are computed). The solid angle
+``\Delta\Omega_j`` of the ring multiplies ``\hat{f}_m(\phi_j)`` in the Legendre transform and is left out here
+(on Reactant it is applied together with the DFT).
 
-Written with real numbers, the synthesis of one ring is a matrix of ``N`` rows and ``2(m_{max} + 1)`` columns
+Written with real numbers, the synthesis of one ring is a matrix of ``N_j`` rows and ``2(M_j + 1)`` columns
 (cosines and sines) applied to the real and imaginary parts of the coefficients, and the analysis its
 counterpart with rows and columns swapped. In the simplest layout (`dft_bands = 0`) all rings are
-padded to the longest ring with ``N_{max}`` points and to all orders, so that the transform of all rings is
-one batched matrix multiplication with a matrix of ``N_{max} \times 2(m_{max} + 1)`` elements per ring.
+padded to the longest ring with ``N_\mathrm{max}`` points and to all orders, so that the transform of all rings is
+one batched matrix multiplication with a matrix of ``N_\mathrm{max} \times 2(m_\mathrm{max} + 1)`` elements per ring.
 The default layout needs much smaller matrices, for three reasons that follow.
 
 ### East-west symmetry
 
-``N`` equally spaced longitudes are
+``N_j`` equally spaced longitudes are
 symmetric about any longitude halfway between two neighbouring points, i.e. for every point to the east of
 that longitude there is one at the same distance to the west of it. The elements of the matrix above are
-the basis functions ``\cos(m\lambda_i)`` and ``\sin(m\lambda_i)`` . With the longitude measured from such an axis,
-``\mu = \lambda - c``, ``\cos(m\mu)`` has the same value at the two points of a pair and ``\sin(m\mu)`` the
-opposite one, so that half of the matrix repeats the other half. Which of these axes is used does not
-matter; we take the one halfway between the points ``N/2`` and ``N/2 + 1``,
+the basis functions ``\cos(m\lambda_i)`` and ``\sin(m\lambda_i)``. With the longitude measured from such an axis
+``\bar{\lambda}_j``, ``\lambda' = \lambda - \bar{\lambda}_j``, ``\cos(m\lambda')`` has the same value at the two
+points of a pair and ``\sin(m\lambda')`` the opposite one, so that half of the matrix repeats the other half.
+Which of these axes is used does not matter; we take the one halfway between the points ``N_j/2`` and ``N_j/2 + 1``,
 
 ```math
-c = \lambda_1 + \frac{\pi (N-1)}{N}.
+\bar{\lambda}_j = \lambda_1 + \frac{\pi (N_j-1)}{N_j}.
 ```
 
 No point lies on such an axis (as would on one through a point), so that all points of a ring with an even
-``N`` fall into ``N/2`` pairs: the points ``p`` and ``N + 1 - p`` are on either side of it,
+``N_j`` fall into ``N_j/2`` pairs: the points ``p`` and ``N_j + 1 - p`` are on either side of it,
 
 ```math
-\lambda_p = c + \mu_p, \qquad \lambda_{N+1-p} = c - \mu_p, \qquad \mu_p = \frac{\pi (2p - N - 1)}{N},
-\qquad p = 1, \dots, \frac{N}{2}.
+\lambda_p = \bar{\lambda}_j + \lambda'_p, \qquad \lambda_{N_j+1-p} = \bar{\lambda}_j - \lambda'_p, \qquad
+\lambda'_p = \frac{\pi (2p - N_j - 1)}{N_j}, \qquad p = 1, \dots, \frac{N_j}{2}.
 ```
 
-Rotating the coefficients to that axis, ``\hat{g}_m = \hat{f}_m e^{imc}`` (an elementwise multiplication),
-and using that the cosine is even and the sine is odd in ``\mu``, the synthesis of a pair becomes
+Rotating the coefficients to that axis, ``\tilde{g}_m = g_m(\phi_j) \, e^{im\bar{\lambda}_j}`` (an elementwise
+multiplication), and using that the cosine is even and the sine is odd in ``\lambda'``, the synthesis of a pair
+becomes
 
 ```math
 \begin{aligned}
-f(\lambda_p) &= E_p + O_p, \qquad f(\lambda_{N+1-p}) = E_p - O_p, \\
-E_p &= \sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \cos(m\mu_p) \, \Re(\hat{g}_m), \\
-O_p &= -\sum_{m=0}^{m_{max}} (2 - \delta_{m0}) \sin(m\mu_p) \, \Im(\hat{g}_m).
+f(\lambda_p) &= C_p + S_p, \qquad f(\lambda_{N_j+1-p}) = C_p - S_p, \\
+C_p &= \sum_{m=0}^{M_j} c_m \cos(m\lambda'_p) \, \mathrm{Re}\,\tilde{g}_m, \\
+S_p &= -\sum_{m=0}^{M_j} c_m \sin(m\lambda'_p) \, \mathrm{Im}\,\tilde{g}_m.
 \end{aligned}
 ```
 
-The even part ``E`` only needs the cosines and the real parts, the odd part ``O`` only the sines and the
+The cosine part ``C`` only needs the cosines and the real parts, the sine part ``S`` only the sines and the
 imaginary parts. The analysis is the mirror image, with the sums and the differences of the two points of a pair,
 
 ```math
 \begin{aligned}
-A_m &= \sum_{p=1}^{N/2} \left[ f(\lambda_p) + f(\lambda_{N+1-p}) \right] \cos(m\mu_p), \\
-B_m &= \sum_{p=1}^{N/2} \left[ f(\lambda_p) - f(\lambda_{N+1-p}) \right] \sin(m\mu_p), \\
-\hat{f}_m &= e^{-imc} \left( A_m - i B_m \right).
+A_m &= \sum_{p=1}^{N_j/2} \left[ f(\lambda_p) + f(\lambda_{N_j+1-p}) \right] \cos(m\lambda'_p), \\
+B_m &= \sum_{p=1}^{N_j/2} \left[ f(\lambda_p) - f(\lambda_{N_j+1-p}) \right] \sin(m\lambda'_p), \\
+\hat{f}_m(\phi_j) &= e^{-im\bar{\lambda}_j} \left( A_m - i B_m \right).
 \end{aligned}
 ```
 
-So instead of one matrix of ``N \times 2(m_{max} + 1)`` elements there are two of ``N/2 \times (m_{max} + 1)``,
-one of cosines and one of sines: half the elements and half the multiplications. This is the similar to  the north-south symmetry of the spherical harmonics in the Legendre transform, see
-[Synthesis](@ref synthesis). It needs an even number of points on every ring, which the grids of
-[RingGrids](@ref) have.
+So instead of one matrix of ``N_j \times 2(M_j + 1)`` elements there are two of ``N_j/2 \times (M_j + 1)``,
+one of cosines and one of sines: half the elements and half the multiplications. This is similar to the
+north-south symmetry of the Legendre polynomials in the
+[Legendre transform in bands of orders](@ref legendre_bands), but east-west. It needs an even number of points
+on every ring, which the grids of [RingGrids](@ref) have.
 
-The analysis and the synthesis use the same two matrices ``\cos(m\mu_p)`` and ``\sin(m\mu_p)``, summed over
-the pairs in one direction and over the orders in the other. The factor ``2 - \delta_{m0}`` and the
-quadrature weight are applied to the coefficients together with the rotations ``e^{\pm imc}``, elementwise.
+The analysis and the synthesis use the same two matrices ``\cos(m\lambda'_p)`` and ``\sin(m\lambda'_p)``, summed
+over the pairs in one direction and over the orders in the other. The factor ``c_m`` (and on Reactant the solid
+angle ``\Delta\Omega_j``) are applied to the coefficients together with the rotations ``e^{\pm im\bar{\lambda}_j}``,
+elementwise.
 
 ### Four-point symmetry
 
-The ring has a second symmetry. Half a ring further, at ``\mu + \pi``, the basis functions only change
+The ring has a second symmetry. Half a ring further, at ``\lambda' + \pi``, the basis functions only change
 their sign with the parity of the order,
 
 ```math
-\cos(m(\mu + \pi)) = (-1)^m \cos(m\mu), \qquad \sin(m(\mu + \pi)) = (-1)^m \sin(m\mu),
+\cos(m(\lambda' + \pi)) = (-1)^m \cos(m\lambda'), \qquad \sin(m(\lambda' + \pi)) = (-1)^m \sin(m\lambda'),
 ```
 
-so that the pair of points at ``c \pm (\mu_p + \pi)`` needs the cosines and sines of the pair at
-``c \pm \mu_p``. If ``N`` is a multiple of four these are points of the ring too, and all its points fall
-into ``N/4`` groups of four, the quads: two such pairs each, one opposite the other on the ring,
+so that the pair of points at ``\bar{\lambda}_j \pm (\lambda'_p + \pi)`` needs the cosines and sines of the pair at
+``\bar{\lambda}_j \pm \lambda'_p``. If ``N_j`` is a multiple of four these are points of the ring too, and all its
+points fall into ``N_j/4`` groups of four, the quads: two such pairs each, one opposite the other on the ring,
 
 ```math
-\lambda_q = c + \mu_q, \quad \lambda_{N+1-q} = c - \mu_q, \quad
-\lambda_{N/2+q} = c + \mu_q + \pi, \quad \lambda_{N/2+1-q} = c - \mu_q - \pi, \qquad q = 1, \dots, \frac{N}{4}.
+\lambda_q = \bar{\lambda}_j + \lambda'_q, \quad \lambda_{N_j+1-q} = \bar{\lambda}_j - \lambda'_q, \quad
+\lambda_{N_j/2+q} = \bar{\lambda}_j + \lambda'_q + \pi, \quad \lambda_{N_j/2+1-q} = \bar{\lambda}_j - \lambda'_q - \pi,
+\qquad q = 1, \dots, \frac{N_j}{4}.
 ```
 
-A ring of 8 points at 0˚, 45˚, ..., 315˚E has ``N/4 = 2`` quads of four points each: the points at 0˚, 315˚,
-180˚ and 135˚E, and those at 45˚, 270˚, 225˚ and 90˚E. With the sums ``E_q`` and ``O_q`` from above split into their even and odd orders,
-``E_q = E^0_q + E^1_q`` and ``O_q = O^0_q + O^1_q``, the synthesis of a quad is
+A ring of 8 points at 0˚, 45˚, ..., 315˚E has ``N_j/4 = 2`` quads of four points each: the points at 0˚, 315˚,
+180˚ and 135˚E, and those at 45˚, 270˚, 225˚ and 90˚E. With the sums ``C_q`` and ``S_q`` from above split into
+their even (``E``) and odd (``O``) orders, ``C_q = C^E_q + C^O_q`` and ``S_q = S^E_q + S^O_q``, the synthesis of a
+quad is
 
 ```math
 \begin{aligned}
-f(\lambda_q) &= (E^0_q + E^1_q) + (O^0_q + O^1_q), & f(\lambda_{N+1-q}) &= (E^0_q + E^1_q) - (O^0_q + O^1_q), \\
-f(\lambda_{N/2+q}) &= (E^0_q - E^1_q) + (O^0_q - O^1_q), & f(\lambda_{N/2+1-q}) &= (E^0_q - E^1_q) - (O^0_q - O^1_q),
+f(\lambda_q) &= (C^E_q + C^O_q) + (S^E_q + S^O_q), & f(\lambda_{N_j+1-q}) &= (C^E_q + C^O_q) - (S^E_q + S^O_q), \\
+f(\lambda_{N_j/2+q}) &= (C^E_q - C^O_q) + (S^E_q - S^O_q), & f(\lambda_{N_j/2+1-q}) &= (C^E_q - C^O_q) - (S^E_q - S^O_q),
 \end{aligned}
 ```
 
@@ -712,32 +774,72 @@ difference,
 
 ```math
 \begin{aligned}
-A_m &= \sum_{q=1}^{N/4} \left[ \left( f(\lambda_q) + f(\lambda_{N+1-q}) \right) + (-1)^m \left( f(\lambda_{N/2+q}) + f(\lambda_{N/2+1-q}) \right) \right] \cos(m\mu_q), \\
-B_m &= \sum_{q=1}^{N/4} \left[ \left( f(\lambda_q) - f(\lambda_{N+1-q}) \right) + (-1)^m \left( f(\lambda_{N/2+q}) - f(\lambda_{N/2+1-q}) \right) \right] \sin(m\mu_q), \\
-\hat{f}_m &= e^{-imc} \left( A_m - i B_m \right).
+A_m &= \sum_{q=1}^{N_j/4} \left[ \left( f(\lambda_q) + f(\lambda_{N_j+1-q}) \right) + (-1)^m \left( f(\lambda_{N_j/2+q}) + f(\lambda_{N_j/2+1-q}) \right) \right] \cos(m\lambda'_q), \\
+B_m &= \sum_{q=1}^{N_j/4} \left[ \left( f(\lambda_q) - f(\lambda_{N_j+1-q}) \right) + (-1)^m \left( f(\lambda_{N_j/2+q}) - f(\lambda_{N_j/2+1-q}) \right) \right] \sin(m\lambda'_q), \\
+\hat{f}_m(\phi_j) &= e^{-im\bar{\lambda}_j} \left( A_m - i B_m \right).
 \end{aligned}
 ```
 
-The two matrices of ``N/2 \times (m_{max} + 1)`` elements become four of ``N/4 \times (m_{max} + 1)/2``, the
-cosines and the sines for the even and for the odd orders: again half the elements and half the
-multiplications, with a few more additions before and after them. All grids of [RingGrids](@ref) have a
-multiple of four points on every ring.
+The two matrices of ``N_j/2 \times (M_j + 1)`` elements become four of ``N_j/4 \times (M_j + 1)/2``, the
+cosines and the sines for the even and for the odd orders,
+
+```math
+\left( \mathbf{D}_j^{+,P} \right)_{qm} = \cos(m\lambda'_q), \qquad
+\left( \mathbf{D}_j^{-,P} \right)_{qm} = \sin(m\lambda'_q), \qquad
+q = 1, \dots, N_j/4, \quad m \leq M_j \text{ even } (P = \mathrm{E}) \text{ or odd } (P = \mathrm{O}),
+```
+
+again half the elements and half the multiplications, with a few more additions before and after them. All
+grids of [RingGrids](@ref) have a multiple of four points on every ring. With the vectors ``\mathbf{f}_j^1``,
+``\mathbf{f}_j^2``, ``\mathbf{f}_j^3`` and ``\mathbf{f}_j^4`` of the points ``f(\lambda_q)``,
+``f(\lambda_{N_j+1-q})``, ``f(\lambda_{N_j/2+q})`` and ``f(\lambda_{N_j/2+1-q})`` of all quads
+``q = 1, \dots, N_j/4``, the sums and differences of their two pairs,
+``\mathbf{u}_j^\pm = \mathbf{f}_j^1 \pm \mathbf{f}_j^2`` and ``\mathbf{v}_j^\pm = \mathbf{f}_j^3 \pm \mathbf{f}_j^4``,
+and the coefficients rotated to the axis of symmetry, ``\tilde{f}_m = \hat{f}_m(\phi_j) \, e^{im\bar{\lambda}_j} = A_m - i B_m``,
+of the even (``\tilde{\mathbf{f}}_j^\mathrm{E}``) and of the odd orders (``\tilde{\mathbf{f}}_j^\mathrm{O}``),
+the analysis is
+
+```math
+\begin{aligned}
+\mathrm{Re}\,\tilde{\mathbf{f}}_j^\mathrm{E} &= \left( \mathbf{D}_j^{+,\mathrm{E}} \right)^\mathrm{T} \left( \mathbf{u}_j^+ + \mathbf{v}_j^+ \right), &
+\mathrm{Im}\,\tilde{\mathbf{f}}_j^\mathrm{E} &= -\left( \mathbf{D}_j^{-,\mathrm{E}} \right)^\mathrm{T} \left( \mathbf{u}_j^- + \mathbf{v}_j^- \right), \\
+\mathrm{Re}\,\tilde{\mathbf{f}}_j^\mathrm{O} &= \left( \mathbf{D}_j^{+,\mathrm{O}} \right)^\mathrm{T} \left( \mathbf{u}_j^+ - \mathbf{v}_j^+ \right), &
+\mathrm{Im}\,\tilde{\mathbf{f}}_j^\mathrm{O} &= -\left( \mathbf{D}_j^{-,\mathrm{O}} \right)^\mathrm{T} \left( \mathbf{u}_j^- - \mathbf{v}_j^- \right),
+\end{aligned}
+```
+
+and the synthesis
+
+```math
+\begin{aligned}
+\mathbf{c}_j^\mathrm{E} &= \mathbf{D}_j^{+,\mathrm{E}} \, \mathbf{C}_j^\mathrm{E} \, \mathrm{Re}\,\tilde{\mathbf{g}}_j^\mathrm{E}, &
+\mathbf{s}_j^\mathrm{E} &= -\mathbf{D}_j^{-,\mathrm{E}} \, \mathbf{C}_j^\mathrm{E} \, \mathrm{Im}\,\tilde{\mathbf{g}}_j^\mathrm{E}, \\
+\mathbf{c}_j^\mathrm{O} &= \mathbf{D}_j^{+,\mathrm{O}} \, \mathbf{C}_j^\mathrm{O} \, \mathrm{Re}\,\tilde{\mathbf{g}}_j^\mathrm{O}, &
+\mathbf{s}_j^\mathrm{O} &= -\mathbf{D}_j^{-,\mathrm{O}} \, \mathbf{C}_j^\mathrm{O} \, \mathrm{Im}\,\tilde{\mathbf{g}}_j^\mathrm{O}, \\
+\mathbf{f}_j^{1,2} &= \left( \mathbf{c}_j^\mathrm{E} + \mathbf{c}_j^\mathrm{O} \right) \pm \left( \mathbf{s}_j^\mathrm{E} + \mathbf{s}_j^\mathrm{O} \right), &
+\mathbf{f}_j^{3,4} &= \left( \mathbf{c}_j^\mathrm{E} - \mathbf{c}_j^\mathrm{O} \right) \pm \left( \mathbf{s}_j^\mathrm{E} - \mathbf{s}_j^\mathrm{O} \right),
+\end{aligned}
+```
+
+where ``\mathbf{C}_j^\mathrm{E}`` and ``\mathbf{C}_j^\mathrm{O}`` are the diagonal matrices of the factors ``c_m`` of
+the even and of the odd orders, and ``\mathbf{c}_j^\mathrm{E,O}`` and ``\mathbf{s}_j^\mathrm{E,O}`` the vectors of
+``C^{E,O}_q`` and ``S^{E,O}_q`` of all quads. The same four matrices ``\mathbf{D}_j`` are used in both directions.
 
 ### Bands of latitude rings
 
 On a reduced grid the rings towards the poles are much shorter than those at the Equator, and a ring with
 ``N_j`` points only resolves the orders up to its Nyquist frequency,
-``M_j = \min(m_{max}, N_j / 2)`` (fewer if the `LegendreShortcut` keeps fewer, as only the orders the
+``M_j = \min(m_\mathrm{max}, N_j / 2)`` (fewer if the `LegendreShortcut` keeps fewer, as only the orders the
 Legendre transform uses are computed). The work the rings need and the work of the padded transform are
 
 ```math
-\sum_j N_j \, (M_j + 1) \qquad \text{and} \qquad \sum_j N_{max} \, (m_{max} + 1).
+\sum_j N_j \, (M_j + 1) \qquad \text{and} \qquad \sum_j N_\mathrm{max} \, (m_\mathrm{max} + 1).
 ```
 
 On the octahedral Gaussian grid the first is about half of the second (44% at T256). Instead of padding
-all rings to the longest one, the rings are therefore grouped into a few bands of consecutive rings. Every
-band is only padded to its own longest ring and its own highest order, and is one batched matrix
-multiplication. On a full grid all rings have the same length and there is only one band. Its rings also
+all rings to the longest one, the rings are therefore grouped into ``B`` bands (`dft_bands`) of consecutive
+rings. Every band is only padded to its own longest ring and its own highest order, and is one batched matrix
+multiplication per direction, batched over its rings and their four matrices ``\mathbf{D}_j``. On a full grid all rings have the same length and there is only one band. Its rings also
 have the same matrix, which is then kept only once on GPUs, with the rings as further columns of the one
 matrix multiplication (Reactant keeps a copy per ring).
 

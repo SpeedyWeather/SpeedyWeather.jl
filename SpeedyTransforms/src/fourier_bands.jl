@@ -1,54 +1,77 @@
 # =====================================================================================
 # FOURIER TRANSFORM AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS (dft_bands > 0)
 #
-# Only the orders m < mmax of a ring are needed (and of those only the ones the Legendre shortcut keeps), far
-# fewer than an FFT returns on the long rings. The Fourier transform of a ring is then a truncated discrete
-# Fourier transform (DFT), a small dense matrix. Three properties of the rings make the matrices small:
+# Notation as in the documentation (docs/src/speedytransforms.md, "Truncated discrete Fourier transform") and
+# Gelbrecht et al. 2027: ring j at latitude φ_j has N_j points at the longitudes λ_i = λ_1 + 2π(i - 1)/N_j,
+# i = 1..N_j, with the values f(λ_i) (φ_j dropped). Only the orders m = 0..M_j of a ring are needed, those the
+# Legendre transform keeps (Legendre shortcut, `mmax_truncation`) up to the Nyquist frequency N_j/2 of the
+# ring, far fewer than an FFT returns on the long rings. The Fourier transform of a ring is then a truncated
+# discrete Fourier transform (DFT), a small dense matrix,
 #
-#  - East-west symmetry. The longitudes of a ring are symmetric about an axis, λ = c ± μ for the points p and
-#    n + 1 - p of a ring with n points. The sum and the difference of the two points of a pair only need
-#    cosines and sines, respectively, so that a ring has two matrices (orders × n/2) instead of one of
-#    (2 orders × n): half the size. Needs an even number of points on every ring.
+#   grid → spectral (`rfft`):   f̂_m(φ_j) = Σ_i f(λ_i) exp(-imλ_i)
+#   spectral → grid (`brfft`):  f(λ_i) = Σ_m c_m Re(g_m(φ_j) exp(imλ_i)),   c_m = 1 for m = 0 and m = N_j/2, 2 otherwise
+#
+# from the coefficients g_m(φ_j) of the inverse Legendre transform. Three properties of the rings make the
+# matrices small:
+#
+#  - East-west symmetry. The longitudes of a ring are symmetric about an axis λ̄_j: with λ' = λ - λ̄_j the
+#    points p and N_j + 1 - p of a ring are at λ̄_j ± λ'_p. The sum and the difference of the two points of a
+#    pair only need cosines and sines, respectively, so that a ring has two matrices (orders × N_j/2) instead
+#    of one of (2 orders × N_j): half the size. Needs an even number of points on every ring.
 #  - Four-point symmetry. A ring is also symmetric about the axis a quarter of the ring further: half a ring
-#    from the pair at c ± μ is the pair at c ± (μ + π), whose cosines and sines are those at μ times (-1)^m.
-#    The four points of such a quad combine into two sums and two differences, one of each for the even and
-#    for the odd orders, so that a ring has four matrices (orders/2 × n/4): half the size again and half the
-#    arithmetic. Needs a multiple of four points on every ring (all grids of RingGrids have that).
-#  - Bands. A short ring near the poles has fewer points and fewer orders. The rings are grouped into
-#    `dft_bands` bands of consecutive rings, each padded only to its own longest ring and highest order, one
+#    from the pair at λ̄_j ± λ' is the pair at λ̄_j ± (λ' + π), whose cosines and sines are those at λ' times
+#    (-1)^m. The four points of such a quad combine into two sums and two differences, one of each for the
+#    even (E) and for the odd (O) orders, so that a ring has four matrices (orders/2 × N_j/4): half the size
+#    again and half the arithmetic. Needs a multiple of four points on every ring (all grids of RingGrids
+#    have that).
+#  - Bands. A short ring near the poles has fewer points and fewer orders. The rings are grouped into B
+#    (`dft_bands`) bands of consecutive rings, each padded only to its own longest ring and highest order, one
 #    batched matrix product per band and direction (batched over the rings and the parts of the symmetry).
 #    If all rings of a band have the same number of points and of orders (all rings of a full grid) they
 #    have the same matrix. It is then stored once, with the rings as the columns of the operand of the one
 #    product of the band instead of as its batch with a copy of the matrix per ring (`shares_ring_matrices`,
 #    on all architectures but Reactant).
 #
-# With the points p = 1..n of a ring at 2π(p - 1)/n from its first point, the axis of symmetry at
-# c = π(n - 1)/n and μ_p = π(2p - n - 1)/n, so that the points p and p' = n + 1 - p are at c ± μ_p:
+# With the axis of symmetry λ̄_j = λ_1 + π(N_j - 1)/N_j and λ'_p = π(2p - N_j - 1)/N_j, so that the points p
+# and N_j + 1 - p are at λ̄_j ± λ'_p, and the coefficients rotated to the axis, g̃_m = g_m(φ_j) exp(imλ̄_j):
 #
-#   grid → spectral (`rfft`):   F_m = Σ_p x_p exp(-2πi m (p - 1)/n) = exp(-imc) (A_m - i B_m)
-#                               A_m = Σ_{p ≤ n/2} (x_p + x_p') cos(mμ_p),   B_m = Σ_{p ≤ n/2} (x_p - x_p') sin(mμ_p)
-#   spectral → grid (`brfft`):  x_p = E_p - O_p,   x_p' = E_p + O_p   with G_m = w_m exp(imc) g_m
-#                               E_p = Σ_m Re(G_m) cos(mμ_p),          O_p = Σ_m Im(G_m) sin(mμ_p)
+#   grid → spectral:  f̂_m(φ_j) = exp(-imλ̄_j) (A_m - i B_m)
+#                     A_m = Σ_{p ≤ N_j/2} (f(λ_p) + f(λ_{N_j+1-p})) cos(mλ'_p)
+#                     B_m = Σ_{p ≤ N_j/2} (f(λ_p) - f(λ_{N_j+1-p})) sin(mλ'_p)
+#   spectral → grid:  f(λ_p) = C_p + S_p,   f(λ_{N_j+1-p}) = C_p - S_p
+#                     C_p = Σ_m c_m cos(mλ'_p) Re g̃_m,   S_p = -Σ_m c_m sin(mλ'_p) Im g̃_m
 #
-# w_m = 2 is the other half of the spectrum, w_m = 1 for the mean and the Nyquist order (whose imaginary
-# parts don't enter, as in `brfft`: sin(mμ_p) = 0 for m = 0, cos(mμ_p) = 0 and exp(imc) = ±i for m = n/2).
+# The imaginary parts of the mean and of the Nyquist order don't enter, as in `brfft`: sin(mλ'_p) = 0 for
+# m = 0, cos(mλ'_p) = 0 and exp(imλ̄_j) = ±i for m = N_j/2.
 #
-# With the four-point symmetry the sums over the pairs p ≤ n/2 become sums over the quads q ≤ n/4, of the
-# points x₁ = x_q and x₂ = x_{n + 1 - q} at c ± μ_q and x₃ = x_{n/2 + 1 - q} and x₄ = x_{n/2 + q} at
-# c ∓ (μ_q + π), with E⁰, O⁰ the sums of E, O over the even orders and E¹, O¹ over the odd orders:
+# With the four-point symmetry the sums over the pairs p ≤ N_j/2 become sums over the quads q ≤ N_j/4, of the
+# points f₁ = f(λ_q) and f₂ = f(λ_{N_j+1-q}) at λ̄_j ± λ'_q and f₃ = f(λ_{N_j/2+q}) and f₄ = f(λ_{N_j/2+1-q})
+# at λ̄_j ± (λ'_q + π), with C = C^E + C^O and S = S^E + S^O split into the sums over the even and the odd
+# orders:
 #
-#   grid → spectral:  A_m = Σ_q ((x₁ + x₂) + (-1)^m (x₃ + x₄)) cos(mμ_q)
-#                     B_m = Σ_q ((x₁ - x₂) - (-1)^m (x₃ - x₄)) sin(mμ_q)
-#   spectral → grid:  x₁ = (E⁰ + E¹) - (O⁰ + O¹),    x₂ = (E⁰ + E¹) + (O⁰ + O¹)
-#                     x₃ = (E⁰ - E¹) + (O⁰ - O¹),    x₄ = (E⁰ - E¹) - (O⁰ - O¹)
+#   grid → spectral:  A_m = Σ_q ((f₁ + f₂) + (-1)^m (f₃ + f₄)) cos(mλ'_q)
+#                     B_m = Σ_q ((f₁ - f₂) + (-1)^m (f₃ - f₄)) sin(mλ'_q)
+#   spectral → grid:  f₁, f₂ = (C^E + C^O) ± (S^E + S^O),    f₃, f₄ = (C^E - C^O) ± (S^E - S^O)
 #
-# Both directions use the same matrix of a band, W (row, quad, ring, part) with cos(mμ_q) and sin(mμ_q), zero
-# where a ring doesn't have a quad or an order. Its rows are the orders of a parity (order m in row
-# m ÷ 2 + 1), its four parts the cosines of the even orders, the cosines of the odd orders, the sines of the
-# even orders and the sines of the odd orders:
+# As matrix products with (D_j^{+,P})_qm = cos(mλ'_q) and (D_j^{-,P})_qm = sin(mλ'_q) of the even (P = E) and
+# the odd orders (P = O) of ring j, the sums and differences u± = f₁ ± f₂ and v± = f₃ ± f₄ of the points of
+# its quads, f̃_m = f̂_m(φ_j) exp(imλ̄_j) = A_m - i B_m and the diagonal matrices C^E, C^O of the factors c_m:
 #
-#   grid → spectral:  A, B[row, ring]   = Σ_quad W[row, quad, ring, part] (sums, differences)[quad, ring]
-#   spectral → grid:  E, O[quad, ring]  = Σ_row  W[row, quad, ring, part] (Re, Im G)[row, ring]
+#   grid → spectral:  Re f̃^E = (D^{+,E})ᵀ (u⁺ + v⁺),    Im f̃^E = -(D^{-,E})ᵀ (u⁻ + v⁻)
+#                     Re f̃^O = (D^{+,O})ᵀ (u⁺ - v⁺),    Im f̃^O = -(D^{-,O})ᵀ (u⁻ - v⁻)
+#   spectral → grid:  c^E = D^{+,E} C^E Re g̃^E,          s^E = -D^{-,E} C^E Im g̃^E      (and so for O)
+#                     f₁, f₂ = (c^E + c^O) ± (s^E + s^O),  f₃, f₄ = (c^E - c^O) ± (s^E - s^O)
+#
+# Both directions use the same matrix of a band, W (row, quad, ring, part): the matrices D of its rings
+# transposed, zero where a ring doesn't have a quad or an order. Its rows are the orders of a parity (order m
+# in row m ÷ 2 + 1), its four parts (D^{+,E})ᵀ, (D^{+,O})ᵀ, (D^{-,E})ᵀ and (D^{-,O})ᵀ, the cosines of the even
+# orders, the cosines of the odd orders, the sines of the even orders and the sines of the odd orders, and
+# the operands are in the same four parts:
+#
+#   grid → spectral:  Y[row, ring, part] = Σ_quad W[row, quad, ring, part] X[quad, ring, part]
+#                     from X = u⁺ + v⁺, u⁺ - v⁺, u⁻ + v⁻, u⁻ - v⁻ to Y = Re f̃^E, Re f̃^O, -Im f̃^E, -Im f̃^O
+#   spectral → grid:  X[quad, ring, part] = Σ_row W[row, quad, ring, part] Y[row, ring, part]
+#                     from Y = C^E Re g̃^E, C^O Re g̃^O, -C^E Im g̃^E, -C^O Im g̃^O to X = c^E, c^O, s^E, s^O
 #
 # ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`, on by default). The products accumulate the order m = 0 of a ring,
 # its sum, in the number format of the transform, from many terms of one sign: with a rounding error that is
@@ -58,28 +81,28 @@
 # products only add small residuals, and adds it back to m = 0:
 #
 #   shift s of a ring:  the sum of the four points of its first quad
-#   before the product: s/4 off the four points of every quad of the ring; only the sum for the cosines of the
-#                       even orders changes with it
+#   before the product: s/4 off the four points of every quad of the ring; only u⁺ + v⁺, the sum for the
+#                       cosines of the even orders, changes with it
 #   after the product:  s times the sum of the row of m = 0 in the matrix, the number of quads of the ring
 #                       (`dft_shift_weight`), onto A_0
 #
 # The transform from spectral to grid and the matrices are the same with and without it.
 #
 # SHARED BY ALL ARCHITECTURES (the first part of this file): the bands (`ring_bands`), their matrices
-# (`fourier_band_matrices`), the rotations exp(-imc) (`ring_rotation`) and the `FourierBands` that hold them.
+# (`fourier_band_matrices`), the rotations exp(-imλ̄_j) (`ring_rotation`) and the `FourierBands` that hold them.
 # The batch dimensions (ring, part) are the last of a matrix: XLA wants them there, and a strided batched
 # product of BLAS takes them as its one batch dimension.
 #
 # EXECUTED PER ARCHITECTURE:
 #  - Reactant (SpeedyTransformsReactantExt): traced array operations and `dot_general`, fused by XLA with
 #    the Legendre transform they exchange real arrays with. The only Fourier transform there. The solid
-#    angles and the longitude offsets of the rings are folded into its rotations.
+#    angles ΔΩ_j and the longitude offsets λ_1 of the rings are folded into its rotations.
 #  - KernelAbstractions (the second part of this file, GPU architectures and, for tests, the CPU): kernels
 #    in place around `NNlib.batched_mul!`, which is the batched product of cuBLAS, rocBLAS or MPSGraph.
 #    They replace the FFTs of the rings and compute what those compute, between the grid points and the
 #    complex scratch memory of the Legendre transform: `rfft` and `brfft` of every ring from its first
-#    point. Solid angles and longitude offsets stay in the Legendre transform, which doesn't know which of
-#    the two it exchanges the scratch memory with.
+#    point (λ_1 = 0). Solid angles and longitude offsets stay in the Legendre transform, which doesn't know
+#    which of the two it exchanges the scratch memory with.
 # =====================================================================================
 
 """A band of consecutive latitude rings of the truncated DFT, see [`ring_bands`](@ref)."""
@@ -118,9 +141,9 @@ ring_orders(nlons::AbstractVector{<:Integer}, mmax_truncation::AbstractVector{<:
     min.(mmax_truncation .+ 1, nlons .÷ 2 .+ 1)
 
 """$(TYPEDSIGNATURES)
-The rotation exp(-imc) of order `m` (0-based) on a ring of `nlon` points, with c = π (nlon - 1) / nlon the
-axis of the east-west symmetry of the ring from its first point, in Float64. The argument is reduced exactly
-in integers."""
+The rotation exp(-imλ̄) of order `m` (0-based) on a ring of `nlon` = N points, with λ̄ = π (N - 1) / N the
+axis of the east-west symmetry of the ring from its first point (λ_1 = 0), in Float64. The argument is
+reduced exactly in integers."""
 ring_rotation(m::Integer, nlon::Integer) = conj(cispi(mod(m * (nlon - 1), 2nlon) / nlon))
 
 """$(TYPEDSIGNATURES)
@@ -162,7 +185,7 @@ struct FourierBands{MatricesType, WorkspaceType}
     "Bands of consecutive latitude rings, see [`ring_bands`](@ref)"
     bands::Vector{RingBand}
 
-    "Per band its matrix of cosines and sines W (order of a parity, quad, ring, part), flattened (a vector of them, a tuple on Reactant); of one ring only if all rings of the band have the same matrix and share it, see [`shares_ring_matrices`](@ref)"
+    "Per band its matrix of cosines and sines W (order of a parity, quad, ring, part), the transposed D_j^{±,E/O} of its rings, flattened (a vector of them, a tuple on Reactant); of one ring only if all rings of the band have the same matrix and share it, see [`shares_ring_matrices`](@ref)"
     matrices::MatricesType
 
     "What the transform needs beyond the matrices on its architecture, see [`fourier_bands_workspace`](@ref)"
@@ -172,9 +195,10 @@ end
 """$(TYPEDSIGNATURES)
 Matrices of the Fourier transform as truncated DFT in `dft_bands` bands of latitude rings with the four-point
 symmetry of the rings, for any architecture: the bands of [`ring_bands`](@ref) and per band the matrix W
-(row, quad, ring, part) of cos(mμ) and sin(mμ), flattened, zero where a ring doesn't have a quad of points or
-an order. The rows are the orders of a parity and the parts the cosines of the even and of the odd orders,
-then the sines of the even and of the odd orders. `nlons` are the numbers of longitudes of the
+(row, quad, ring, part) of cos(mλ'_q) and sin(mλ'_q), flattened, zero where a ring doesn't have a quad of
+points or an order. The rows are the orders of a parity and the parts the cosines of the even and of the odd
+orders, then the sines of the even and of the odd orders: the matrices (D_j^{+,E})ᵀ, (D_j^{+,O})ᵀ,
+(D_j^{-,E})ᵀ and (D_j^{-,O})ᵀ of every ring j. `nlons` are the numbers of longitudes of the
 rings of a hemisphere and `mmax_truncation` the highest order (0-based) the Legendre transform keeps on a
 ring; only those orders are transformed. The phases are computed in Float64 with the argument reduced exactly
 in integers. A band whose rings all have the same number of points and of orders holds the matrix of one ring
@@ -201,7 +225,7 @@ function fourier_band_matrices(
         for (jb, j) in enumerate(band.rings[1:nmatrix])
             n = nlons[j]
             for m in 0:(norders[j] - 1), q in 1:(n ÷ 4)
-                phase = cispi(mod(m * (2q - n - 1), 2n) / n)    # exp(imμ_q), μ_q = π (2q - n - 1) / n
+                phase = cispi(mod(m * (2q - n - 1), 2n) / n)    # exp(imλ'_q), λ'_q = π (2q - N_j - 1) / N_j
                 row, parity = m ÷ 2 + 1, m % 2                  # even and odd orders apart
                 W[row, q, jb, 1 + parity], W[row, q, jb, 3 + parity] = real(phase), imag(phase)
             end
@@ -218,14 +242,15 @@ end
 #
 # With the four-point symmetry. Three steps per direction, the kernels each one launch for all bands:
 #
-#   grid → spectral:  1. `fold_points_kernel!`: the sums and differences of the four points of every quad
-#                        into X, with the zonal-mean shift of their ring off the points first
+#   grid → spectral:  1. `fold_points_kernel!`: the sums and differences u⁺ ± v⁺ and u⁻ ± v⁻ of the four points
+#                        of every quad into X, with the zonal-mean shift of their ring off the points first
 #                     2. Y = W ⊠ X per band
-#                     3. `rotate_orders_kernel!`: exp(-imc) (A_m - i B_m) from Y into the scratch memory of the
-#                        Legendre transform, with the zonal-mean shift back onto A_0
-#   spectral → grid:  1. `unrotate_orders_kernel!`: real and imaginary parts of G_m into Y
+#                     3. `rotate_orders_kernel!`: f̂_m = exp(-imλ̄_j) (A_m - i B_m) from Y into the scratch memory
+#                        of the Legendre transform, with the zonal-mean shift back onto A_0
+#   spectral → grid:  1. `unrotate_orders_kernel!`: c_m Re g̃_m and -c_m Im g̃_m into Y
 #                     2. X = Wᵀ ⊠ Y per band
-#                     3. `unfold_points_kernel!`: the four points of every quad from X into the field
+#                     3. `unfold_points_kernel!`: the four points f₁, ..., f₄ of every quad from c^E, c^O, s^E
+#                        and s^O in X into the field
 #
 # The operands X (quad, column, ring × part) and Y (order of a parity, column, ring × part) of all bands are
 # two flat scratch vectors, sized for `nlayers` layers. The columns are the northern rings of the layers, k
@@ -252,7 +277,7 @@ struct FourierBandsWorkspace{VectorType, IndexMatrixType, VectorComplexType}
     "Per (order, ring) of all bands: ring j, order m (1-based, padding beyond the orders of the ring)"
     order_rows::IndexMatrixType
 
-    "Per row of `order_rows`: exp(-imc) with the axis of symmetry c of the ring from its first point"
+    "Per row of `order_rows`: exp(-imλ̄_j) with the axis of symmetry λ̄_j of the ring from its first point"
     rotation::VectorComplexType
 
     "Per ring: points, orders, first point of the northern ring - 1, of the southern ring - 1 (-1: none, the ring on the Equator), band, ring index in the band - 1"
@@ -377,46 +402,48 @@ end
 @inline ring_band_index(offset, nrows, row, column, batch, K) = offset + row + nrows * (column - 1 + 2 * K * batch)
 
 # The zonal-mean shift of a ring of `nlon` points that starts after `first_point`, in layer k: the sum of
-# the four points of its first quad (added as the sum for the cosines of the even orders in `fold_points`)
+# the four points of its first quad (added as the sum u⁺ + v⁺ for the cosines of the even orders in `fold_points`)
 Base.@propagate_inbounds function ring_shift(field_data, first_point, nlon, k)
     half = nlon >> 1
     return (field_data[first_point + 1, k] + field_data[first_point + nlon, k]) +
         (field_data[first_point + half, k] + field_data[first_point + half + 1, k])
 end
 
-# The four points of quad q of a ring of `nlon` points that starts after `first_point`, in layer k: x₁ and x₂
-# at c ± μ, x₃ and x₄ at c ∓ (μ + π), each less `offset` (a quarter of the zonal-mean shift of the ring, or
-# zero), as what the four parts of the matrix are multiplied with: for the cosines of the even and of the odd
-# orders, for the sines of the even and of the odd orders
+# The four points of quad q of a ring of `nlon` = N points that starts after `first_point`, in layer k:
+# f₁ = f(λ_q) and f₂ = f(λ_{N+1-q}) at λ̄ ± λ'_q, f₃ = f(λ_{N/2+q}) and f₄ = f(λ_{N/2+1-q}) at λ̄ ± (λ'_q + π),
+# each less `offset` (a quarter of the zonal-mean shift of the ring, or zero), as what the four parts of the
+# matrix are multiplied with: with u± = f₁ ± f₂ and v± = f₃ ± f₄, u⁺ + v⁺ and u⁺ - v⁺ for the cosines of the
+# even and of the odd orders, u⁻ + v⁻ and u⁻ - v⁻ for the sines of the even and of the odd orders
 Base.@propagate_inbounds function fold_points(field_data, first_point, q, nlon, k, offset)
     half = nlon >> 1
-    x₁ = field_data[first_point + q, k] - offset
-    x₂ = field_data[first_point + nlon + 1 - q, k] - offset
-    x₃ = field_data[first_point + half + 1 - q, k] - offset
-    x₄ = field_data[first_point + half + q, k] - offset
-    sum_near, difference_near = x₁ + x₂, x₁ - x₂
-    sum_far, difference_far = x₃ + x₄, x₃ - x₄
-    return sum_near + sum_far, sum_near - sum_far, difference_near - difference_far, difference_near + difference_far
+    f₁ = field_data[first_point + q, k] - offset
+    f₂ = field_data[first_point + nlon + 1 - q, k] - offset
+    f₃ = field_data[first_point + half + q, k] - offset
+    f₄ = field_data[first_point + half + 1 - q, k] - offset
+    sum_near, difference_near = f₁ + f₂, f₁ - f₂            # u⁺, u⁻ of the pair at λ̄ ± λ'_q
+    sum_far, difference_far = f₃ + f₄, f₃ - f₄              # v⁺, v⁻ of the pair at λ̄ ± (λ'_q + π)
+    return sum_near + sum_far, sum_near - sum_far, difference_near + difference_far, difference_near - difference_far
 end
 
-# The other direction: the four points of quad q from the four parts of the results X at `index` (each
-# `part` further than the one before), written or added to the field
+# The other direction: the four points f₁, ..., f₄ of quad q (as in `fold_points`) from the four parts c^E,
+# c^O, s^E, s^O of the results X at `index` (each `part` further than the one before), written or added to
+# the field
 Base.@propagate_inbounds function unfold_points!(field_data, quads, index, part, first_point, q, nlon, k, add)
-    even_near = quads[index] + quads[index + part]              # E at c ± μ: the cosines of all orders
-    even_far = quads[index] - quads[index + part]               # E at c ± (μ + π): the odd orders change sign
-    odd_near = quads[index + 2 * part] + quads[index + 3 * part]    # O at c ± μ: the sines of all orders
-    odd_far = quads[index + 2 * part] - quads[index + 3 * part]     # -O at c ± (μ + π)
+    cosines_near = quads[index] + quads[index + part]               # c^E + c^O = C at λ̄ ± λ'_q
+    cosines_far = quads[index] - quads[index + part]                # c^E - c^O at λ̄ ± (λ'_q + π): the odd orders change sign
+    sines_near = quads[index + 2 * part] + quads[index + 3 * part]  # s^E + s^O = S at λ̄ ± λ'_q
+    sines_far = quads[index + 2 * part] - quads[index + 3 * part]   # s^E - s^O at λ̄ ± (λ'_q + π)
     half = nlon >> 1
     point₁ = first_point + q
     point₂ = first_point + nlon + 1 - q
-    point₃ = first_point + half + 1 - q
-    point₄ = first_point + half + q
-    x₁, x₂ = even_near - odd_near, even_near + odd_near
-    x₃, x₄ = even_far + odd_far, even_far - odd_far
-    field_data[point₁, k] = add ? field_data[point₁, k] + x₁ : x₁
-    field_data[point₂, k] = add ? field_data[point₂, k] + x₂ : x₂
-    field_data[point₃, k] = add ? field_data[point₃, k] + x₃ : x₃
-    field_data[point₄, k] = add ? field_data[point₄, k] + x₄ : x₄
+    point₃ = first_point + half + q
+    point₄ = first_point + half + 1 - q
+    f₁, f₂ = cosines_near + sines_near, cosines_near - sines_near
+    f₃, f₄ = cosines_far + sines_far, cosines_far - sines_far
+    field_data[point₁, k] = add ? field_data[point₁, k] + f₁ : f₁
+    field_data[point₂, k] = add ? field_data[point₂, k] + f₂ : f₂
+    field_data[point₃, k] = add ? field_data[point₃, k] + f₃ : f₃
+    field_data[point₄, k] = add ? field_data[point₄, k] + f₄ : f₄
     return nothing
 end
 
@@ -473,7 +500,7 @@ end
         orders,                     # input, results Y of all bands
         field_data,                 # input, grid points (for the zonal-mean shift)
         order_rows,                 # (ring, order) per row
-        rotation,                   # exp(-imc) per row
+        rotation,                   # exp(-imλ̄_j) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
         band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
@@ -506,7 +533,7 @@ end
             end
         end
 
-        # F = exp(-imc) (A - iB) with the sums B of the sines
+        # f̂_m = exp(-imλ̄_j) (A_m - i B_m) with the sums B_m of the sines
         o = rotation[row]
         f_north[m, k, j] = o * Complex(cosines_north, -orders[north_index + sines])
         f_south[m, k, j] = o * Complex(cosines_south, -orders[south_index + sines])
@@ -519,7 +546,7 @@ end
         g_north,                    # input, Legendre-transformed northern rings
         g_south,                    # and southern rings
         order_rows,                 # (ring, order) per row
-        rotation,                   # exp(-imc) per row
+        rotation,                   # exp(-imλ̄_j) per row
         ring_layout,                # (points, orders, first point north - 1, south - 1 or -1, band, ring index - 1) per ring
         band_layout,                # (quad offset, quads, order offset, orders of a parity, rings) per band
         K,                          # number of layers of this transform
@@ -538,18 +565,20 @@ end
     north = zero(eltype(g_north))   # zeros where the ring doesn't have the order: the product reads them
     south = zero(eltype(g_south))
     if m <= ring_layout[j, 2]
-        # G = w exp(imc) g with the weight w of the other half of the spectrum, which the mean and the
-        # Nyquist order don't have
+        # c_m g̃_m = c_m exp(imλ̄_j) g_m with the factor c_m = 2 of the other half of the spectrum, which the
+        # mean and the Nyquist order don't have (c_m = 1)
         nlon = ring_layout[j, 1]
         weight = ifelse((m == 1) | (2 * (m - 1) == nlon), 1, 2)
         o = weight * conj(rotation[row])
         north = o * g_north[m, k, j]
         south = o * g_south[m, k, j]
     end
+    # c_m Re g̃_m for the cosines and -c_m Im g̃_m for the sines, so that the products give c^E, c^O and
+    # s^E, s^O with S = -Σ_m c_m sin(mλ') Im g̃_m
     orders[north_index] = real(north)
-    orders[north_index + sines] = imag(north)
+    orders[north_index + sines] = -imag(north)
     orders[south_index] = real(south)
-    orders[south_index + sines] = imag(south)
+    orders[south_index + sines] = -imag(south)
 end
 
 # SPECTRAL TO GRID, step 3: one thread per (quad, ring) of all bands and layer, the padding idle, so that

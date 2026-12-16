@@ -37,9 +37,9 @@ import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!
 #  - Fourier: a truncated DFT, batched matrix multiplies (only the orders m = 0..mmax-1 of a ring are
 #    needed, far fewer than an FFT returns). No FFTs: on a reduced grid they would be one per latitude,
 #    which XLA can't record into its CUDA graphs and compiles for a long time at high resolution. Forward
-#    the orders m = 0..mmax-1 of every ring times the ring's solid angle (quadrature weight) and rotated
-#    back by its longitude offset, inverse rotated by the longitude offset first, two ways (`dft_bands` of
-#    the `SpectralTransform`) with the same interface:
+#    the orders m = 0..mmax-1 of every ring times the ring's solid angle ΔΩ_j (with the quadrature weight),
+#    ΔΩ_j f̂_m(φ_j), and rotated back by its longitude offset, inverse rotated by the longitude offset first,
+#    two ways (`dft_bands` of the `SpectralTransform`) with the same interface:
 #    - in bands of rings with the four-point symmetry of the rings (`dft_bands > 0`, the default), see
 #      "FOURIER AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS"; the bands and their matrices are those of the
 #      other architectures (SpeedyTransforms/src/fourier_bands.jl), as for the Legendre transform;
@@ -53,8 +53,9 @@ import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!
 #    points of a ring depends on the layout. In bands of rings (`dft_bands > 0`) it is the mean of the four
 #    points of the ring's first quad: the same value that the kernels on the CPU and on GPUs subtract, see
 #    "ZONAL-MEAN SHIFT" in src/fourier_bands.jl. Without bands (`dft_bands = 0`) it is the ring's first point.
-#  - Legendre: `dot_general`s batched over the parity (even or odd degree l-m, which gives the
-#    north/south symmetry) and the order m, two ways (`legendre_bands` of the `SpectralTransform`):
+#  - Legendre: `dot_general`s batched over the parity (l - m even or odd, which gives the north-south
+#    symmetry g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j)) and the order m, two ways (`legendre_bands` of the
+#    `SpectralTransform`):
 #    - in bands of orders (`legendre_bands > 0`, the default), one per band and direction, see "LEGENDRE
 #      IN BANDS OF ORDERS";
 #    - one per direction (`legendre_bands = 0`): the coefficients of order m (degrees l = m..lmax,
@@ -63,8 +64,13 @@ import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!
 #      polynomials are precomputed in the same layout with the Legendre shortcut applied as zeros, see
 #      `dense_indices` and `dense_legendre_polynomials`.
 #
+# The notation in the comments follows the documentation (docs/src/speedytransforms.md) and Gelbrecht et al.
+# 2027: rings j at the latitudes φ_j with N_j points at the longitudes λ_i, orders m and degrees l (0-based in
+# formulas, `mmax` and `lmax` of the code are 1-based), coefficients f_lm, Fourier coefficients f̂_m(φ_j) of
+# the grid and g_m(φ_j) of the inverse Legendre transform, solid angles ΔΩ_j.
+#
 # Everything here is traced: outside of compilation (e.g. for initial conditions) the transform is
-# compiled on the fly with `@maybe_jit`. 
+# compiled on the fly with `@maybe_jit`.
 #
 # LAYOUT OF THE MATRICES. XLA wants the batch dimensions of the operands of a batched matrix multiply as
 # their last (Julia order). With them first it transposes the operand in the kernel of the product, which
@@ -262,9 +268,9 @@ function legendre_inverse(data, S::ReactantSpectralTransform, unscale_coslat::Bo
 
     # P[p, m, i, j] * coeffs[p, m, i, c, k] summed over the degree i -> [p, m, j, c, k]
     sums = dot_product(polynomials, coeffs, S; batching_dimensions = ([1, 2], [1, 2]), contracting_dimensions = ([3], [3]))
-    even = sums[1, :, :, :, :]              # (mmax, nlat_half, real/imaginary, K)
-    odd = sums[2, :, :, :, :]
-    north = even .+ odd                     # north = even + odd, south = even - odd
+    even = sums[1, :, :, :, :]              # e_m(φ_j), (mmax, nlat_half, real/imaginary, K)
+    odd = sums[2, :, :, :, :]               # o_m(φ_j)
+    north = even .+ odd                     # g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j)
     south = even .- odd
     if unscale_coslat
         coslat⁻¹_north = reshape(coslat⁻¹[1:nlat_half], 1, nlat_half, 1, 1)
@@ -280,12 +286,14 @@ end
 # The dense layout above pads every order to all degrees and all rings. In `legendre_bands` bands of
 # consecutive orders, each with only the degrees l >= its lowest order and the rings that have its lowest
 # order, the transform is one batched matrix multiply per band and direction, see the comment at the top of
-# `src/legendre_bands.jl`. The bands, their matrices P (ring, degree, order, parity) and the index maps
-# (`S.legendre_bands`, `band_indices`) are built there for all architectures; here they are used in traced
-# array operations:
+# `src/legendre_bands.jl`. The bands, their matrices P (ring, degree, order, parity), the matrices
+# (P_m^±)_jl = P_lm(sin φ_j) of their orders side by side, and the index maps (`S.legendre_bands`,
+# `band_indices`) are built there for all architectures; here they are used in traced array operations:
 #
-#   spectral → grid: P * coefficients (degree, order, parity, real/imaginary, K), summed over the degrees
-#   grid → spectral: P * rings (ring, order, parity, real/imaginary, K), summed over the rings
+#   spectral → grid: G_m^± = P_m^± F_m^±, P * coefficients (degree, order, parity, real/imaginary, K), summed
+#                    over the degrees
+#   grid → spectral: F_m^± = (P_m^±)ᵀ F̂_m^±, P * rings (ring, order, parity, real/imaginary, K), summed over the
+#                    rings
 #
 # (a copy with ring and degree swapped for the second is 5 % faster in that product, not worth the memory).
 # The batch dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the
@@ -315,8 +323,8 @@ function bands_legendre_inverse(data, S::ReactantSpectralTransform, unscale_cosl
         matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * coeffs[i, m, p, c, k] summed over the degrees i -> [m, p, j, c, k]
         sums = dot_product(matrix, coeffs, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
-        even, odd = sums[:, 1, :, :, :], sums[:, 2, :, :, :]        # (orders, rings, real/imaginary, K)
-        north, south = even .+ odd, even .- odd
+        even, odd = sums[:, 1, :, :, :], sums[:, 2, :, :, :]        # e_m, o_m: (orders, rings, real/imaginary, K)
+        north, south = even .+ odd, even .- odd                     # g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j)
         if unscale_coslat
             coslat⁻¹_north = reshape(coslat⁻¹[band.rings], 1, nrings, 1, 1)
             north, south = north .* coslat⁻¹_north, south .* coslat⁻¹_north
@@ -336,9 +344,9 @@ function bands_legendre_forward(spectra, S::ReactantSpectralTransform)
     (; bands, polynomials) = S.legendre_bands
     sums = map(enumerate(bands)) do (b, band)
         N_orders, nrings = length(band.orders), length(band.rings)
-        north = spectra[band.rings, band.orders, :, 1, :]           # (rings, orders, real/imaginary, K)
-        south = spectra[band.rings, band.orders, :, 2, :]
-        symmetric = stack_pair(north .+ south, north .- south, 3)   # (rings, orders, parity, real/imaginary, K)
+        north = spectra[band.rings, band.orders, :, 1, :]           # ΔΩ_j f̂_m(φ_j): (rings, orders, real/imaginary, K)
+        south = spectra[band.rings, band.orders, :, 2, :]           # ΔΩ_j f̂_m(-φ_j)
+        symmetric = stack_pair(north .+ south, north .- south, 3)   # F̂_m^±: (rings, orders, parity, real/imaginary, K)
         matrix = reshape(polynomials[b], nrings, band.ndegrees, N_orders, 2)
         # P[j, i, m, p] * symmetric[j, m, p, c, k] summed over the rings j -> [m, p, i, c, k]
         product = dot_product(matrix, symmetric, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([1], [1]))
@@ -394,14 +402,15 @@ Forward and inverse matrices of the Fourier transform coefficent for truncated D
 rings with `nlons` longitudes (northern hemisphere, a southern ring has the matrices of its northern
 counterpart), their longitude offsets `lon_offsets` (mmax, nlat_half), solid angles `solid_angles` and
 the orders m = 0..mmax-1.
-- `forward` (2mmax, nlon_max, nlat_half) maps the grid points of a ring (zero-padded to `nlon_max`) to the
-  real (rows 1:mmax) and imaginary parts (rows mmax+1:2mmax) of its Fourier coefficients as `rfft` does,
-  times the ring's solid angle and rotated back by its longitude offset. Orders beyond the ring's Nyquist
-  frequency are zero.
+- `forward` (2mmax, nlon_max, nlat_half) maps the grid points f(λ_i) of a ring (zero-padded to `nlon_max`)
+  to the real (rows 1:mmax) and imaginary parts (rows mmax+1:2mmax) of its Fourier coefficients as `rfft`
+  does, times the ring's solid angle ΔΩ_j and rotated back by its longitude offset: ΔΩ_j f̂_m(φ_j) =
+  ΔΩ_j Σ_i f(λ_i) exp(-imλ_i). Orders beyond the ring's Nyquist frequency are zero.
 - `inverse` (nlon_max, 2mmax, nlat_half) maps the real (columns 1:mmax) and imaginary parts (columns
-  mmax+1:2mmax) of the coefficients, first rotated by the longitude offset, to the grid points of a ring
-  as `brfft` does: factor 2 for 0 < m < nlon/2 (the other half of the spectrum), the imaginary part of
-  m = 0 and of the Nyquist frequency (after the rotation) ignored, zero beyond the ring.
+  mmax+1:2mmax) of the coefficients g_m(φ_j), first rotated by the longitude offset, to the grid points of a
+  ring as `brfft` does, f(λ_i) = Σ_m c_m Re(g_m(φ_j) exp(imλ_i)): the factor c_m = 2 for 0 < m < N_j/2 (the
+  other half of the spectrum) and c_m = 1 for m = 0 and the Nyquist frequency m = N_j/2, whose imaginary
+  parts (after the rotation) are ignored, zero beyond the ring.
 The phases `exp(±2πi m (i-1) / nlon)` are computed with the argument reduced exactly in integers."""
 function fourier_matrices(
         nlons::AbstractVector{<:Integer},
@@ -417,7 +426,7 @@ function fourier_matrices(
         for m in 0:min(mmax - 1, nlon ÷ 2)          # orders up to the ring's Nyquist frequency
             offset = ComplexF64(lon_offsets[m + 1, j])
             weight = Float64(solid_angles[j]) * conj(offset)
-            factor = (m == 0 || 2m == nlon) ? 1 : 2 # brfft: the other half of the spectrum by symmetry
+            factor = (m == 0 || 2m == nlon) ? 1 : 2 # c_m as in brfft: the other half of the spectrum by symmetry
             for i in 1:nlon
                 phase = cispi(2 * mod(m * (i - 1), nlon) / nlon)    # exp(2πi m (i-1) / nlon)
                 f = weight * conj(phase)
@@ -520,22 +529,23 @@ end
 # The truncated DFT above pads all rings to the longest and all rings to all orders. The symmetry of the
 # rings and bands of consecutive rings make its matrices many times smaller, see the comment at the top of
 # SpeedyTransforms/src/fourier_bands.jl, which also builds the bands and their matrices W (order of a parity,
-# quad, ring, part) for all architectures (`S.dft_bands`). Both directions use the same matrix, summed over
-# its quads in one and over its rows in the other (see `fourier_bands_workspace` for the copy with the two
-# swapped that this replaced). With the four points x₁, x₂ at c ± μ and x₃, x₄ at c ∓ (μ + π) of a quad:
+# quad, ring, part), the transposed D_j^{±,E/O}, for all architectures (`S.dft_bands`). Both directions use the
+# same matrix, summed over its quads in one and over its rows in the other (see `fourier_bands_workspace` for
+# the copy with the two swapped that this replaced). With the four points f₁ = f(λ_q) and f₂ = f(λ_{N_j+1-q})
+# at λ̄_j ± λ'_q and f₃ = f(λ_{N_j/2+q}) and f₄ = f(λ_{N_j/2+1-q}) at λ̄_j ± (λ'_q + π) of a quad:
 #
-#   grid → spectral:  F_m = ΔΩ exp(-imc) (A_m - i B_m),  A_m = Σ_q ((x₁ + x₂) + (-1)^m (x₃ + x₄)) cos(mμ_q)
-#                                                         B_m = Σ_q ((x₁ - x₂) - (-1)^m (x₃ - x₄)) sin(mμ_q)
-#   spectral → grid:  x₁ = (E⁰ + E¹) - (O⁰ + O¹),  x₂ = (E⁰ + E¹) + (O⁰ + O¹)
-#                     x₃ = (E⁰ - E¹) + (O⁰ - O¹),  x₄ = (E⁰ - E¹) - (O⁰ - O¹),  with G_m = w_m exp(imc) g_m and
-#                     E⁰, E¹ = Σ_m Re(G_m) cos(mμ_q),  O⁰, O¹ = Σ_m Im(G_m) sin(mμ_q) over the even, the odd m
+#   grid → spectral:  ΔΩ_j f̂_m(φ_j) = ΔΩ_j exp(-imλ̄_j) (A_m - i B_m)
+#                     A_m = Σ_q ((f₁ + f₂) + (-1)^m (f₃ + f₄)) cos(mλ'_q)
+#                     B_m = Σ_q ((f₁ - f₂) + (-1)^m (f₃ - f₄)) sin(mλ'_q)
+#   spectral → grid:  f₁, f₂ = (C^E + C^O) ± (S^E + S^O),  f₃, f₄ = (C^E - C^O) ± (S^E - S^O),  with g̃_m = exp(imλ̄_j) g_m(φ_j),
+#                     C^E, C^O = Σ_m c_m cos(mλ'_q) Re g̃_m,  S^E, S^O = -Σ_m c_m sin(mλ'_q) Im g̃_m over the even, the odd m
 #
 # one batched matrix multiply per band and direction (batched over the rings and the four parts of the
 # symmetry, the last dimensions of the matrices, see LAYOUT OF THE MATRICES in the comment at the top). Here
-# c is the axis of symmetry of a ring from the prime meridian, so that exp(∓imc) also is the rotation by the
-# longitude offset of the ring; with the solid angle ΔΩ of the ring (the quadrature weight) and the weight
-# w_m of the other half of the spectrum (2, but 1 for the mean and the Nyquist order) it is elementwise,
-# tables on the host (`fourier_bands_workspace`).
+# λ̄_j = λ_1 + π(N_j - 1)/N_j is the axis of symmetry of a ring from the prime meridian, so that exp(∓imλ̄_j)
+# also is the rotation by the longitude offset λ_1 of the ring; with the solid angle ΔΩ_j of the ring (with
+# the quadrature weight) and the factor c_m of the other half of the spectrum (2, but 1 for the mean and the
+# Nyquist order) it is elementwise, tables on the host (`fourier_bands_workspace`).
 #
 # With the default precision of TF32 the products are limited by reading the matrices and the bands save
 # memory more than time, in full precision they also save time.
@@ -547,18 +557,18 @@ stack_parts(parts, dims::Integer) = cat((insert_dimension(part, dims) for part i
 """$(TYPEDSIGNATURES)
 What the truncated DFT in bands of latitude rings needs on Reactant beyond its matrices: the rotations of
 every (ring, order m = 0..mmax-1) as host arrays (constants in the traced program), real and imaginary parts
-of exp(imc) for the axis of symmetry c = λ₁ + π (n - 1) / n of a ring with n points and its first point at
-`lon1s` (the longitude offset of the ring), `forward_cos` and `forward_sin` times the solid angle of the ring
-(`solid_angles`), `inverse_cos` and `inverse_sin` times the weight of the other half of the spectrum (2, but 1
-for the mean and the Nyquist order). No scratch memory. The other keyword arguments are those of the kernels
-of the other architectures."""
+of exp(imλ̄_j) for the axis of symmetry λ̄_j = λ_1 + π (N_j - 1) / N_j of a ring with N_j points and its first
+point at λ_1 = `lon1s[j]` (the longitude offset of the ring), `forward_cos` and `forward_sin` times the solid
+angle ΔΩ_j of the ring (`solid_angles`), `inverse_cos` and `inverse_sin` times the factor c_m of the other half
+of the spectrum (2, but 1 for the mean and the Nyquist order). No scratch memory. The other keyword arguments
+are those of the kernels of the other architectures."""
 function fourier_bands_workspace(
         architecture::ReactantDevice, ::Type{NF}, bands::AbstractVector{RingBand}, nlons::AbstractVector{<:Integer}, norders::AbstractVector{<:Integer};
         mmax::Integer, lon1s, solid_angles, kwargs...
     ) where {NF}
-    # exp(imc): the longitude offset times the conjugate of the rotation from the first point of the ring
+    # exp(imλ̄_j): the longitude offset times the conjugate of the rotation from the first point of the ring
     rotation = [cis(m * Float64(lon1s[j])) * conj(ring_rotation(m, nlons[j])) for j in eachindex(nlons), m in 0:(mmax - 1)]
-    weights = [(m == 0 || 2m == nlons[j]) ? 1 : 2 for j in eachindex(nlons), m in 0:(mmax - 1)]
+    weights = [(m == 0 || 2m == nlons[j]) ? 1 : 2 for j in eachindex(nlons), m in 0:(mmax - 1)]     # c_m
     ΔΩ = [Float64(solid_angles[j]) for j in eachindex(nlons)]
     return (;
         forward_cos = NF.(ΔΩ .* real.(rotation)), forward_sin = NF.(ΔΩ .* imag.(rotation)),
@@ -568,9 +578,10 @@ end
 
 """$(TYPEDSIGNATURES)
 Index tables of a band as linear indices into the grid points, Julia arrays (constants in the traced program):
-the four points of every quad, x₁ and x₂ at c ± μ and x₃ and x₄ at c ∓ (μ + π) from the axis of symmetry c of
-the ring, (quad, ring of the band, north/south) each, or npoints + 1 (a zero row appended to the grid points)
-for the padding beyond a ring and for the southern copy of the equator ring of an odd number of rings."""
+the four points of every quad q, f₁ = f(λ_q) and f₂ = f(λ_{N+1-q}) at λ̄ ± λ'_q and f₃ = f(λ_{N/2+q}) and
+f₄ = f(λ_{N/2+1-q}) at λ̄ ± (λ'_q + π) from the axis of symmetry λ̄ of a ring with N points, (quad, ring of the
+band, north/south) each, or npoints + 1 (a zero row appended to the grid points) for the padding beyond a ring
+and for the southern copy of the equator ring of an odd number of rings."""
 function band_gather_indices(S::ReactantSpectralTransform, band)
     (; rings, nlat) = S
     npoints = sum(length, rings)
@@ -584,8 +595,8 @@ function band_gather_indices(S::ReactantSpectralTransform, band)
         for q in 1:(n ÷ 4)
             quad_points[1][q, jb, hemisphere] = points[q]
             quad_points[2][q, jb, hemisphere] = points[n + 1 - q]
-            quad_points[3][q, jb, hemisphere] = points[n ÷ 2 + 1 - q]
-            quad_points[4][q, jb, hemisphere] = points[n ÷ 2 + q]
+            quad_points[3][q, jb, hemisphere] = points[n ÷ 2 + q]
+            quad_points[4][q, jb, hemisphere] = points[n ÷ 2 + 1 - q]
         end
     end
     return map(vec, quad_points)
@@ -607,13 +618,14 @@ function band_positions(S::ReactantSpectralTransform)
             hemisphere == 2 && ring == j && continue
             n = length(rings[ring])
             for (i, point) in enumerate(rings[ring])
-                # the quarters of a ring from its first point are the places 1, 3, 4 and 2 of its quads
+                # the quarters of a ring from its first point are the places 1, 4, 3 and 2 of its quads (f₁,
+                # f₄, f₃ and f₂ of `band_gather_indices`)
                 place, q = if i <= n ÷ 4
                     1, i
                 elseif i <= n ÷ 2
-                    3, n ÷ 2 + 1 - i
+                    4, n ÷ 2 + 1 - i
                 elseif i <= 3 * (n ÷ 4)
-                    4, i - n ÷ 2
+                    3, i - n ÷ 2
                 else
                     2, n + 1 - i
                 end
@@ -625,9 +637,9 @@ function band_positions(S::ReactantSpectralTransform)
     return positions
 end
 
-# real and imaginary parts of the rotations exp(imc) of all orders, see `fourier_bands_workspace`: times the
-# solid angles as (ring, order, 1, 1) for the forward transform, times the weights of the other half of the
-# spectrum as (order, ring, 1, 1) for the `inverse`
+# real and imaginary parts of the rotations exp(imλ̄_j) of all orders, see `fourier_bands_workspace`: times the
+# solid angles ΔΩ_j as (ring, order, 1, 1) for the forward transform, times the factors c_m of the other half
+# of the spectrum as (order, ring, 1, 1) for the `inverse`
 function band_rotation(S::ReactantSpectralTransform, inverse::Bool)
     (; forward_cos, forward_sin, inverse_cos, inverse_sin) = S.dft_bands.workspace
     inverse || return reshape(forward_cos, size(forward_cos)..., 1, 1), reshape(forward_sin, size(forward_sin)..., 1, 1)
@@ -651,9 +663,9 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
     for (b, band) in enumerate(bands)
         nrings = length(band.rings)
         nrows, nquads, _ = band_matrix_size(band)
-        # the four points of every quad, x₁ and x₂ at c ± μ, x₃ and x₄ at c ∓ (μ + π)
+        # the four points of every quad, f₁ and f₂ at λ̄ ± λ'_q, f₃ and f₄ at λ̄ ± (λ'_q + π)
         quad_points = band_gather_indices(S, band)
-        x₁, x₂, x₃, x₄ = (reshape(padded[points, :], nquads, nrings, 2, K) for points in quad_points)
+        f₁, f₂, f₃, f₄ = (reshape(padded[points, :], nquads, nrings, 2, K) for points in quad_points)
         if S.dft_shift
             # the zonal-mean shift, the same as in the kernels on the CPU and on GPUs ("ZONAL-MEAN SHIFT" in
             # src/fourier_bands.jl): the mean of the four points of the first quad of every ring (one value
@@ -662,20 +674,21 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
             # small residuals. The points are shifted and not that sum, as #1478 did for the pairs of the
             # east-west symmetry: shifted pairs kept the form that XLA fuses with the gathers into one kernel
             # (a shift of the sums alone gave a kernel 50 % slower)
-            q₁, q₂, q₃, q₄ = (padded[points[1:nquads:end], :] for points in quad_points)
+            q₁, q₂, q₃, q₄ = (padded[points[1:nquads:end], :] for points in quad_points)   # f₁, ..., f₄ of the first quad
             shift = reshape((q₁ .+ q₂) .+ (q₃ .+ q₄), 1, nrings, 2, K)
             quarter_shift = shift ./ 4
-            x₁, x₂, x₃, x₄ = x₁ .- quarter_shift, x₂ .- quarter_shift, x₃ .- quarter_shift, x₄ .- quarter_shift
+            f₁, f₂, f₃, f₄ = f₁ .- quarter_shift, f₂ .- quarter_shift, f₃ .- quarter_shift, f₄ .- quarter_shift
         end
-        # their sums and differences: for the cosines of the even and of the odd orders, the sines of the even
-        # and of the odd
-        sum_near, difference_near = x₁ .+ x₂, x₁ .- x₂
-        sum_far, difference_far = x₃ .+ x₄, x₃ .- x₄
+        # their sums and differences, with u± = f₁ ± f₂ and v± = f₃ ± f₄: u⁺ + v⁺ and u⁺ - v⁺ for the cosines
+        # of the even and of the odd orders, u⁻ + v⁻ and u⁻ - v⁻ for the sines of the even and of the odd
+        sum_near, difference_near = f₁ .+ f₂, f₁ .- f₂         # u⁺, u⁻
+        sum_far, difference_far = f₃ .+ f₄, f₃ .- f₄            # v⁺, v⁻
         quads = stack_parts(                                    # (quad, ring, part, north/south, K)
-            (sum_near .+ sum_far, sum_near .- sum_far, difference_near .- difference_far, difference_near .+ difference_far), 3
+            (sum_near .+ sum_far, sum_near .- sum_far, difference_near .+ difference_far, difference_near .- difference_far), 3
         )
         matrix = reshape(matrices[b], nrows, nquads, nrings, 4)
-        # W[r, q, j, part] * quads[q, j, part, h, k] summed over the quads q -> [j, part, r, h, k]
+        # W[r, q, j, part] * quads[q, j, part, h, k] summed over the quads q -> [j, part, r, h, k]: the sums A_m
+        # (cosines) and B_m (sines) of the even and of the odd orders
         sums = dot_product(matrix, quads, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([2], [1]))
         # the rows r of the even and of the odd orders are the orders m: (ring, parity, row) in memory is
         # (ring, order), one more than mmax if the band has an odd number of orders
@@ -697,7 +710,7 @@ function bands_fourier_forward(data, S::ReactantSpectralTransform)
     end
     cosine_sums, sine_sums = cat(cosine_sums...; dims = 1), cat(sine_sums...; dims = 1)     # (nlat_half, mmax, north/south, K)
 
-    # times the solid angle and exp(-imc), F = ΔΩ exp(-imc) (A - iB)
+    # times the solid angle and exp(-imλ̄_j), ΔΩ_j f̂_m(φ_j) = ΔΩ_j exp(-imλ̄_j) (A_m - i B_m)
     rotation_cos, rotation_sin = band_rotation(S, false)
     real_part = cosine_sums .* rotation_cos .- sine_sums .* rotation_sin
     imaginary_part = .-(cosine_sums .* rotation_sin .+ sine_sums .* rotation_cos)
@@ -713,11 +726,12 @@ function bands_fourier_inverse(spectra, S::ReactantSpectralTransform)
     (; bands, matrices) = S.dft_bands
     K = size(spectra, 5)
 
-    # times exp(imc) and the weight of the other half of the spectrum, G = w exp(imc) g
+    # times exp(imλ̄_j) and the factor c_m of the other half of the spectrum, c_m g̃_m = c_m exp(imλ̄_j) g_m(φ_j):
+    # c_m Re g̃_m for the cosines, -c_m Im g̃_m for the sines (S = -Σ_m c_m sin(mλ') Im g̃_m)
     rotation_cos, rotation_sin = band_rotation(S, true)
     real_part, imaginary_part = spectra[:, :, 1, :, :], spectra[:, :, 2, :, :]
-    rotated_real = real_part .* rotation_cos .- imaginary_part .* rotation_sin
-    rotated_imaginary = real_part .* rotation_sin .+ imaginary_part .* rotation_cos
+    cosine_coefficients = real_part .* rotation_cos .- imaginary_part .* rotation_sin
+    sine_coefficients = .-(real_part .* rotation_sin .+ imaginary_part .* rotation_cos)
 
     points = []
     for (b, band) in enumerate(bands)
@@ -732,18 +746,19 @@ function bands_fourier_inverse(spectra, S::ReactantSpectralTransform)
         end
         coefficients = stack_parts(                             # (row, ring, part, north/south, K)
             (
-                orders_of_parity(rotated_real, 0), orders_of_parity(rotated_real, 1),
-                orders_of_parity(rotated_imaginary, 0), orders_of_parity(rotated_imaginary, 1),
+                orders_of_parity(cosine_coefficients, 0), orders_of_parity(cosine_coefficients, 1),
+                orders_of_parity(sine_coefficients, 0), orders_of_parity(sine_coefficients, 1),
             ), 3
         )
         matrix = reshape(matrices[b], nrows, nquads, nrings, 4)
-        # W[r, q, j, part] * coefficients[r, j, part, h, k] summed over the rows r -> [j, part, q, h, k]
+        # W[r, q, j, part] * coefficients[r, j, part, h, k] summed over the rows r -> [j, part, q, h, k]:
+        # c^E, c^O, s^E and s^O of all quads
         parts = dot_product(matrix, coefficients, S; batching_dimensions = ([3, 4], [2, 3]), contracting_dimensions = ([1], [1]))
-        # E and O at c ± μ (all orders) and at c ± (μ + π) (the odd orders with the other sign)
-        even_near, even_far = parts[:, 1, :, :, :] .+ parts[:, 2, :, :, :], parts[:, 1, :, :, :] .- parts[:, 2, :, :, :]
-        odd_near, odd_far = parts[:, 3, :, :, :] .+ parts[:, 4, :, :, :], parts[:, 3, :, :, :] .- parts[:, 4, :, :, :]
-        # the four points of every quad, (place in the quad, ring, quad, north/south) flattened
-        quad_points = stack_parts((even_near .- odd_near, even_near .+ odd_near, even_far .+ odd_far, even_far .- odd_far), 1)
+        # C and S at λ̄ ± λ'_q (all orders) and at λ̄ ± (λ'_q + π) (the odd orders with the other sign)
+        cosines_near, cosines_far = parts[:, 1, :, :, :] .+ parts[:, 2, :, :, :], parts[:, 1, :, :, :] .- parts[:, 2, :, :, :]
+        sines_near, sines_far = parts[:, 3, :, :, :] .+ parts[:, 4, :, :, :], parts[:, 3, :, :, :] .- parts[:, 4, :, :, :]
+        # the four points f₁, ..., f₄ of every quad, (place in the quad, ring, quad, north/south) flattened
+        quad_points = stack_parts((cosines_near .+ sines_near, cosines_near .- sines_near, cosines_far .+ sines_far, cosines_far .- sines_far), 1)
         push!(points, reshape(quad_points, 4 * nrings * nquads * 2, K))
     end
     points = cat(points...; dims = 1)                           # (points of the quads of all bands, K)

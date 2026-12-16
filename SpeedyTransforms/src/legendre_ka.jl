@@ -152,7 +152,7 @@ end
     for r in lm_indices[lm, 3]:lm_indices[lm, 4]
         j = jm_indices[r, 1]
 
-        # SOLID ANGLE QUADRATURE WEIGHT (sinθ Δθ Δϕ) and LONGITUDE OFFSET, the complex
+        # SOLID ANGLE ΔΩ_j = 2π w_j / N_j (with the quadrature weight w_j) and LONGITUDE OFFSET, the complex
         # conjugate rotating back to the prime meridian
         ΔΩ_rotated = solid_angles[j] * conj(lon_offsets[m, j])
 
