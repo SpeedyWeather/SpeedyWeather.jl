@@ -55,11 +55,12 @@
 #
 # As matrix products with (D_j^{+,P})_qm = cos(mλ'_q) and (D_j^{-,P})_qm = sin(mλ'_q) of the even (P = E) and
 # the odd orders (P = O) of ring j, the sums and differences u± = f₁ ± f₂ and v± = f₃ ± f₄ of the points of
-# its quads, f̃_m = f̂_m(φ_j) exp(imλ̄_j) = A_m - i B_m and the diagonal matrices C^E, C^O of the factors c_m:
+# its quads, f̃_m = f̂_m(φ_j) exp(imλ̄_j) = A_m - i B_m and the diagonal matrices 𝐂^E, 𝐂^O (bold C, not the
+# sums C^E, C^O) of the factors c_m:
 #
 #   grid → spectral:  Re f̃^E = (D^{+,E})ᵀ (u⁺ + v⁺),    Im f̃^E = -(D^{-,E})ᵀ (u⁻ + v⁻)
 #                     Re f̃^O = (D^{+,O})ᵀ (u⁺ - v⁺),    Im f̃^O = -(D^{-,O})ᵀ (u⁻ - v⁻)
-#   spectral → grid:  c^E = D^{+,E} C^E Re g̃^E,          s^E = -D^{-,E} C^E Im g̃^E      (and so for O)
+#   spectral → grid:  c^E = D^{+,E} 𝐂^E Re g̃^E,          s^E = -D^{-,E} 𝐂^E Im g̃^E      (and so for O)
 #                     f₁, f₂ = (c^E + c^O) ± (s^E + s^O),  f₃, f₄ = (c^E - c^O) ± (s^E - s^O)
 #
 # Both directions use the same matrix of a band, W (row, quad, ring, part): the matrices D of its rings
@@ -71,7 +72,7 @@
 #   grid → spectral:  Y[row, ring, part] = Σ_quad W[row, quad, ring, part] X[quad, ring, part]
 #                     from X = u⁺ + v⁺, u⁺ - v⁺, u⁻ + v⁻, u⁻ - v⁻ to Y = Re f̃^E, Re f̃^O, -Im f̃^E, -Im f̃^O
 #   spectral → grid:  X[quad, ring, part] = Σ_row W[row, quad, ring, part] Y[row, ring, part]
-#                     from Y = C^E Re g̃^E, C^O Re g̃^O, -C^E Im g̃^E, -C^O Im g̃^O to X = c^E, c^O, s^E, s^O
+#                     from Y = 𝐂^E Re g̃^E, 𝐂^O Re g̃^O, -𝐂^E Im g̃^E, -𝐂^O Im g̃^O to X = c^E, c^O, s^E, s^O
 #
 # ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`, on by default). The products accumulate the order m = 0 of a ring,
 # its sum, in the number format of the transform, from many terms of one sign: with a rounding error that is
