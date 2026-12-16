@@ -73,34 +73,6 @@ cached; after many re-initializations the cache is full (`SpeedyTransforms.MAX_G
 direction and transform size) and transforms on new buffers run without graphs, which is correct but
 slower. `SpeedyTransforms.clear_fourier_graph_cache!()` empties the cache.
 
-## Legendre transform in bands of orders on GPUs
-
-The Legendre transform of the `SpectralTransform` runs on GPUs as one kernel per direction, with one
-thread per latitude ring, order and layer. With the keyword `legendre_bands` it is instead a few batched
-matrix multiplications of the GPU's BLAS library (cuBLAS, rocBLAS or Metal Performance Shaders, called
-through `NNlib.batched_mul!`), one per band of consecutive orders, see
-[Legendre transform in bands of orders](@ref legendre_bands). A matrix multiplication reads the Legendre
-polynomials once for all layers, which makes the Legendre transform several times faster at high
-resolution: on an Nvidia H100 a transform there and back of 73 layers takes 5.6 instead of 7.0 ms at T256,
-15 instead of 28 ms at T512 and 44 instead of 150 ms at T1024. A `PrimitiveWetModel` with 8 layers then
-runs at 89 instead of 78 simulated years per day at T256 and at 17 instead of 11 at T512, with 24 layers
-at 65 instead of 49 and at 11 instead of 5.7 (all with FFTs as the Fourier transform, `dft_bands = 0`).
-
-As for the GPU graphs the default is backend-dependent (`SpeedyTransforms.default_legendre_bands`):
-
-- On **CUDA**, **Metal** and **AMDGPU** the bands are the default from T128 on (1 band at T128, 4 up to
-  T512, 16 above). They were measured with CUDA and Metal; AMDGPU uses the same numbers, not measured there
-  yet.
-
-```julia
-spectral_transform = SpectralTransform(spectral_grid; legendre_bands = 4)    # 0: kernels without bands
-model = PrimitiveWetModel(spectral_grid; spectral_transform)
-```
-
-The bands need scratch memory for the operands and results of the matrix multiplications, proportional
-to the number of layers (271 MB at T512 for 73 layers), and less memory for the Legendre polynomials than
-the kernels without bands (213 instead of 405 MB at T512).
-
 ## Architectures Utilities 
 
 In order to easily transfer our structures between CPU (e.g. for plotting and output) and GPU,
@@ -158,20 +130,6 @@ model = PrimitiveWetModel(spectral_grid)
 simulation = initialize!(model)
 run!(simulation, period = Day(10))
 ```
-
-With `ReactantDevice` the models use the `SpectralTransform` by default. On Reactant it doesn't use
-FFTs or scratch memory; both of its stages are matrix multiplies that XLA compiles together with
-the rest of the time step:
-
-- The Fourier transform is a truncated discrete Fourier transform. It computes only the orders that the
-  Legendre transform uses, as matrix multiplies batched over the latitude rings, in bands of rings of
-  similar length (see [Truncated discrete Fourier transform](@ref truncated_dft)). Its matrices need
-  memory that grows with the cube of the truncation: 44 MB at T256, 342 MB at T512 and 2.2 GB at T1024
-  in Float32 on the default grid, which limits the resolution that fits on a device. There are no FFTs
-  on Reactant: XLA can't put them into its CUDA graphs, which would split a compiled time step on GPUs
-  into many separately launched kernels, one FFT per latitude on a reduced grid.
-- The Legendre transform is a matrix multiply per direction too, batched over the spherical harmonic
-  order, in bands of consecutive orders.
 
 `run!` compiles the time loop with Reactant into programs that run many time steps at once
 (a traced loop, see `SpeedyWeather.time_steps!`), as calling a compiled function from Julia costs
