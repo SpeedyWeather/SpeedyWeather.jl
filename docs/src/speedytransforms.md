@@ -606,7 +606,7 @@ architectures (`SpeedyTransforms.LegendreBands`), only the way they are executed
 matrix multiplication is the batched one of the backend, called through `NNlib.batched_mul!`, with kernels
 around it that sort the coefficients into the bands and combine the results to the northern and southern
 rings. On Reactant the same matrices are used in array operations that XLA compiles, see
-[Bands of orders in the Legendre transform](@ref). 
+[Reactant Support](@ref).
 
 The matrices of the bands replace the Legendre polynomials (on GPUs two copies of them), so they need the
 same memory with one band and less with more. The operands and results of the matrix multiplications are

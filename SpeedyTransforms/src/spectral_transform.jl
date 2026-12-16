@@ -126,8 +126,7 @@ struct SpectralTransform{
     # product per band and direction in place of the FFTs of the rings, see `default_dft_bands` and
     # fourier_bands.jl: a `FourierBands` with the matrices per band and, for the kernels of the architectures
     # other than Reactant, their index tables and scratch memory (on Reactant its rotations). `nothing` with
-    # `dft_bands = 0`: then FFTs, and on Reactant `fourier_matrix_forward` and `fourier_matrix_inverse` (all
-    # rings padded to the longest).
+    # `dft_bands = 0`: then FFTs.
     dft_bands::DFTBandsType
 
     # LEGENDRE TRANSFORM IN BANDS OF ORDERS, one batched matrix product per band and direction, see
@@ -147,12 +146,12 @@ struct SpectralTransform{
     # ZONAL-MEAN SHIFT OF THE TRUNCATED DFT, see fourier_bands.jl and SpeedyTransformsReactantExt: the matrix
     # products accumulate the sum of a ring (its zonal mean, the order m = 0) in Float32 from many terms of one
     # sign, on Reactant with 10-30 times the rounding error of an FFT, enough to drift the zonal mean of a model
-    # (docs/dev/2026-12/2026-12-04-reactant-zonal-difference.md). With `true`, the default, the forward
-    # transform subtracts a per-ring shift from the grid points (a quarter of the sum of the first quad of the
+    # With `true`, the default, the forward
+    # transform subtracts a per-ring shift from the grid points (mean of the first quad of the
     # ring with the DFT in bands of rings, the first point of the ring with Reactant's DFT without bands), so
     # that the products only accumulate small residuals, and adds it back to m = 0 (nothing of it is stored
     # here: the kernels read the points again, the extension takes what it needs from the grid when it traces
-    # the transform). On Reactant 1 % of a time step, not measurable with the kernels; unused with FFTs.
+    # the transform); unused with FFTs.
     dft_shift::Bool
 end
 
