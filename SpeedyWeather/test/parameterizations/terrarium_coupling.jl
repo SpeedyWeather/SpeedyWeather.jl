@@ -81,6 +81,10 @@ end
     @test all(isfinite, sim.variables.grid.humidity)
     @test all(isfinite, sim.variables.grid.pressure)
 
+    # Terrarium's air temperature input is the surface air temperature (lowest level lowered to the surface), in °C
+    Tair_input = Terrarium.interior(sim.variables.prognostic.land.terrarium.state.inputs.air_temperature)[:, 1, 1]
+    @test Tair_input ≈ sim.variables.parameterizations.surface_air_temperature[SWTerrarium.land_mask(model.land)] .- 273.15f0
+
     # Spot-check the Terrarium state itself for NaNs in the soil column.
     state = sim.variables.prognostic.land.terrarium.state
     @test all(isfinite, Terrarium.interior(state.temperature))
@@ -191,6 +195,9 @@ end
     @test all(isfinite, sim.variables.prognostic.land.soil_temperature)
     @test all(isfinite, sim.variables.grid.temperature)
     @test all(isfinite, sim.variables.grid.pressure)
+
+    Tair_input = Terrarium.interior(sim.variables.prognostic.land.terrarium.state.inputs.air_temperature)[:, 1, 1]
+    @test Tair_input ≈ sim.variables.parameterizations.surface_air_temperature[SWTerrarium.land_mask(model.land)] .- 273.15f0
 
     state = sim.variables.prognostic.land.terrarium.state
     @test all(isfinite, Terrarium.interior(state.temperature))
