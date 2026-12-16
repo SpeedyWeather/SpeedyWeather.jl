@@ -494,7 +494,9 @@ function SpeedyWeather.timestep!(
     # choose step dimension depending on atmospheric time stepper
     # and read like parameterization via DummyParameterization
     l = SpeedyWeather.which_prognostic_step(vars.grid.temperature, model.time_stepping, SpeedyWeather.DummyParameterization())
-    Tair = RingGrids.field_view(vars.grid.temperature, :, nlayers, l)
+    # Air temperature (K) is the lowest-level temperature lowered to the surface along a dry adiabat
+    # (computed by `SurfaceCondition`), so that Tair - Tskin approximates a potential temperature difference
+    Tair = vars.parameterizations.surface_air_temperature
     humid = RingGrids.field_view(vars.grid.humidity, :, nlayers, l)
     pres = vars.parameterizations.surface_pressure
     wind = vars.parameterizations.surface_wind_speed
@@ -589,13 +591,12 @@ function SpeedyWeather.timestep!(
     NF = eltype(state)
     mask = land_mask(land)
 
-    # Only air temperature is needed; convert K -> °C
-    # choose step dimension depending on atmospheric time stepper
-    # and read like parameterization via DummyParameterization
-    l = SpeedyWeather.which_prognostic_step(vars.grid.temperature, model.time_stepping, SpeedyWeather.DummyParameterization())
-    Tair = vars.grid.temperature[mask, end, l]
+    # Only air temperature is needed; convert K -> °C.
+    # It is the lowest-level temperature lowered to the surface along a dry adiabat
+    # (computed by `SurfaceCondition`), so that Tair - Tskin approximates a potential temperature difference
+    Tair = vars.parameterizations.surface_air_temperature
     inputs = state.inputs
-    Terrarium.set!(inputs.air_temperature, Tair)
+    RingGrids.copy_unmasked!(inputs.air_temperature, Tair, land.mask_indices)
     interior(inputs.air_temperature) .-= NF(273.15)   # K -> °C, in place (see timestep!)
 
     # Same reasoning as in TerrariumLand.timestep!: free to construct, empty
