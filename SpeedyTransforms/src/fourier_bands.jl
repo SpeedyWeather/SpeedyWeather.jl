@@ -2,49 +2,9 @@
 # FOURIER TRANSFORM AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS (dft_bands > 0)
 #
 # Notation as in the documentation (docs/src/speedytransforms.md, "Truncated discrete Fourier transform") and
-# Gelbrecht et al. 2027: ring j at latitude φ_j has N_j points at the longitudes λ_i = λ_1 + 2π(i - 1)/N_j,
-# i = 1..N_j, with the values f(λ_i) (φ_j dropped). Only the orders m = 0..M_j of a ring are needed, those the
-# Legendre transform keeps (Legendre shortcut, `mmax_truncation`) up to the Nyquist frequency N_j/2 of the
-# ring, far fewer than an FFT returns on the long rings. The Fourier transform of a ring is then a truncated
-# discrete Fourier transform (DFT), a small dense matrix,
+# Gelbrecht et al. 2027. See those full explanations of the transform executed here. 
 #
-#   grid → spectral (`rfft`):   f̂_m(φ_j) = Σ_i f(λ_i) exp(-imλ_i)
-#   spectral → grid (`brfft`):  f(λ_i) = Σ_m c_m Re(g_m(φ_j) exp(imλ_i)),   c_m = 1 for m = 0 and m = N_j/2, 2 otherwise
-#
-# from the coefficients g_m(φ_j) of the inverse Legendre transform. Three properties of the rings make the
-# matrices small:
-#
-#  - East-west symmetry. The longitudes of a ring are symmetric about an axis λ̄_j: with λ' = λ - λ̄_j the
-#    points p and N_j + 1 - p of a ring are at λ̄_j ± λ'_p. The sum and the difference of the two points of a
-#    pair only need cosines and sines, respectively, so that a ring has two matrices (orders × N_j/2) instead
-#    of one of (2 orders × N_j): half the size. Needs an even number of points on every ring.
-#  - Four-point symmetry. A ring is also symmetric about the axis a quarter of the ring further: half a ring
-#    from the pair at λ̄_j ± λ' is the pair at λ̄_j ± (λ' + π), whose cosines and sines are those at λ' times
-#    (-1)^m. The four points of such a quad combine into two sums and two differences, one of each for the
-#    even (E) and for the odd (O) orders, so that a ring has four matrices (orders/2 × N_j/4): half the size
-#    again and half the arithmetic. Needs a multiple of four points on every ring (all grids of RingGrids
-#    have that).
-#  - Bands. A short ring near the poles has fewer points and fewer orders. The rings are grouped into B
-#    (`dft_bands`) bands of consecutive rings, each padded only to its own longest ring and highest order, one
-#    batched matrix product per band and direction (batched over the rings and the parts of the symmetry).
-#    If all rings of a band have the same number of points and of orders (all rings of a full grid) they
-#    have the same matrix. It is then stored once, with the rings as the columns of the operand of the one
-#    product of the band instead of as its batch with a copy of the matrix per ring (`shares_ring_matrices`,
-#    on all architectures but Reactant).
-#
-# With the axis of symmetry λ̄_j = λ_1 + π(N_j - 1)/N_j and λ'_p = π(2p - N_j - 1)/N_j, so that the points p
-# and N_j + 1 - p are at λ̄_j ± λ'_p, and the coefficients rotated to the axis, g̃_m = g_m(φ_j) exp(imλ̄_j):
-#
-#   grid → spectral:  f̂_m(φ_j) = exp(-imλ̄_j) (A_m - i B_m)
-#                     A_m = Σ_{p ≤ N_j/2} (f(λ_p) + f(λ_{N_j+1-p})) cos(mλ'_p)
-#                     B_m = Σ_{p ≤ N_j/2} (f(λ_p) - f(λ_{N_j+1-p})) sin(mλ'_p)
-#   spectral → grid:  f(λ_p) = C_p + S_p,   f(λ_{N_j+1-p}) = C_p - S_p
-#                     C_p = Σ_m c_m cos(mλ'_p) Re g̃_m,   S_p = -Σ_m c_m sin(mλ'_p) Im g̃_m
-#
-# The imaginary parts of the mean and of the Nyquist order don't enter, as in `brfft`: sin(mλ'_p) = 0 for
-# m = 0, cos(mλ'_p) = 0 and exp(imλ̄_j) = ±i for m = N_j/2.
-#
-# With the four-point symmetry the sums over the pairs p ≤ N_j/2 become sums over the quads q ≤ N_j/4, of the
+# With the four-point symmetry the sums over the quads q ≤ N_j/4, of the
 # points f₁ = f(λ_q) and f₂ = f(λ_{N_j+1-q}) at λ̄_j ± λ'_q and f₃ = f(λ_{N_j/2+q}) and f₄ = f(λ_{N_j/2+1-q})
 # at λ̄_j ± (λ'_q + π), with C = C^E + C^O and S = S^E + S^O split into the sums over the even and the odd
 # orders:
@@ -74,20 +34,9 @@
 #   spectral → grid:  X[quad, ring, part] = Σ_row W[row, quad, ring, part] Y[row, ring, part]
 #                     from Y = 𝐂^E Re g̃^E, 𝐂^O Re g̃^O, -𝐂^E Im g̃^E, -𝐂^O Im g̃^O to X = c^E, c^O, s^E, s^O
 #
-# ZONAL-MEAN SHIFT (`dft_shift` of the `SpectralTransform`, on by default). The products accumulate the order m = 0 of a ring,
-# its sum, in the number format of the transform, from many terms of one sign: with a rounding error that is
-# several times (on Reactant 10 to 30 times) that of an FFT, which adds in pairs. A constant taken off all
-# points of a ring only changes that order, by the constant times the number of points. With the shift the
-# transform from grid to spectral therefore takes a constant near its points off every ring, so that the
-# products only add small residuals, and adds it back to m = 0:
-#
-#   shift s of a ring:  the sum of the four points of its first quad
-#   before the product: s/4 off the four points of every quad of the ring; only u⁺ + v⁺, the sum for the
-#                       cosines of the even orders, changes with it
-#   after the product:  s times the sum of the row of m = 0 in the matrix, the number of quads of the ring
-#                       (`dft_shift_weight`), onto A_0
-#
-# The transform from spectral to grid and the matrices are the same with and without it.
+# Most code here is concerned with being able to arrange and assemble these equations, so precompute the Fourier
+# series and then define gather and scatter operations to exactly cast our data arrays into the form that they 
+# can be solved by such a batched matrix multiply.
 #
 # SHARED BY ALL ARCHITECTURES (the first part of this file): the bands (`ring_bands`), their matrices
 # (`fourier_band_matrices`), the rotations exp(-imλ̄_j) (`ring_rotation`) and the `FourierBands` that hold them.
@@ -194,7 +143,7 @@ struct FourierBands{MatricesType, WorkspaceType}
 end
 
 """$(TYPEDSIGNATURES)
-Matrices of the Fourier transform as truncated DFT in `dft_bands` bands of latitude rings with the four-point
+Matrices of the Fourier series for the truncated DFT in `dft_bands` bands of latitude rings with the four-point
 symmetry of the rings, for any architecture: the bands of [`ring_bands`](@ref) and per band the matrix W
 (row, quad, ring, part) of cos(mλ'_q) and sin(mλ'_q), flattened, zero where a ring doesn't have a quad of
 points or an order. The rows are the orders of a parity and the parts the cosines of the even and of the odd

@@ -22,48 +22,6 @@ import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!
 # =====================================================================================
 # SPECTRAL TRANSFORM WITH REACTANT
 #
-# XLA compiles the whole transform (or the whole time step), so instead of many small operations
-# (FFTW/cuFFT plans per ring and layer batch, Legendre loops or kernels with data-dependent loop
-# bounds) the transform is written as few large array operations, a bit similar to the CUDA/HIP
-# graphs. Fourier and Legendre transform are one traced function that passes their intermediate as a
-# value (XLA allocates it and chooses its layout) instead of through scratch memory, and real throughout
-# (real and imaginary parts as a dimension of their own) until the packed spectral coefficients:
-#
-#   grid → spectral: Fourier → (ring, order, real/imaginary, north/south, K) → Legendre → coefficients
-#   spectral → grid: coefficients → Legendre → (order, ring, real/imaginary, north/south, K) → Fourier
-#
-# (the two layouts differ as `dot_general` puts the batch dimension of its result first).
-#
-#  - Fourier: a truncated DFT, batched matrix multiplies (only the orders m = 0..mmax-1 of a ring are
-#    needed, far fewer than an FFT returns). No FFTs: on a reduced grid they would be one per latitude,
-#    which XLA can't record into its CUDA graphs and compiles for a long time at high resolution. Forward
-#    the orders m = 0..mmax-1 of every ring times the ring's solid angle ΔΩ_j (with the quadrature weight),
-#    ΔΩ_j f̂_m(φ_j), and rotated back by its longitude offset, inverse rotated by the longitude offset first,
-#    two ways (`dft_bands` of the `SpectralTransform`) with the same interface:
-#    - in bands of rings with the four-point symmetry of the rings (`dft_bands > 0`, the default), see
-#      "FOURIER AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS"; the bands and their matrices are those of the
-#      other architectures (SpeedyTransforms/src/fourier_bands.jl), as for the Legendre transform;
-#    - one per direction over all rings zero-padded to the longest (`dft_bands = 0`, for grids without a
-#      multiple of four longitudes on every ring), see "FOURIER AS TRUNCATED DFT".
-#    With `dft_shift` of the `SpectralTransform` both subtract a per-ring shift from the grid points before
-#    the product and add it back to the zonal mean (m = 0): the product accumulates the ring sums sequentially
-#    in Float32, with 10-30 times the rounding error of an FFT's pairwise butterflies, which drifts the zonal
-#    mean of a model; shifted, it only accumulates small residuals, and any per-ring shift cancels exactly.
-#    Which value is subtracted from the
-#    points of a ring depends on the layout. In bands of rings (`dft_bands > 0`) it is the mean of the four
-#    points of the ring's first quad: the same value that the kernels on the CPU and on GPUs subtract, see
-#    "ZONAL-MEAN SHIFT" in src/fourier_bands.jl. Without bands (`dft_bands = 0`) it is the ring's first point.
-#  - Legendre: `dot_general`s batched over the parity (l - m even or odd, which gives the north-south
-#    symmetry g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j)) and the order m, two ways (`legendre_bands` of the
-#    `SpectralTransform`):
-#    - in bands of orders (`legendre_bands > 0`, the default), one per band and direction, see "LEGENDRE
-#      IN BANDS OF ORDERS";
-#    - one per direction (`legendre_bands = 0`): the coefficients of order m (degrees l = m..lmax,
-#      packed lower-triangular) are shifted to start at the first row and zero-padded into a dense
-#      (parity, order, degree) array, the layout of the forward transform's `dot_general` result; the
-#      polynomials are precomputed in the same layout with the Legendre shortcut applied as zeros, see
-#      `dense_indices` and `dense_legendre_polynomials`.
-#
 # The notation in the comments follows the documentation (docs/src/speedytransforms.md) and Gelbrecht et al.
 # 2027: rings j at the latitudes φ_j with N_j points at the longitudes λ_i, orders m and degrees l (0-based in
 # formulas, `mmax` and `lmax` of the code are 1-based), coefficients f_lm, Fourier coefficients f̂_m(φ_j) of
@@ -78,7 +36,7 @@ import SpeedyTransforms: KernelOP, _divergence!, _UV_from_vor!, _UV_from_vordiv!
 # constant, XLA transposes them once before the loop and only the second copy in memory remains as cost.
 # The matrices of the bands have their batch dimensions last, those of the dense Legendre layout first.
 # 
-# See also Gelbrecht et al 2027 for a manuscript on the transforms.
+# Most functions here extend those of the common computation in the main SpeedyTransforms code. 
 # =====================================================================================
 
 const ReactantSpectralTransform = SpectralTransform{NF, <:ReactantDevice} where {NF}
@@ -282,25 +240,6 @@ end
 
 # =====================================================================================
 # LEGENDRE IN BANDS OF ORDERS (legendre_bands > 0)
-#
-# The dense layout above pads every order to all degrees and all rings. In `legendre_bands` bands of
-# consecutive orders, each with only the degrees l >= its lowest order and the rings that have its lowest
-# order, the transform is one batched matrix multiply per band and direction, see the comment at the top of
-# `src/legendre_bands.jl`. The bands, their matrices P (ring, degree, order, parity), the matrices
-# (P_m^±)_jl = P_lm(sin φ_j) of their orders side by side, and the index maps (`S.legendre_bands`,
-# `band_indices`) are built there for all architectures; here they are used in traced array operations:
-#
-#   spectral → grid: G_m^± = P_m^± F_m^±, P * coefficients (degree, order, parity, real/imaginary, K), summed
-#                    over the degrees
-#   grid → spectral: F_m^± = (P_m^±)ᵀ F̂_m^±, P * rings (ring, order, parity, real/imaginary, K), summed over the
-#                    rings
-#
-# (a copy with ring and degree swapped for the second is 5 % faster in that product, not worth the memory).
-# The batch dimensions of the matrices (order, parity) are their last, see LAYOUT OF THE MATRICES in the
-# comment at the top. One band is the dense layout with the batch dimensions last. Every band more is three
-# kernels more per time step of a model, which costs more than its smaller matrices save at low resolution,
-# see `default_legendre_bands`. See also SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
-# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
@@ -380,21 +319,6 @@ end
 
 # =====================================================================================
 # FOURIER AS TRUNCATED DFT (dft_bands = 0)
-#
-# Only the first mmax of a ring's nlon/2 + 1 Fourier frequencies are used, so the Fourier transform of a
-# ring is a truncated DFT, a small dense matrix. With all rings zero-padded to the longest one, the
-# Fourier transform of all rings is one matrix multiply per direction, batched over the latitude rings,
-# which XLA keeps in its CUDA graph. The quadrature weights and the longitude offsets are folded into the
-# matrices:
-#
-#   grid → spectral: gather the rings (nlon_max, nlat_half, north/south, K) → DFT → (ring, order,
-#       real/imaginary, north/south, K)
-#   spectral → grid: (order, ring, real/imaginary, north/south, K) → inverse DFT → (ring, longitude,
-#       north/south, K) → gather the grid points
-#
-# The index tables of the gathers are Julia arrays, constants in the traced program. See also
-#  SpeedyTransforms documentation + Gelbrecht et al, 2027 preprint for 
-# antoher explanation of the banded transforms.
 # =====================================================================================
 
 """$(TYPEDSIGNATURES)
@@ -525,30 +449,6 @@ end
 
 # =====================================================================================
 # FOURIER AS TRUNCATED DFT IN BANDS OF LATITUDE RINGS WITH THE FOUR-POINT SYMMETRY (dft_bands > 0)
-#
-# The truncated DFT above pads all rings to the longest and all rings to all orders. The symmetry of the
-# rings and bands of consecutive rings make its matrices many times smaller, see the comment at the top of
-# SpeedyTransforms/src/fourier_bands.jl, which also builds the bands and their matrices W (order of a parity,
-# quad, ring, part), the transposed D_j^{±,E/O}, for all architectures (`S.dft_bands`). Both directions use the
-# same matrix, summed over its quads in one and over its rows in the other (see `fourier_bands_workspace` for
-# the copy with the two swapped that this replaced). With the four points f₁ = f(λ_q) and f₂ = f(λ_{N_j+1-q})
-# at λ̄_j ± λ'_q and f₃ = f(λ_{N_j/2+q}) and f₄ = f(λ_{N_j/2+1-q}) at λ̄_j ± (λ'_q + π) of a quad:
-#
-#   grid → spectral:  ΔΩ_j f̂_m(φ_j) = ΔΩ_j exp(-imλ̄_j) (A_m - i B_m)
-#                     A_m = Σ_q ((f₁ + f₂) + (-1)^m (f₃ + f₄)) cos(mλ'_q)
-#                     B_m = Σ_q ((f₁ - f₂) + (-1)^m (f₃ - f₄)) sin(mλ'_q)
-#   spectral → grid:  f₁, f₂ = (C^E + C^O) ± (S^E + S^O),  f₃, f₄ = (C^E - C^O) ± (S^E - S^O),  with g̃_m = exp(imλ̄_j) g_m(φ_j),
-#                     C^E, C^O = Σ_m c_m cos(mλ'_q) Re g̃_m,  S^E, S^O = -Σ_m c_m sin(mλ'_q) Im g̃_m over the even, the odd m
-#
-# one batched matrix multiply per band and direction (batched over the rings and the four parts of the
-# symmetry, the last dimensions of the matrices, see LAYOUT OF THE MATRICES in the comment at the top). Here
-# λ̄_j = λ_1 + π(N_j - 1)/N_j is the axis of symmetry of a ring from the prime meridian, so that exp(∓imλ̄_j)
-# also is the rotation by the longitude offset λ_1 of the ring; with the solid angle ΔΩ_j of the ring (with
-# the quadrature weight) and the factor c_m of the other half of the spectrum (2, but 1 for the mean and the
-# Nyquist order) it is elementwise, tables on the host (`fourier_bands_workspace`).
-#
-# With the default precision of TF32 the products are limited by reading the matrices and the bands save
-# memory more than time, in full precision they also save time.
 # =====================================================================================
 
 # arrays of the same size stacked along a new dimension `dims`, e.g. the four parts of the symmetry

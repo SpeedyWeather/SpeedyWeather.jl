@@ -2,20 +2,7 @@
 # LEGENDRE TRANSFORM IN BANDS OF ORDERS (legendre_bands > 0)
 #
 # Notation as in the documentation (docs/src/speedytransforms.md, "Legendre transform in bands of orders") and
-# Gelbrecht et al. 2027, with 0-based degrees l and orders m: for the northern rings j = 1..N_lat/2 at the
-# latitudes φ_j, the spherical harmonic coefficients f_lm, the Legendre polynomials P_lm(sin φ_j), the Fourier
-# coefficients f̂_m(±φ_j) of the rings and their solid angles ΔΩ_j = 2π w_j / N_j, the Legendre transform is,
-# split into the even and odd l - m by the north-south symmetry P_lm(sin(-φ)) = (-1)^(l-m) P_lm(sin φ),
-#
-#   spectral → grid:  g_m(±φ_j) = e_m(φ_j) ± o_m(φ_j),   e_m, o_m = Σ_{l ≥ m, l - m even, odd} f_lm P_lm(sin φ_j)
-#   grid → spectral:  f_lm = Σ_j ΔΩ_j P_lm(sin φ_j) [f̂_m(φ_j) + (-1)^(l-m) f̂_m(-φ_j)]
-#
-# For one order m and parity of l - m, even (+) or odd (-), both directions are a product with the matrix
-# (P_m^±)_jl = P_lm(sin φ_j) of the polynomials, the same for all columns (the real and imaginary parts of
-# all layers):
-#
-#   spectral → grid:  G_m^± = P_m^± F_m^±          with f_lm in F_m^±, e_m(φ_j) in G_m^+ and o_m(φ_j) in G_m^-
-#   grid → spectral:  F_m^± = (P_m^±)ᵀ F̂_m^±       with ΔΩ_j (f̂_m(φ_j) ± f̂_m(-φ_j)) in F̂_m^±
+# Gelbrecht et al. 2027. For a full explanation of the banded transform see both.
 #
 # An order m only has the degrees l >= m, and a ring only has the orders up to its Legendre shortcut M_j
 # (`mmax_truncation`; on reduced grids the rings near the poles only resolve the lowest orders). The orders
@@ -30,6 +17,10 @@
 #   grid → spectral:  X[degree, order, parity] = Σ_ring   P[ring, degree, order, parity] Y[ring, order, parity]
 #
 # for every column. A matrix product reads the polynomials once for all columns.
+#
+# The matrix multiply itself is obviously easy, most code here prepares this multiply by arranging the precomputed
+# P matrices and by constructing the operators to gather and scatter the input and output in exactly the form we 
+# need them to effeciently solve the equation above. 
 #
 # SHARED BY ALL (GPU-like) ARCHITECTURES (the first part of this file): the bands (`order_bands`), their matrices
 # (`legendre_band_matrices`) and the index maps between the packed lower-triangular coefficients and the
