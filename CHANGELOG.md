@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `SubcycledVerticalAdvection(spectral_grid; scheme, courant_target, substeps)`: per-column subcycled SSP-RK3 vertical advection (default WENO5 stages), Courant-adaptive or with a fixed number of substeps, stable for vertical Courant numbers > 1 with many layers [#1436](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1436)
+- `DiagnosticClouds(humidity_smoothing = HumiditySmoothing(spectral_grid, thickness = 1/8))` averages relative humidity over a fixed σ window before taking its free-tropospheric maximum, so that cloud cover does not increase with the number of layers (default `NoHumiditySmoothing()`, unchanged) [#1435](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1435)
 
 ## v0.26
 
