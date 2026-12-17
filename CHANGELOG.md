@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `DiagnosticClouds(humidity_smoothing = HumiditySmoothing(spectral_grid, thickness = 1/8))` averages relative humidity over a fixed σ window before taking its free-tropospheric maximum, so that cloud cover does not increase with the number of layers (default `NoHumiditySmoothing()`, unchanged) [#1435](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1435)
+
 ## v0.26
 
 - Spectral gradients (`curl!`, `divergence!`, `UV_from_vor!`, `UV_from_vordiv!`, `∇!`) on Reactant as array operations: the neighbours lm ± 1 are the coefficients shifted by one with a zero row, instead of kernels whose wrapped-around neighbour indices were raised to element-wise gathers, slow on GPUs [#1450](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1450) [#1479](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1479)
