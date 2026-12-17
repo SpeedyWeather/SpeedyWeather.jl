@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `set!(model, orography=...)` now smooths by default (keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`) [#PRNUM](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/PRNUM)
+- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `set!(model, orography=...)` now smooths by default (keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`) [#1487](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1487)
 
 ## v0.26
 
