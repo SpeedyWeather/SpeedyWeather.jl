@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `set!(model, orography=...)` now smooths by default (keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`) [#PRNUM](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/PRNUM)
+
 ## v0.26
 
 - Spectral gradients (`curl!`, `divergence!`, `UV_from_vor!`, `UV_from_vordiv!`, `∇!`) on Reactant as array operations: the neighbours lm ± 1 are the coefficients shifted by one with a zero row, instead of kernels whose wrapped-around neighbour indices were raised to element-wise gathers, slow on GPUs [#1450](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1450) [#1479](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1479)

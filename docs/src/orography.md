@@ -40,8 +40,7 @@ which are
 - For `EarthOrography` a high-resolution orography is loaded and interpolated to the resolution as defined by `spectral_grid`.
 
 all orographies need to be created with `spectral_grid::SpectralGrid` as the first argument,
-so that the respective fields for `surface_geopotential`, i.e. ``\Phi_s`` and `orography`, i.e. ``H_b``
-can be allocated in the right size and number format, following the general pattern for
+so that the field `orography`, i.e. ``H_b`` in grid-point space, can be allocated in the right size and number format, following the general pattern for
 [Creating model components](@ref create_model_components).
 
 ## Earth's orography
@@ -106,9 +105,9 @@ You can use smoothing as above.
 ## Changing orography manually
 
 You can also change orography manually, that means by mutating the elements
-in either `orography.orography` (to set it for the shallow-water model)
-or `orography.surface_geopotential` (for the primitive equations, but this is in
-spectral space, advanced!). This should be done _after_ the orography has been
+in `orography.orography` (in grid-point space, used by all models;
+the surface geopotential ``\Phi_s = gH_b`` is computed from it in grid-point space).
+This should be done _after_ the orography has been
 initialised which will overwrite these arrays (again).
 You can just initialize orography with `initialize!(orography, model)`
 but that also automatically happens in `simulation = initialize!(model)`.
@@ -133,10 +132,19 @@ But note that while `model.orography` is still of type `EarthOrography`
 we have now muted the arrays within - so do not be confused that it is
 not the Earth's orography anymore.
 
-The `set!` function automatically propagates the grid array in
-`orography.orography` to spectral space in `orography.surface_geopotential`
-to synchronize those two arrays that are supposed to hold essentially
-the same information just one in grid the other in spectral space.
+The `set!` function smooths the orography by default, in the same way as
+`EarthOrography` is smoothed in spectral space (see above), using the
+smoothing parameters of `model.orography` (or defaults if it does not have any).
+These can be changed per call with the keywords `smoothing_power`, `smoothing_strength`,
+`smoothing_fraction`, and smoothing switched off with `smoothing=false`
+to set the orography exactly as given, e.g.
+
+```@example orography
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=false)                 # no smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing_fraction=0.2)          # smooth more
+nothing # hide
+```
+
 `set!` also allows for the `add` keyword, making it possible to
 add (or remove) mountains, e.g. imagine Hawaii would suddenly increase
 massively in size, covering a 5˚x5˚ area with a 4000m "peak"
@@ -155,73 +163,9 @@ nothing # hide
 ```
 ![Orography with super Hawaii](orography_hawaii.png)
 
-If you don't use `set!`, you want to reflect any changes to `orography.orography`
-in the surface geopotential `orography.surface_geopotential`
-(which is used in the primitive equations) manually by
-
-```@example orography
-transform!(orography.surface_geopotential, orography.orography, model.spectral_transform)
-orography.surface_geopotential .*= model.planet.gravity
-SpeedyTransforms.spectral_truncation!(orography.surface_geopotential)
-nothing # hide
-```
-
-In the first line, the surface geopotential is still missing the gravity,
-which is multiplied in the second line. The `spectral_truncation!`
-(`export`ed only when `using SpeedyTransforms`)
-removes the ``l_{max}+1`` degree of the spherical harmonics
-as illustrated in the spectral representation or the surface geopotential
-here. This is because scalar fields do not use that last degree,
-see [One more degree for spectral fields](@ref).
-
-## Spherical distance
-
-In the example above we have defined the "Super Hawaii orography" as
-
-```julia
-orography=(λ,φ) -> H*exp((-(λ-λ₀)^2 - (φ-φ₀)^2)/2σ^2)
-```
-
-note however, that this approximates the distance on the sphere with
-Cartesian coordinates which is here not too bad as we are not too far north
-(where longitudinal distances would become considerably shorter) and also as
-we are far away from the prime meridian. If ``\lambda_0 = 0`` in the example
-above then calculating ``\lambda - \lambda_0`` for ``\lambda = 359˚E``
-yields a really far distance even though ``\lambda`` is actually relatively close to
-the prime meridian. To avoid this problem, SpeedyWeather (actually RingGrids)
-defines a function called `spherical_distance` (inputs in degrees, output in meters) to actually
-calculate the [great-circle distance](https://en.wikipedia.org/wiki/Great-circle_distance)
-or spherical distance. Compare
-
-```@example orography
-λ₀ = 0         # move "Super Hawaii" mountain onto the prime meridian
-set!(model, orography=(λ,φ) -> H*exp((-(λ-λ₀)^2 - (φ-φ₀)^2)/2σ^2))
-heatmap(model.orography.orography, title="Mountain [m] on prime meridian, cartesian coordinates")
-save("mountain_cartesian.png", ans) # hide
-nothing # hide
-```
-![Mountain in cartesian coordinates](mountain_cartesian.png)
-
-which clearly shows that the mountain is only on the Eastern hemisphere
--- probably not what you wanted. Note also that because we did not provide
-`add=true` the orography we set through `set!` overwrites the previous
-orography (`add=false` is the default). Rewrite this as
-
-```@example orography
-λ₀ = 0         # move "Super Hawaii" mountain onto the prime meridian
-set!(model, orography=(λ,φ) -> H*exp(-spherical_distance((λ,φ), (λ₀,φ₀), radius=360/2π)^2/2σ^2))
-heatmap(model.orography.orography, title="Mountain [m] on prime meridian, spherical distance")
-save("mountain_spherical.png", ans) # hide
-nothing # hide
-```
-![Mountain in spherical coordinates](mountain_spherical.png)
-
-And the mountain also shows up on the western hemisphere! Note that we could have defined
-the width ``\sigma`` of the mountain in meters, or we keep using degrees as before
-but then use `radius = 360/2π` to convert radians into degrees. If you set `radius=1`
-then radians are returned and so we could have defined ``\sigma`` in terms of radians too.
-
-## Defining a new orography type
+If you don't use `set!`, the orography is used as is, without smoothing.
+You can smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
+which takes the same smoothing keywords as `set!`.
 
 You can also define a new orography like we defined `ZonalRidge` or `EarthOrography`.
 The following explains what's necessary for this, following the same modular logic
@@ -230,23 +174,20 @@ a very similar pattern). The new `MyOrography` has to be defined as
 (`mutable` or not, but always with `@kwdef`)
 
 ```@example orography
-@kwdef struct MyOrography{NF, GridVariable2D, SpectralVariable2D} <: SpeedyWeather.AbstractOrography
+@kwdef struct MyOrography{NF, GridVariable2D} <: SpeedyWeather.AbstractOrography
     # optional, any parameters as fields here, e.g.
     constant_height::NF = 100
     # add some other parameters with default values
 
-    # mandatory, every <:AbstractOrography needs those (same name, same type)
+    # mandatory, every <:AbstractOrography needs this (same name, same type)
     orography::GridVariable2D           # in grid-point space [m]
-    surface_geopotential::SpectralVariable2D     # in spectral space *gravity [m^2/s^2]
 end
 
 # constructor
 function MyOrography(spectral_grid::SpectralGrid; kwargs...)
-    (; NF, GridVariable2D, SpectralVariable2D, nlat_half, truncation) = spectral_grid
-    orography   = zeros(GridVariable2D, nlat_half)
-    surface_geopotential = zeros(SpectralVariable2D, truncation+1, truncation)
-    return MyOrography{NF, GridVariable2D, SpectralVariable2D}(;
-        orography, surface_geopotential, kwargs...)
+    (; NF, GridVariable2D, grid) = spectral_grid
+    orography = zeros(GridVariable2D, grid)
+    return MyOrography{NF, GridVariable2D}(; orography, kwargs...)
 end
 ```
 
@@ -266,19 +207,13 @@ function SpeedyWeather.initialize!(
     orog::MyOrography,         # first argument as to be ::MyOrography, i.e. your new type
     model::AbstractModel,      # second argument, use anything from model read-only
 )
-    (; orography, surface_geopotential) = orog   # unpack
+    (; orography) = orog   # unpack
 
     # maybe use lat, lon coordinates (in degree or radians)
     (; latds, londs, lats, lons) = model.geometry
 
     # change here the orography grid [m], e.g.
-    orography .= orography.constant_height
-
-    # then also calculate the surface geopotential for primitive equations
-    # given orography we just set
-    transform!(surface_geopotential, orography, model.spectral_transform)
-    surface_geopotential .*= model.planet.gravity
-    SpeedyTransforms.spectral_truncation!(surface_geopotential)
+    orography .= orog.constant_height
     return nothing
 end
 ```

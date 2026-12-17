@@ -6,6 +6,43 @@
         initialize!(model.orography, model)
 
         @test any(model.orography.orography .!= 0)
-        @test any(model.orography.surface_geopotential .!= 0)
+        @test !hasfield(typeof(model.orography), :surface_geopotential)
     end
+end
+
+@testset "Orography smoothing" begin
+    spectral_grid = SpectralGrid(truncation = 31, nlayers = 1)
+
+    # EarthOrography smoothed by default, unsmoothed differs
+    model = ShallowWaterModel(spectral_grid)
+    initialize!(model.orography, model)
+    smoothed = copy(model.orography.orography)
+    model_raw = ShallowWaterModel(spectral_grid; orography = EarthOrography(spectral_grid, smoothing = false))
+    initialize!(model_raw.orography, model_raw)
+    @test smoothed != model_raw.orography.orography
+
+    # set! smooths by default, also for orographies without smoothing parameters
+    plateau(λ, φ) = (φ > 75 && λ < 60) ? 4000 : 0
+    for orography in (EarthOrography(spectral_grid), ManualOrography(spectral_grid))
+        model = ShallowWaterModel(spectral_grid; orography)
+        set!(model, orography = plateau)
+        h = model.orography.orography
+        @test maximum(h) != 4000            # smoothed, no longer the field as given
+        @test any(h .< 0)                   # Gibbs ripples from the spectral round trip
+
+        # switch smoothing off: field as given
+        set!(model, orography = plateau, smoothing = false)
+        @test maximum(h) == 4000
+        @test minimum(h) == 0
+
+        # stronger smoothing dampens more
+        set!(model, orography = plateau)
+        default_max = maximum(h)
+        set!(model, orography = plateau, smoothing_fraction = 0.5, smoothing_strength = 0.01)
+        @test maximum(h) < default_max
+    end
+
+    # parameters
+    @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing_power = 2)).smoothing_power == 2
+    @test SpeedyWeather.smoothing_parameters(ManualOrography(spectral_grid)) == SpeedyWeather.DEFAULT_OROGRAPHY_SMOOTHING
 end
