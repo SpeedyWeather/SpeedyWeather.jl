@@ -167,6 +167,55 @@ If you don't use `set!`, the orography is used as is, without smoothing.
 You can smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
 which takes the same smoothing keywords as `set!`.
 
+## Spherical distance
+
+In the example above we have defined the "Super Hawaii orography" as
+
+```julia
+orography=(λ,φ) -> H*exp((-(λ-λ₀)^2 - (φ-φ₀)^2)/2σ^2)
+```
+
+note however, that this approximates the distance on the sphere with
+Cartesian coordinates which is here not too bad as we are not too far north
+(where longitudinal distances would become considerably shorter) and also as
+we are far away from the prime meridian. If ``\lambda_0 = 0`` in the example
+above then calculating ``\lambda - \lambda_0`` for ``\lambda = 359˚E``
+yields a really far distance even though ``\lambda`` is actually relatively close to
+the prime meridian. To avoid this problem, SpeedyWeather (actually RingGrids)
+defines a function called `spherical_distance` (inputs in degrees, output in meters) to actually
+calculate the [great-circle distance](https://en.wikipedia.org/wiki/Great-circle_distance)
+or spherical distance. Compare
+
+```@example orography
+λ₀ = 0         # move "Super Hawaii" mountain onto the prime meridian
+set!(model, orography=(λ,φ) -> H*exp((-(λ-λ₀)^2 - (φ-φ₀)^2)/2σ^2))
+heatmap(model.orography.orography, title="Mountain [m] on prime meridian, cartesian coordinates")
+save("mountain_cartesian.png", ans) # hide
+nothing # hide
+```
+![Mountain in cartesian coordinates](mountain_cartesian.png)
+
+which clearly shows that the mountain is only on the Eastern hemisphere
+-- probably not what you wanted. Note also that because we did not provide
+`add=true` the orography we set through `set!` overwrites the previous
+orography (`add=false` is the default). Rewrite this as
+
+```@example orography
+λ₀ = 0         # move "Super Hawaii" mountain onto the prime meridian
+set!(model, orography=(λ,φ) -> H*exp(-spherical_distance((λ,φ), (λ₀,φ₀), radius=360/2π)^2/2σ^2))
+heatmap(model.orography.orography, title="Mountain [m] on prime meridian, spherical distance")
+save("mountain_spherical.png", ans) # hide
+nothing # hide
+```
+![Mountain in spherical coordinates](mountain_spherical.png)
+
+And the mountain also shows up on the western hemisphere! Note that we could have defined
+the width ``\sigma`` of the mountain in meters, or we keep using degrees as before
+but then use `radius = 360/2π` to convert radians into degrees. If you set `radius=1`
+then radians are returned and so we could have defined ``\sigma`` in terms of radians too.
+
+## Defining a new orography type
+
 You can also define a new orography like we defined `ZonalRidge` or `EarthOrography`.
 The following explains what's necessary for this, following the same modular logic
 as outlined in [Extending SpeedyWeather](@ref) (a [Custom land-sea mask](@ref) follows
