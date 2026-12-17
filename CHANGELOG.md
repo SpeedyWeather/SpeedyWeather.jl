@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `set!(model, orography=...)` now smooths by default (keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`) [#1487](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1487)
+- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `EarthOrography` averaged onto grid cells instead of interpolated, spectral smoothing off by default (optional via `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`, also in `set!`) [#1487](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1487)
 
 ## v0.26
 

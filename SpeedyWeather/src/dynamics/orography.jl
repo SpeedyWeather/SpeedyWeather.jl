@@ -11,8 +11,9 @@ function (O::Type{<:AbstractOrography})(spectral_grid::SpectralGrid; kwargs...)
 end
 
 # default smoothing parameters, used by set! for orographies that don't define their own
+# smoothing off by default: orography is only used in grid space (since #1381)
 const DEFAULT_OROGRAPHY_SMOOTHING = (
-    smoothing = true,
+    smoothing = false,
     smoothing_power = 1.0,
     smoothing_strength = 0.1,
     smoothing_fraction = 0.05,
@@ -21,7 +22,7 @@ const DEFAULT_OROGRAPHY_SMOOTHING = (
 """$(TYPEDSIGNATURES)
 Smoothing parameters of orography `orog` as NamedTuple with fields `smoothing`, `smoothing_power`,
 `smoothing_strength`, `smoothing_fraction`. Returns the fields of `orog` if it has them,
-otherwise the defaults (smoothing on)."""
+otherwise the defaults (smoothing off)."""
 smoothing_parameters(orog::AbstractOrography) = NamedTuple{keys(DEFAULT_OROGRAPHY_SMOOTHING)}(
     hasfield(typeof(orog), k) ? getfield(orog, k) : v for (k, v) in pairs(DEFAULT_OROGRAPHY_SMOOTHING)
 )
@@ -87,9 +88,9 @@ initialize!(orog::ManualOrography, model::AbstractModel) = nothing
 
 """$(TYPEDSIGNATURES)
 Set the orography `orography.orography` [m] to `v` (function, scalar, grid, ...) or add to it with
-`add = true`. The resulting orography is then smoothed by default, with the smoothing parameters
-of `orography` (see `smoothing_parameters`), which can be overwritten with the keywords
-`smoothing` (`false` to switch off), `smoothing_power`, `smoothing_strength`, `smoothing_fraction`,
+`add = true`. The resulting orography can then be smoothed in spectral space with the smoothing parameters
+of `orography` (see `smoothing_parameters`, off by default), which can be overwritten with the keywords
+`smoothing` (`true` to switch on), `smoothing_power`, `smoothing_strength`, `smoothing_fraction`,
 see `smooth_orography!`."""
 function set!(
         orography::AbstractOrography,
@@ -176,7 +177,8 @@ end
 
 export EarthOrography
 
-"""Earth's orography read from file, with smoothing.
+"""Earth's orography read from file, averaged onto the grid cells of the model grid,
+with optional spectral smoothing (off by default).
 $(TYPEDFIELDS)"""
 @kwdef struct EarthOrography{NF, GridVariable2D} <: AbstractOrography
     "[OPTION] filename of orography"
@@ -200,8 +202,8 @@ $(TYPEDFIELDS)"""
     "[OPTION] scale orography by a factor"
     scale::NF = 1.0
 
-    "[OPTION] smooth the orography field?"
-    smoothing::Bool = true
+    "[OPTION] smooth the orography field in spectral space?"
+    smoothing::Bool = false
 
     "[OPTION] power of Laplacian for smoothing"
     smoothing_power::NF = 1.0
@@ -234,7 +236,8 @@ end
 """
 $(TYPEDSIGNATURES)
 Initialize the array `orography` in `orog` by reading the
-orography field from file, interpolating, scaling and smoothing it.
+orography field from file, averaging it onto the model's grid cells, scaling and
+optionally smoothing it.
 """
 function initialize!(
         orog::EarthOrography,
@@ -254,16 +257,14 @@ function initialize!(
         version = orog.version
     )
 
-    # interpolate in the model's precision, not in that of the file (Float32): otherwise the interpolated
-    # orography depends at the level of Float32 rounding on how the interpolation is compiled (e.g. fused
-    # multiply-adds when raised with Reactant), and differs between architectures also in Float64 models
+    # average all high-resolution grid points within each grid cell of the model grid
+    # (instead of interpolating which subsamples and can hit or miss individual peaks)
+    # in the model's precision, on CPU then moved to the model's architecture
     NF = eltype(orography)
-    orography_highres = on_architecture(S.architecture, Field(convert.(NF, field.data), field.grid))
-    synchronize(S.architecture)
-
-    # Interpolate/coarsen to desired resolution, jitted as one compiled function on Reactant
-    interp = RingGrids.interpolator(orography, orography_highres)
-    @maybe_jit S.architecture interpolate!(orography, orography_highres, interp)
+    orography_highres = Field(convert.(NF, field.data), field.grid)
+    orography_cpu = on_architecture(CPU(), orography)
+    RingGrids.grid_cell_average!(orography_cpu, orography_highres)
+    orography .= on_architecture(architecture(orography), orography_cpu)
     orography .*= scale                     # scale orography (default 1)
     smooth_orography!(orography, S; smoothing_parameters(orog)...)
     return nothing

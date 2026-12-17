@@ -1,6 +1,6 @@
-# Orography in grid space only, smoothed by default also with `set!`
+# Orography in grid space only, grid-cell averaged, no smoothing by default
 
-> Status: **completed**. `surface_geopotential` removed from all orographies, `set!` smooths orography by default.
+> Status: **completed**. `surface_geopotential` removed from all orographies, `EarthOrography` grid-cell averaged, spectral smoothing off by default (also in `set!`).
 
 Date of initial draft: 2026-12-17
 
@@ -14,6 +14,14 @@ Base revision: a75c5d9308cf89277d8ca99d4813c13cb9acc7ac
 > or alter it's parameters
 
 ## Revision log
+
+> Can you amend this PR to use a grid-cell averaged orography only, no spectral smoothing, also not via set! ?
+
+- After comparing orographies at T32/T64/T128 (posted on the PR): interpolation subsamples and
+  hits or misses individual peaks; any spectral treatment of the steep coastlines rings
+  (−300 to −480 m without smoothing). `EarthOrography` now uses `RingGrids.grid_cell_average!`
+  instead of interpolation, and spectral smoothing is off by default (`EarthOrography`, `set!`),
+  still available via `smoothing = true`.
 
 - `NoOrography`/`ManualOrography` have a single field after the removal, which makes the generic
   `AbstractOrography(spectral_grid)` constructor ambiguous with the `@kwdef` positional one:
@@ -43,9 +51,11 @@ Bernoulli potential before the transform). The inconsistency is therefore resolv
   smoothing_strength, smoothing_fraction)` holding exactly the previous `EarthOrography` smoothing
   (spectral round trip + `spectral_smoothing!`); `EarthOrography.initialize!` calls it.
 - New `smoothing_parameters(orog)`: the orography's own smoothing fields if present, otherwise
-  `DEFAULT_OROGRAPHY_SMOOTHING` (the `EarthOrography` defaults, smoothing on).
-- `set!(orography, ...)` and `set!(model; orography, ...)` smooth by default with those parameters;
-  overridable per call via `smoothing = false` or the other three keywords.
+  `DEFAULT_OROGRAPHY_SMOOTHING` (the `EarthOrography` defaults, smoothing off).
+- `EarthOrography` averages the high-resolution orography onto the model's grid cells
+  (`RingGrids.grid_cell_average!`, on CPU then moved to the architecture, like the land-sea mask).
+- Spectral smoothing off by default for `EarthOrography` and `set!`; switched on with
+  `smoothing = true`, parameters overridable per call with the other three keywords.
 - `ZonalRidge` (analytic, smooth) is not smoothed at `initialize!`, as before.
 
 ## Testing and verification
@@ -62,8 +72,8 @@ documented the smoothing keywords of `set!`.
 
 ## Known limitations
 
-- `EarthOrography(smoothing = false)` now skips the spectral round trip entirely, so the grid
-  orography is the interpolated field without spectral truncation (previously still truncated).
+- Without smoothing the grid orography is not spectrally truncated and has steeper slopes
+  (blocky at the cell edges); stability to be monitored, a light grid-space smoothing could follow.
 - Smoothing parameters unchanged; less smoothing in grid space is left for experimentation.
 
 ## Future work

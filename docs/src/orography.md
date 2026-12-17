@@ -37,7 +37,7 @@ which are
 
 - ``\Phi_s = z_s = H_b = 0`` for `NoOrography`
 - For `ZonalRidge` the zonal ridge from the Jablonowski and Williamson initial conditions, see [Jablonowski-Williamson baroclinic wave](@ref)
-- For `EarthOrography` a high-resolution orography is loaded and interpolated to the resolution as defined by `spectral_grid`.
+- For `EarthOrography` a high-resolution orography is loaded and averaged onto the grid cells of the model grid as defined by `spectral_grid`.
 
 all orographies need to be created with `spectral_grid::SpectralGrid` as the first argument,
 so that the field `orography`, i.e. ``H_b`` in grid-point space, can be allocated in the right size and number format, following the general pattern for
@@ -54,8 +54,12 @@ orography = EarthOrography(spectral_grid)
 ```
 
 but note that only allocates the orography, it does not actually load
-and interpolate the orography which happens at the `initialize!`
-step. Visualised with
+and average the orography onto the model's grid cells, which happens at the `initialize!`
+step. Every grid cell of the model grid holds the (cos-latitude weighted) average of all
+grid points of the high-resolution orography within it. This is preferred over interpolation
+which only subsamples the high-resolution orography and so can hit or miss individual peaks.
+The orography is not smoothed by default as it is only used in grid-point space.
+Visualised with
 
 ```@example orography
 model = PrimitiveDryModel(spectral_grid; orography)
@@ -132,16 +136,16 @@ But note that while `model.orography` is still of type `EarthOrography`
 we have now muted the arrays within - so do not be confused that it is
 not the Earth's orography anymore.
 
-The `set!` function smooths the orography by default, in the same way as
-`EarthOrography` is smoothed in spectral space (see above), using the
-smoothing parameters of `model.orography` (or defaults if it does not have any).
-These can be changed per call with the keywords `smoothing_power`, `smoothing_strength`,
-`smoothing_fraction`, and smoothing switched off with `smoothing=false`
-to set the orography exactly as given, e.g.
+The `set!` function sets the orography exactly as given by default. Optionally it can be
+smoothed in the same way as `EarthOrography` can be smoothed in spectral space (see above)
+with `smoothing=true`, using the smoothing parameters of `model.orography`
+(or defaults if it does not have any). These can be changed per call with the keywords
+`smoothing_power`, `smoothing_strength`, `smoothing_fraction`, e.g.
 
 ```@example orography
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=false)                 # no smoothing
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing_fraction=0.2)          # smooth more
+set!(model, orography=(λ,φ) -> 2000*cosd(φ))                                         # no smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=true)                          # default smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=true, smoothing_fraction=0.2)  # smooth more
 nothing # hide
 ```
 
@@ -164,7 +168,7 @@ nothing # hide
 ![Orography with super Hawaii](orography_hawaii.png)
 
 If you don't use `set!`, the orography is used as is, without smoothing.
-You can smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
+You can also smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
 which takes the same smoothing keywords as `set!`.
 
 ## Spherical distance
