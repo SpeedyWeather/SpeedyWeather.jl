@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.26
+
 - Spectral gradients (`curl!`, `divergence!`, `UV_from_vor!`, `UV_from_vordiv!`, `∇!`) on Reactant as array operations: the neighbours lm ± 1 are the coefficients shifted by one with a zero row, instead of kernels whose wrapped-around neighbour indices were raised to element-wise gathers, slow on GPUs [#1450](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1450) [#1479](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1479)
 - [BREAKING] Revised transforms on GPU to be executed in bands to be more efficient both in terms of speed and memory, DFT instead of FFT as default [#1450](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1450)
 - Terrarium coupling: Terrarium's `air_temperature` input is now the surface air temperature (`surface_air_temperature` from `SurfaceCondition`, the lowest-level temperature lowered to the surface along a dry adiabat) instead of the in-situ lowest-level temperature, so that the air-skin temperature difference approximates a potential temperature difference [#1484](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1484)
