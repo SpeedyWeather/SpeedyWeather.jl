@@ -58,7 +58,8 @@ and average the orography onto the model's grid cells, which happens at the `ini
 step. Every grid cell of the model grid holds the (cos-latitude weighted) average of all
 grid points of the high-resolution orography within it. This is preferred over interpolation
 which only subsamples the high-resolution orography and so can hit or miss individual peaks.
-The orography is not smoothed by default as it is only used in grid-point space.
+The orography is then smoothed in spectral space by default (see below), as the
+steep slopes of an unsmoothed orography make the (spectral) surface pressure ring.
 Visualised with
 
 ```@example orography
@@ -136,16 +137,17 @@ But note that while `model.orography` is still of type `EarthOrography`
 we have now muted the arrays within - so do not be confused that it is
 not the Earth's orography anymore.
 
-The `set!` function sets the orography exactly as given by default. Optionally it can be
-smoothed in the same way as `EarthOrography` can be smoothed in spectral space (see above)
-with `smoothing=true`, using the smoothing parameters of `model.orography`
-(or defaults if it does not have any). These can be changed per call with the keywords
-`smoothing_power`, `smoothing_strength`, `smoothing_fraction`, e.g.
+The `set!` function smooths the orography by default, in the same way as
+`EarthOrography` is smoothed in spectral space (see above), using the
+smoothing parameters of `model.orography` (or defaults if it does not have any).
+These can be changed per call with the keywords `smoothing_power`, `smoothing_strength`,
+`smoothing_fraction`, and smoothing switched off with `smoothing=false`
+to set the orography exactly as given, e.g.
 
 ```@example orography
-set!(model, orography=(λ,φ) -> 2000*cosd(φ))                                         # no smoothing
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=true)                          # default smoothing
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=true, smoothing_fraction=0.2)  # smooth more
+set!(model, orography=(λ,φ) -> 2000*cosd(φ))                            # default smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=false)           # no smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing_fraction=0.2)    # smooth more
 nothing # hide
 ```
 
