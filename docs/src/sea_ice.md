@@ -57,7 +57,8 @@ for ``0 \leq V \leq h_{pack}``. Beyond full cover the ice thickens, ``h = V``.
 
 Each ocean grid point is split into open water ``1 - ℵ`` at the sea surface temperature and ice ``ℵ`` at its
 surface temperature ``T_i``, which, as the surface tiles of the IFS [IFSCycle50r1](@citep), have their own albedo,
-drag and turbulent fluxes; the atmosphere receives their area-weighted mean. Heat is conducted through the ice
+heat and humidity drag and turbulent fluxes (the momentum drag is not tiled); the atmosphere receives their
+area-weighted mean. Heat is conducted through the ice
 (zero-layer model, [Semtner1976](@citet)), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
 ``T_f`` with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the
 surface energy balance
@@ -71,8 +72,9 @@ the air of temperature ``T_a`` and humidity ``q_a`` as in the surface fluxes, ``
 ``C_Q = ρ C_q |V|``, with drag coefficients over ice from the bulk Richardson number at ``T_i`` and a roughness length
 of ``10^{-3}`` m (`roughness_length`, as the IFS). Evaporation from ice uses the latent heat of condensation as
 everywhere in SpeedyWeather and does not remove ice. The balance is solved in the sea ice time step with six Newton
-steps (`newton_steps`) from the previous ``T_i`` and capped at the melting temperature ``T_m = 0˚C``
-(`melting_temperature`); the surplus then melts ice at the top. The next time step's radiation, drag and fluxes use
+steps (`newton_steps`) from the previous ``T_i``, bounded below by 150 K (`minimum_temperature`, which only acts on
+unphysical inputs) and capped at the melting temperature ``T_m = 0˚C`` (`melting_temperature`); the surplus then melts
+ice at the top. The next time step's radiation, drag and fluxes use
 this ``T_i``. Like open water and land, the ice absorbs all of the downward longwave and emits ``ϵσT_i^4``;
 none of the longwave schemes reflects longwave radiation at the surface.
 
@@ -91,8 +93,9 @@ the mixed layer,
    a fixed ``u^* = 0.005~\text{m/s}`` (`ocean_friction_velocity`) as in Icepack [Icepack2026](@citep), about
    ``125~\text{W/m}^2\text{/K}``.
 
-Then ``ℵ = ℵ(V)``, and ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. Changes of the SST smaller than
-its precision are carried to the next time step (`sea_ice_sst_residual`), so no latent heat is lost to rounding.
+Then ``ℵ = ℵ(V)``, and ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. A change of the SST smaller than
+its precision rounds (Float32: about ``3 \cdot 10^{-5}`` K), so the ice melts or freezes only as much as the rounded SST
+change pays for, and no latent heat is lost to rounding.
 Over a prescribed ocean the SST is not changed; its heat deficit below freezing with a nominal 50 m mixed layer
 (`prescribed_ocean_heat_capacity`) sets a minimum ice volume.
 

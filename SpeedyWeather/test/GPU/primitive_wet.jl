@@ -104,3 +104,60 @@ end
         end
     end
 end
+
+@testset "GPU surface fluxes and drag over sea ice match CPU" begin
+    # the tiled sensible and latent heat fluxes and the drag over sea ice (ThermodynamicSeaIce) on GPU and CPU
+    function set_points!(field, values)     # values per grid point, the same on every layer and step
+        data = Array(field.data)
+        data .= reshape(values, :, ntuple(_ -> 1, ndims(data) - 1)...)
+        return copyto!(field.data, data)
+    end
+
+    function surface_fluxes(arch)
+        spectral_grid = SpectralGrid(truncation = 32, nlayers = 8, architecture = arch)
+        sea_ice = ThermodynamicSeaIce(spectral_grid)
+        parameterizations = (:boundary_layer, :surface_heat_flux, :surface_humidity_flux)
+        model = PrimitiveWetModel(spectral_grid; sea_ice, parameterizations)
+        simulation = initialize!(model)
+        vars = simulation.variables
+
+        npoints = spectral_grid.npoints
+        x = (0:(npoints - 1)) ./ npoints
+        temperature = Array(vars.grid.temperature.data)
+        for k in 1:spectral_grid.nlayers
+            temperature[:, k, :] .= 210 + 8 * (k - 1)
+        end
+        copyto!(vars.grid.temperature.data, temperature)
+        vars.grid.humidity .= 0.001f0                     # Float32 literals: no Float64 on Metal
+        vars.grid.u .= 5.0f0
+        vars.grid.v .= 2.0f0
+        # lowermost layer 800 m above the surface (the geopotential is only computed in a time step)
+        orography = Array(model.orography.orography.data)
+        geopotential = Array(vars.dynamics.geopotential.data)
+        geopotential .= model.planet.gravity .* (orography .+ 800.0f0)
+        copyto!(vars.dynamics.geopotential.data, geopotential)
+        vars.parameterizations.surface_pressure .= 1.0f5
+        set_points!(vars.prognostic.ocean.sea_surface_temperature, Float32.(271.35 .+ 10 .* x))
+        ice = Float32.(ifelse.(isodd.(1:npoints), x, 0))        # sea ice on every other point
+        set_points!(vars.prognostic.ocean.sea_ice_concentration, ice)
+        set_points!(vars.prognostic.ocean.sea_ice_volume, SpeedyWeather.sea_ice_volume.(ice, Ref(sea_ice)))
+        set_points!(vars.prognostic.ocean.sea_ice_surface_temperature, Float32.(230 .+ 40 .* x))
+
+        SpeedyWeather.column_parameterizations!(vars, model)
+        p, po = vars.parameterizations, vars.parameterizations.ocean
+        return ice, Array.(
+                (
+                    p.surface_bulk_richardson.data, po.sea_ice_drag_heat.data, po.sensible_heat_flux.data,
+                    po.surface_humidity_flux.data, po.sea_ice_heat_conductance.data, po.sea_ice_humidity_conductance.data,
+                )
+            )
+    end
+
+    ice, cpu = surface_fluxes(SpeedyWeather.CPU())
+    _, gpu = surface_fluxes(SpeedyWeather.GPU())
+    @test any(ice .> 0)
+    for (g, c) in zip(gpu, cpu)
+        @test all(isfinite, g)
+        @test g ≈ c rtol = 1.0e-4
+    end
+end

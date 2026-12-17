@@ -124,8 +124,8 @@ converted to ``W/m^2`` through multiplication with the latent heat of condensati
 through turbulent transport of heat in the atmospheric boundary layer. All surface flux
 terms have units of ``W/m^2``.
 ``M`` is the part of the surface energy budget that melts sea ice at its top instead of warming
-the ocean, computed with `ThermodynamicSeaIce` (zero otherwise). Under sea ice the ocean then loses the heat
-conducted through the ice, see [Thermodynamic sea ice model](@ref).
+the ocean, computed with `ThermodynamicSeaIce` (zero otherwise). Under sea ice the ocean is charged the ice part's net
+surface flux, which at balance equals the heat conducted through the ice, see [Thermodynamic sea ice model](@ref).
 
 With `ThermodynamicSeaIce` the sensible and latent heat fluxes over the ice part come from the ice surface
 temperature, with `PrescribedSeaIce` they are reduced by an insulation factor instead, see

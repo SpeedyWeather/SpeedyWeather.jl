@@ -57,6 +57,22 @@ Follows: `docs/dev/2026-11/2026-11-17-energy-conserving-sea-ice.md` (the #1415 p
 > 10 three-year T32 runs each of #1415 and of this revision had no blow-ups; the energy ledger closes to Float32
 > round-off; halving the time step changes the ice and polar temperatures by 1-2 %; the speed is unchanged.
 
+> (Review, 2026-12-16) bgroenks96 on #1415: no new prognostic variable for a 5 mW/m² leak, cap the melt by the SST
+> change instead. Applied: `sea_ice_sst_residual` removed; the filter corrects the ice volume by the SST change that
+> rounding actually allowed, so the ice melts or freezes only as much as the SST pays for (where ice is left).
+> Near freezing the melt then follows the rounded SST (a few percent off the basal flux below about 0.1 K).
+
+> (Testing, 2026-12-16) Earth runs: round 3 with `AnalyticBandLongwave` gave NaN after 391 days (all other runs and
+> versions ran 3 years). At a 1 % sea point in Siberia (61°N, -72°C air, 2.9 m of ice) the two-band shortwave gave
+> a negative surface shortwave radiation (-618 W/m²; the ozone absorption is not limited by the beam left, on main
+> too), which leaves the ice balance without a solution above 0 K. Applied: Newton is bounded below by
+> `minimum_temperature = 150` K (no effect on physical inputs, bit-identical there), with a unit test. The negative
+> shortwave itself is main's and left for a separate issue.
+> With the bound, cap included, the `AnalyticBandLongwave` run gets to the third winter (step 27447), then the
+> atmosphere goes NaN at a Siberian land point (air near -90°C) where the surface shortwave reached -12,800 W/m² the
+> step before (probably negative humidity making the transmissivity > 1; not confirmed). The ice stays finite.
+> Decided (Todd): report it to Max, no shortwave change in this PR. The other three schemes run 3 years.
+
 ## Problem description
 
 Max's review of #1415 (2026-12-14) and issue #1475 raise:
@@ -171,6 +187,7 @@ present and paid by the ocean (exact energy). Icepack's separate lateral melt is
   `PrescribedSeaIce`, the output and all readers; diagnosed from V in `filter!`. Answer Max (sea_ice.jl:104) and
   offer a `ParameterizationVariable` if he prefers. **For sign-off.**
 - `sea_ice_sst_residual` stays; explain with the numbers (Float32 leak 5.9e-3 → 8e-9 W/m² over 2 years, T32).
+  Superseded 2026-12-16 by the melt cap (Revision log).
 - Docs: `docs/src/sea_ice.md` rewritten short and plain; the 4 longwave lines removed (Max, sea_ice.md:77); the
   thickness-concentration closure described honestly as our own choice (not Hibler 1979); one line that the ice
   follows the model's longwave convention (absorbs all LW↓, emits εσT⁴; not Kirchhoff, IFS eq. 2.112 — see

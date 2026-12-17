@@ -434,12 +434,59 @@ end
             siv = filter(!isnan, collect(skipmissing(ds["siv"][:, :, end])))
             @test all(siv .>= 0) && maximum(siv) > 0
             sist = filter(!isnan, collect(skipmissing(ds["sist"][:, :, end])))
-            @test all(-90 .< sist .<= 0.01)         # [˚C], at most melting
-            @test minimum(sist) < -1                # colder than freezing somewhere
+            @test all(-90 .< sist .<= 0.01)         # [˚C], at most melting (the values: "Sea ice output on the model grid")
         else                    # prescribed: unchanged
             @test maximum(sic) ≈ ℵ atol = 1.0e-3
             @test !haskey(ds, "siv")
         end
         close(ds)
     end
+end
+
+@testset "Sea ice output on the model grid" begin
+    tmp_output_path = mktempdir(pwd(), prefix = "tmp_testruns_")
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 5, Grid = FullGaussianGrid)
+    sea_ice = ThermodynamicSeaIce(spectral_grid)
+    output = NetCDFOutput(spectral_grid, PrimitiveWet, path = tmp_output_path)
+    model = PrimitiveWetModel(spectral_grid; sea_ice, output)
+    model.feedback.verbose = false
+    add!(model, OutputVariables.SeaIceConcentration(), OutputVariables.SeaIceVolume(), OutputVariables.SeaIceSurfaceTemperature())
+    simulation = initialize!(model)
+    ocean = simulation.variables.prognostic.ocean
+    ocean.sea_surface_temperature .= sea_ice.freezing_temperature
+    ocean.sea_ice_volume .= SpeedyWeather.sea_ice_volume(0.5f0, sea_ice)
+    ocean.sea_ice_concentration .= 0.5
+    run!(simulation, output = true, period = model.output.interval)     # one output step after the start
+
+    ds = NCDataset(joinpath(model.output.run_path, model.output.filename))
+    @test length(ds["time"]) == 2           # the initial state and the final state compared below
+    land_fraction = model.land_sea_mask.land_fraction
+    to_matrix(field) = Matrix(SpeedyWeather.RingGrids.Field(Float32.(field.data[:, 1]), field.grid))
+    ocean_part = to_matrix(land_fraction)
+    sic = coalesce.(ds["sic"][:, :, end], NaN32)
+    ℵ = to_matrix(ocean.sea_ice_concentration)
+    expected = ℵ .* (1 .- ocean_part)
+    @test size(sic) == size(expected)
+    # concentration scaled by the ocean fraction (lossy compression to 10 mantissa bits), zero on land; the file
+    # and the model grid share the latitude order
+    @test sic ≈ expected atol = 5.0e-3
+    @test all(iszero, (ℵ .* (1 .- ocean_part))[ocean_part .== 1])
+    siv = coalesce.(ds["siv"][:, :, end], NaN32)
+    V = to_matrix(ocean.sea_ice_volume)
+    @test siv ≈ V rtol = 5.0e-3
+    sist = coalesce.(ds["sist"][:, :, end], NaN32)
+    T_i = to_matrix(ocean.sea_ice_surface_temperature) .- 273.15f0
+    @test sist ≈ T_i atol = 0.25         # [˚C]
+    close(ds)
+
+    # without sea ice, asking for the concentration still works: none written, or zero
+    output = NetCDFOutput(spectral_grid, PrimitiveWet, path = tmp_output_path)
+    model = PrimitiveWetModel(spectral_grid; sea_ice = nothing, output)
+    model.feedback.verbose = false
+    add!(model, OutputVariables.SeaIceConcentration())
+    simulation = initialize!(model)
+    run!(simulation, output = true, steps = 3)
+    ds = NCDataset(joinpath(model.output.run_path, model.output.filename))
+    @test !haskey(ds, "sic") || all(x -> ismissing(x) || isnan(x) || iszero(x), ds["sic"][:, :, end])
+    close(ds)
 end

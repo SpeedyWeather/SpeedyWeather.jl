@@ -34,7 +34,7 @@ end
     @test nsteps == 6
     q_sat(T) = SpeedyWeather.saturation_humidity(T, pₛ, atmosphere)
     balance(A, G, cH, LcQ, T_a, q_a, T_start) =
-        SpeedyWeather.sea_ice_surface_balance(A, G, ϵσ, cH, LcQ, T_a, q_a, pₛ, atmosphere, T_f, T_m, T_start, nsteps)
+        SpeedyWeather.sea_ice_surface_balance(A, G, ϵσ, cH, LcQ, T_a, q_a, pₛ, atmosphere, T_f, 150.0f0, T_m, T_start, nsteps)
 
     # the root in Float64 by bisection (the balance increases with the ice surface temperature)
     function root(A, G, cH, LcQ, T_a, q_a)
@@ -118,7 +118,8 @@ end
     T, F_c, surplus = SpeedyWeather.sea_ice_surface_balance(
         (1 - 0.6f0) * 100 + 200, sea_ice.conductivity / SpeedyWeather.sea_ice_thickness_from_volume(1.0f0, sea_ice), ϵσ,
         NF(model.atmosphere.heat_capacity * 0.01f0), NF(SpeedyWeather.latent_heat_condensation(model.atmosphere) * 0.01f0),
-        250.0f0, 5.0f-4, 1.0f5, model.atmosphere, sea_ice.freezing_temperature, sea_ice.melting_temperature, 245.0f0,
+        250.0f0, 5.0f-4, 1.0f5, model.atmosphere, sea_ice.freezing_temperature, sea_ice.minimum_temperature,
+        sea_ice.melting_temperature, 245.0f0,
         sea_ice.newton_steps,
     )
     @test T_ice[ij_ice] ≈ T rtol = 1.0e-6
@@ -149,9 +150,8 @@ end
     C = model.ocean.heat_capacity_mixed_layer
     ρL = sea_ice.density * sea_ice.latent_heat_fusion
     T_f = sea_ice.freezing_temperature
-    residual = vars.prognostic.ocean.sea_ice_sst_residual    # SST change not yet applied
-    # ocean heat (including the SST change carried over) minus latent heat in ice
-    energy() = (C .* (Float64.(sst.data) .+ Float64.(residual.data)) .- ρL .* Float64.(V.data))[ocean, :]
+    # ocean heat minus latent heat in ice
+    energy() = (C .* Float64.(sst.data) .- ρL .* Float64.(V.data))[ocean, :]
 
     # freezing from open water, 1 K below freezing: as main's freeze rate (0.5 per K) at first freeze-up
     sst.data .= T_f - 1
@@ -179,14 +179,15 @@ end
     @test all(0 .<= V.data[ocean, :] .< 0.1)
     @test all(sst.data[ocean, :] .< T_f + 2)
 
-    # the basal flux γ (SST - T_f) per ice area melts exactly its energy in ice volume
+    # the basal flux γ (SST - T_f) per ice area melts its energy in ice volume, as far as the SST can take the
+    # payment (a step of 7e-4 K here, so within a few percent for the rounding of the SST to 3e-5 K)
     Δt = SpeedyWeather.time_step(model.time_stepping, :ocean, vars.prognostic.clock)
     γ = SpeedyWeather.basal_melt_coefficient(model.ocean, sea_ice)
     ℵ₁ = SpeedyWeather.sea_ice_concentration(1.0f0, sea_ice)
     sst.data .= T_f + 1
     V.data .= 1
     filter!(vars, sea_ice, model)
-    @test 1 .- V.data[ocean, :] ≈ fill(γ * ℵ₁ * Δt / ρL, count(ocean), size(V, 2)) rtol = 1.0e-3
+    @test 1 .- V.data[ocean, :] ≈ fill(γ * ℵ₁ * Δt / ρL, count(ocean), size(V, 2)) rtol = 0.05
 
     # Icepack's γ = ρ_w c_w c_h u* (c_h = 0.006, u* = 0.005 m/s) with the slab ocean's ρ_w c_w
     @test γ ≈ model.ocean.density * model.ocean.specific_heat_capacity * 0.006 * 0.005
@@ -202,23 +203,33 @@ end
     @test all(V.data[ocean, :] .== 0)
     @test all(ℵ.data[ocean, :] .== 0)
 
-    # Float32 near freezing: the payment for the melt is below one step of the SST, the SST change is carried over
-    # so the ice does not melt for free, and the melt still follows the basal flux
-    residual.data .= 0
-    sst.data .= T_f + 0.01f0
+    # Float32 near freezing: the payment for the melt can be below one step of the SST and round away, the ice then
+    # melts only as much as the SST change pays for, so the ice does not melt for free
+    for warm in (0.01f0, 0.1f0)
+        sst.data .= T_f + warm
+        V.data .= 1
+        E0 = energy()
+        nsteps = 200
+        for _ in 1:nsteps
+            filter!(vars, sea_ice, model)
+        end
+        # conserved up to the rounding of the ice volume (Float32, about 36 J/m² per step at 1 m), without the cap
+        # the SST's rounding (about 6000 J/m² per step) would leak
+        @test maximum(abs, energy() .- E0) <= nsteps * ρL * eps(1.0f0)
+        # the ice melted is what the SST paid
+        @test 1 .- V.data[ocean, :] ≈ C .* (T_f + warm .- sst.data[ocean, :]) ./ ρL rtol = 1.0e-3 atol = 1.0e-6
+        @test all(sst.data[ocean, :] .>= T_f)
+    end
+    # warm enough to resolve each step's payment, the melt follows the basal flux, the water above freezing decaying
+    # by (1 - γℵΔt/C) every step (ℵ changes negligibly)
+    sst.data .= T_f + 0.1f0
     V.data .= 1
-    E0 = energy()
     nsteps = 200
     for _ in 1:nsteps
         filter!(vars, sea_ice, model)
     end
-    @test energy() ≈ E0 rtol = 1.0e-9                   # without carrying, a leak of about 1e-6 relative here
-    @test all(sst.data[ocean, :] .< T_f + 0.01f0)        # the SST was charged
-    # the ocean pays, so the water above freezing decays by (1 - γℵΔt/C) every step (ℵ changes negligibly)
-    melt = C * 0.01 * (1 - (1 - γ * ℵ₁ * Δt / C)^nsteps) / ρL
-    @test 1 .- V.data[ocean, :] ≈ fill(melt, count(ocean), size(V, 2)) rtol = 0.01
-    @test all(abs.(residual.data[ocean, :]) .<= eps(T_f))  # at most one step of the SST is owed at any time
-    residual.data .= 0
+    melt = C * 0.1 * (1 - (1 - γ * ℵ₁ * Δt / C)^nsteps) / ρL
+    @test 1 .- V.data[ocean, :] ≈ fill(melt, count(ocean), size(V, 2)) rtol = 0.05    # the SST's rounding
 
     # no change above freezing without ice, nor at freezing with ice
     sst.data .= T_f + 1
@@ -456,6 +467,227 @@ end
     @test simulation2.variables.prognostic.ocean.sea_ice_surface_temperature == T_ice
 end
 
+@testset "Sea ice surface balance converges as Icepack requires" begin
+    # Icepack's criteria (Bitz and Lipscomb 1999): |ΔT| ≤ 5e-4 K and energy error ≤ 1e-3 W/m² (or one Float32 ulp of
+    # the ice surface temperature), against the Float64 root by bisection, from the starts seen in runs and beyond
+    atm32, atm64 = SpeedyWeather.EarthAtmosphere(Float32), SpeedyWeather.EarthAtmosphere(Float64)
+    σ, T_f, T_m, p = 5.67e-8, 271.35, 273.15, 1.0e5
+    cₚ = Float64(atm64.heat_capacity)
+    Lᵥ = Float64(SpeedyWeather.latent_heat_condensation(atm64))
+    q_sat(T) = SpeedyWeather.saturation_humidity(T, p, atm64)
+    function check(A, G, ϵσ, H, LCQ, T_a, q_a, T_start, nsteps)
+        f(T) = ϵσ * T^4 + G * (T - T_f) + H * (T - T_a) + LCQ * (q_sat(T) - q_a) - A
+        lo, hi = 100.0, 400.0
+        for _ in 1:200
+            mid = (lo + hi) / 2
+            f(mid) > 0 ? (hi = mid) : (lo = mid)
+        end
+        root = min((lo + hi) / 2, T_m)
+        T = SpeedyWeather.sea_ice_surface_balance(
+            Float32.((A, G, ϵσ, H, LCQ, T_a, q_a, p))..., atm32, Float32(T_f), 150.0f0, Float32(T_m), Float32(T_start), nsteps
+        )[1]
+        energy_error = root >= T_m ? abs(max(-f(Float64(T)), 0) - max(-f(T_m), 0)) : abs(f(Float64(T)))
+        slope = 4ϵσ * root^3 + G + H + LCQ * SpeedyWeather.grad_saturation_humidity(root, p, atm64)
+        return isfinite(T) && abs(T - root) <= 5.0e-4 && energy_error <= max(1.0e-3, eps(Float32(root)) * slope)
+    end
+    # thin to thick ice, calm to windy, dry to saturated air, polar night to melting, starts ±40 K and at freezing
+    cases = [
+        (A, G, ϵ * σ, H, Lᵥ * H / cₚ, T_a, RH * q_sat(T_a), start)
+            for ϵ in (0.98, 0.65), G in (0.1, 0.8, 10.0), H in (0.0, 8.0, 50.0), RH in (0.5, 1.0),
+            T_a in (200.0, 240.0, 270.0, 280.0), A in (50.0, 300.0, 650.0), start in (-40.0, -15.0, 15.0, 40.0, NaN)
+    ]
+    # start from the previous ice surface temperature (root ± δ), or (NaN) from freezing as new ice does
+    function start_temperature(A, G, ϵσ, H, LCQ, T_a, q_a, δ)
+        isnan(δ) && return T_f
+        f(T) = ϵσ * T^4 + G * (T - T_f) + H * (T - T_a) + LCQ * (q_sat(T) - q_a) - A
+        lo, hi = 100.0, 400.0
+        for _ in 1:200
+            mid = (lo + hi) / 2
+            f(mid) > 0 ? (hi = mid) : (lo = mid)
+        end
+        return (lo + hi) / 2 + δ
+    end
+    passed(nsteps) = count(cases) do (A, G, ϵσ, H, LCQ, T_a, q_a, δ)
+        check(A, G, ϵσ, H, LCQ, T_a, q_a, start_temperature(A, G, ϵσ, H, LCQ, T_a, q_a, δ), nsteps)
+    end
+    @test passed(6) == length(cases)            # the default number of Newton steps
+    @test passed(4) < length(cases)             # 4 are not enough for some cases: the test can fail
+end
+
+@testset "Ice surface temperature bounded below for unphysical inputs" begin
+    # a negative surface shortwave radiation (seen from the two-band shortwave at a low sun) at -72°C air over thick
+    # ice, the Earth-run point that blew up: the balance has no solution above 0 K, Newton goes to negative
+    # temperatures where the saturation humidity is Inf, and then NaN
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 5)
+    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid))
+    vars = initialize!(model).variables
+    sea_ice = model.sea_ice
+    @test sea_ice.minimum_temperature == 150
+    atmosphere = model.atmosphere
+    G = sea_ice.conductivity / SpeedyWeather.sea_ice_thickness_from_volume(2.86f0, sea_ice)
+    ϵσ = Float32(0.98 * 5.67e-8)
+    cH, LcQ = Float32(atmosphere.heat_capacity * 5.4e-5), Float32(SpeedyWeather.latent_heat_condensation(atmosphere) * 5.4e-5)
+    T_f, T_m = sea_ice.freezing_temperature, sea_ice.melting_temperature
+    balance(A, T_min, T_start) = SpeedyWeather.sea_ice_surface_balance(
+        A, G, ϵσ, cH, LcQ, 201.7f0, 2.1f-5, 97437.0f0, atmosphere, T_f, T_min, T_m, T_start, sea_ice.newton_steps,
+    )
+    A = (1 - 0.6f0) * -618.0f0 + 26.0f0           # absorbed radiation, negative
+    for T_start in (181.0f0, 55.8f0, 30.0f0)
+        T, F_c, surplus = balance(A, sea_ice.minimum_temperature, T_start)
+        @test T == sea_ice.minimum_temperature
+        @test isfinite(F_c) && surplus == 0
+    end
+    @test !isfinite(balance(A, -Inf32, 55.8f0)[1])  # the same without the bound
+
+    # physical inputs are not affected: the bound is far below the solution
+    for A in (20.0f0, 100.0f0, 300.0f0), T_start in (181.0f0, 250.0f0, T_f)
+        @test balance(A, sea_ice.minimum_temperature, T_start) === balance(A, -Inf32, T_start)
+    end
+
+    # in the model: ice stays finite and at the bound, the ocean below too
+    po, pp, p = vars.prognostic.ocean, vars.parameterizations.ocean, vars.parameterizations
+    ij = findfirst(model.land_sea_mask.land_fraction.data .< 1)
+    po.sea_ice_volume.data .= 0
+    po.sea_ice_volume.data[ij, :] .= 2.86
+    po.sea_ice_concentration.data .= SpeedyWeather.sea_ice_concentration.(po.sea_ice_volume.data, Ref(sea_ice))
+    po.sea_ice_surface_temperature[ij] = 55.8
+    p.surface_shortwave_down .= -618
+    p.surface_longwave_down .= 26
+    p.surface_air_temperature .= 201.7
+    p.surface_pressure .= 97437
+    pp.sea_ice_albedo .= 0.6
+    pp.sea_ice_air_humidity .= 2.1e-5
+    pp.sea_ice_heat_conductance .= 5.4e-5
+    pp.sea_ice_humidity_conductance .= 5.4e-5
+    SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
+    @test po.sea_ice_surface_temperature[ij] == sea_ice.minimum_temperature
+    @test all(isfinite, pp.sea_ice_conductive_flux.data) && all(isfinite, pp.sea_ice_top_melt.data)
+    SpeedyWeather.sea_ice_timestep!(vars, model)                # the sea ice step, then the ocean with its ice
+    SpeedyWeather.ocean_timestep!(vars, model)
+    @test all(isfinite, po.sea_ice_volume.data) && all(isfinite, po.sea_surface_temperature.data)
+end
+
+@testset "Basal melt does not cool the water below freezing" begin
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 5)
+    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid))
+    vars = initialize!(model).variables
+    sea_ice = model.sea_ice
+    T_f = sea_ice.freezing_temperature
+    sst = vars.prognostic.ocean.sea_surface_temperature
+    V = vars.prognostic.ocean.sea_ice_volume
+    ocean = model.land_sea_mask.land_fraction.data .< 1
+    for (warm, volume) in ((0.01, 5.0), (0.5, 5.0), (2.0, 0.1), (2.0, 5.0), (10.0, 0.01))
+        sst.data .= T_f + warm
+        V.data .= volume
+        filter!(vars, sea_ice, model)
+        @test all(sst.data[ocean, :] .>= T_f)
+        @test all(V.data[ocean, :] .>= 0)
+    end
+end
+
+@testset "Open water without ice: fluxes and drag as without sea ice" begin
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 5)
+    function surface(sea_ice, ℵ, T_i)
+        model = PrimitiveWetModel(spectral_grid; sea_ice)
+        vars = initialize!(model).variables
+        ij = findfirst(model.land_sea_mask.land_fraction.data .== 0)
+        # lowermost layer 800 m above the surface (the geopotential is only computed in a time step)
+        g = model.planet.gravity
+        vars.dynamics.geopotential.data[ij, :] .= g * (model.orography.orography[ij] + 800)
+        vars.grid.temperature .= 265
+        vars.grid.humidity .= 1.5e-3
+        vars.parameterizations.surface_air_temperature .= 266
+        vars.parameterizations.surface_air_density .= 1.3
+        vars.parameterizations.surface_wind_speed .= 6
+        vars.parameterizations.surface_pressure .= 1.0e5
+        vars.prognostic.ocean.sea_surface_temperature .= 272
+        haskey(vars.prognostic.ocean, :sea_ice_concentration) && (vars.prognostic.ocean.sea_ice_concentration .= ℵ)
+        haskey(vars.prognostic.ocean, :sea_ice_surface_temperature) && (vars.prognostic.ocean.sea_ice_surface_temperature .= T_i)
+        SpeedyWeather.boundary_layer_drag!(ij, vars, model.boundary_layer.drag, model)
+        SpeedyWeather.surface_heat_flux!(ij, vars, model.surface_heat_flux.ocean, model)
+        SpeedyWeather.surface_humidity_flux!(ij, vars, model.surface_humidity_flux.ocean, model)
+        p, po = vars.parameterizations, vars.parameterizations.ocean
+        # the atmosphere receives exactly the stored ocean fluxes (weighted by the ocean fraction)
+        pₛ, ocean_fraction = 1.0f5, 1 - model.land_sea_mask.land_fraction[ij]
+        dTdt = SpeedyWeather.get_tendency_step(vars.tendencies.grid.temperature, model.time_stepping, model.surface_heat_flux.ocean)
+        dqdt = SpeedyWeather.get_tendency_step(vars.tendencies.grid.humidity, model.time_stepping, model.surface_humidity_flux.ocean)
+        @test dTdt[ij, end] ≈ SpeedyWeather.surface_flux_to_tendency(ocean_fraction * po.sensible_heat_flux[ij] / model.atmosphere.heat_capacity, pₛ, model) rtol = 1.0e-5
+        @test dqdt[ij, end] ≈ SpeedyWeather.surface_flux_to_tendency(ocean_fraction * po.surface_humidity_flux[ij], pₛ, model) rtol = 1.0e-5
+        return (
+            Ri = p.surface_bulk_richardson[ij], momentum = po.boundary_layer_drag_momentum[ij],
+            heat = po.boundary_layer_drag_heat[ij], humidity = po.boundary_layer_drag_humidity[ij],
+            sensible = po.sensible_heat_flux[ij], evaporation = po.surface_humidity_flux[ij],
+        )
+    end
+    no_sea_ice = surface(nothing, 0, 0)
+    @test surface(ThermodynamicSeaIce(spectral_grid), 0, 230) == no_sea_ice      # bit for bit, whatever T_i
+    @test surface(ThermodynamicSeaIce(spectral_grid), 0, 270) == no_sea_ice
+
+    # with ice the momentum drag stays that of open water (no ice roughness for momentum in this version),
+    # only the Richardson number of the mixing and the heat and humidity fluxes change
+    cold_ice = surface(ThermodynamicSeaIce(spectral_grid), 0.5, 230)
+    @test cold_ice.momentum == no_sea_ice.momentum
+    @test cold_ice.heat == no_sea_ice.heat              # the open water's own drag, the ice has its own
+    @test cold_ice.Ri > no_sea_ice.Ri                   # cold ice: more stable
+    @test cold_ice.sensible < no_sea_ice.sensible
+end
+
+@testset "Restart file without an ice surface temperature" begin
+    # e.g. written with PrescribedSeaIce (or before this version): the concentration is restored, the ice surface
+    # starts at freezing
+    spectral_grid = SpectralGrid(truncation = 15, nlayers = 4)
+    model = PrimitiveWetModel(spectral_grid; sea_ice = PrescribedSeaIce())
+    model.feedback.verbose = false
+    simulation = initialize!(model)
+    run!(simulation, steps = 2)
+    @test !haskey(simulation.variables.prognostic.ocean, :sea_ice_surface_temperature)
+    path = mktempdir()
+    restart = WriteVariablesRestartFile(path = joinpath(path, "run_0001"), write_only_with_output = false)
+    SpeedyWeather.finalize!(restart, simulation.variables, model)
+
+    sea_ice = ThermodynamicSeaIce(spectral_grid)
+    model2 = PrimitiveWetModel(spectral_grid; sea_ice, initial_conditions = StartFromFile(; path))
+    simulation2 = initialize!(model2)
+    @test all(simulation2.variables.prognostic.ocean.sea_ice_surface_temperature.data .== sea_ice.freezing_temperature)
+end
+
+@testset "Ice surface balance closes after the sea ice step" begin
+    # independent of the code's assembly: absorbed radiation - emission - sensible - latent + conduction = top melt
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 5)
+    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid))
+    vars = initialize!(model).variables
+    sea_ice, atmosphere = model.sea_ice, model.atmosphere
+    po, pp, p = vars.prognostic.ocean, vars.parameterizations.ocean, vars.parameterizations
+    ij = findfirst(model.land_sea_mask.land_fraction.data .< 1)
+    po.sea_ice_volume.data[ij, :] .= 1
+    po.sea_ice_concentration.data[ij, :] .= SpeedyWeather.sea_ice_concentration(1.0f0, sea_ice)
+    ℵ = po.sea_ice_concentration.data[ij, 1]
+    h = SpeedyWeather.sea_ice_thickness_from_volume(1.0f0, sea_ice)
+    ϵσ = SpeedyWeather.ocean_emissivity(model) * atmosphere.stefan_boltzmann
+    cₚ, Lᵥ = atmosphere.heat_capacity, SpeedyWeather.latent_heat_condensation(atmosphere)
+    T_f = sea_ice.freezing_temperature
+    for (shortwave, longwave, T_air, q_air, conductance) in
+        ((0, 150, 240, 1.0f-4, 0.002), (300, 250, 260, 1.0f-3, 0.01), (50, 220, 255, 2.0f-4, 0.0), (900, 320, 276, 4.0f-3, 0.01))
+        p.surface_shortwave_down[ij] = shortwave
+        p.surface_longwave_down[ij] = longwave
+        p.surface_air_temperature[ij] = T_air
+        p.surface_pressure[ij] = 1.0e5
+        pp.sea_ice_albedo[ij] = 0.6
+        pp.sea_ice_air_humidity[ij] = q_air
+        pp.sea_ice_heat_conductance[ij] = conductance
+        pp.sea_ice_humidity_conductance[ij] = conductance
+        po.sea_ice_surface_temperature[ij] = T_f
+        SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
+        T = Float64(po.sea_ice_surface_temperature[ij])
+        q_sat = SpeedyWeather.saturation_humidity(T, 1.0e5, atmosphere)
+        net = (1 - 0.6) * shortwave + longwave - ϵσ * T^4 - cₚ * conductance * (T - T_air) -
+            Lᵥ * conductance * (q_sat - q_air) + sea_ice.conductivity / h * (T_f - T)
+        @test net ≈ pp.sea_ice_top_melt[ij] / ℵ atol = 0.05             # [W/m²] of ice
+        @test T <= sea_ice.melting_temperature
+        @test pp.sea_ice_conductive_flux[ij] ≈ ℵ * sea_ice.conductivity / h * (T_f - T) rtol = 1.0e-4
+    end
+end
+
 # energy of the slab ocean and the sea ice (ocean heat minus latent heat in ice) changes exactly by the surface fluxes
 # the atmosphere receives, also with the ice surface balance solved after the radiation and fluxes
 mutable struct SeaIceEnergyLedger <: SpeedyWeather.AbstractCallback
@@ -466,9 +698,10 @@ end
 
 function sea_ice_energy(ledger::SeaIceEnergyLedger, vars, model)
     ocean = vars.prognostic.ocean
-    C = SpeedyWeather.ocean_heat_capacity(model.ocean, model.sea_ice)
+    C = model.ocean.heat_capacity_mixed_layer
+    sst = ocean.sea_surface_temperature.data[:, 1]
+    haskey(ocean, :sea_ice_volume) || return sum(ledger.weights .* C .* sst)     # e.g. PrescribedSeaIce
     ρL = model.sea_ice.density * model.sea_ice.latent_heat_fusion
-    sst = ocean.sea_surface_temperature.data[:, 1] .+ ocean.sea_ice_sst_residual.data[:, 1]
     return sum(ledger.weights .* (C .* sst .- ρL .* ocean.sea_ice_volume.data[:, 1]))
 end
 
@@ -488,33 +721,37 @@ function SpeedyWeather.callback!(ledger::SeaIceEnergyLedger, vars, model)
 end
 
 @testset "Energy closure with the ice surface balance" begin
-    spectral_grid = SpectralGrid(NF = Float64, truncation = 21, nlayers = 5)
-    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid))
-    model.feedback.verbose = false
-    simulation = initialize!(model)
-    vars = simulation.variables
-    sea_ice = model.sea_ice
-    land_fraction = model.land_sea_mask.land_fraction.data
-    ocean = vars.prognostic.ocean
-    # ice (ℵ = 0.9) where the water is within 1 K of freezing
-    cold = (land_fraction .< 1) .& (ocean.sea_surface_temperature.data[:, 1] .< sea_ice.freezing_temperature + 1)
-    @test count(cold) > 0
-    ocean.sea_ice_volume.data[cold, :] .= SpeedyWeather.sea_ice_volume(0.9, sea_ice)
-    ocean.sea_ice_concentration.data[cold, :] .= 0.9
+    # also fails with the sea ice and ocean time steps swapped (the ocean would use the previous step's top melt)
+    @testset for SeaIce in (ThermodynamicSeaIce, PrescribedSeaIce)
+        spectral_grid = SpectralGrid(NF = Float64, truncation = 21, nlayers = 5)
+        sea_ice = SeaIce === PrescribedSeaIce ? PrescribedSeaIce() : ThermodynamicSeaIce(spectral_grid)
+        model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid), sea_ice)
+        model.feedback.verbose = false
+        simulation = initialize!(model)
+        vars = simulation.variables
+        land_fraction = model.land_sea_mask.land_fraction.data
+        ocean = vars.prognostic.ocean
+        # ice (ℵ = 0.9) where the water is within 1 K of freezing
+        T_f = SeaIce === PrescribedSeaIce ? 271.35 : sea_ice.freezing_temperature
+        cold = (land_fraction .< 1) .& (ocean.sea_surface_temperature.data[:, 1] .< T_f + 1)
+        @test count(cold) > 0
+        haskey(ocean, :sea_ice_volume) && (ocean.sea_ice_volume.data[cold, :] .= SpeedyWeather.sea_ice_volume(0.9, sea_ice))
+        ocean.sea_ice_concentration.data[cold, :] .= 0.9
 
-    grid = spectral_grid.grid
-    solid_angles = SpeedyWeather.RingGrids.get_solid_angles(grid)
-    weights = zeros(length(land_fraction))
-    for (j, ring) in enumerate(SpeedyWeather.RingGrids.eachring(grid))
-        weights[ring] .= solid_angles[j] / 4π
+        grid = spectral_grid.grid
+        solid_angles = SpeedyWeather.RingGrids.get_solid_angles(grid)
+        weights = zeros(length(land_fraction))
+        for (j, ring) in enumerate(SpeedyWeather.RingGrids.eachring(grid))
+            weights[ring] .= solid_angles[j] / 4π
+        end
+        weights .*= (1 .- land_fraction) .* (land_fraction .< 1)
+
+        ledger = SeaIceEnergyLedger(weights, 0.0, Float64[])
+        add!(model.callbacks, :energy_ledger => ledger)
+        run!(simulation, period = Day(2))
+
+        residuals = ledger.residuals[3:end]     # the first two steps start the time stepping
+        @test maximum(abs, residuals) < 1.0e-7  # [W/m²] of planet, Float64 round-off (about 2.5e-8)
+        @test any(vars.prognostic.ocean.sea_ice_concentration.data .> 0)
     end
-    weights .*= (1 .- land_fraction) .* (land_fraction .< 1)
-
-    ledger = SeaIceEnergyLedger(weights, 0.0, Float64[])
-    add!(model.callbacks, :energy_ledger => ledger)
-    run!(simulation, period = Day(2))
-
-    residuals = ledger.residuals[3:end]     # the first two steps start the time stepping
-    @test maximum(abs, residuals) < 1.0e-6  # [W/m²] of planet, Float64 round-off
-    @test any(vars.prognostic.ocean.sea_ice_concentration.data .> 0)
 end
