@@ -420,3 +420,30 @@ end
         @test get_step(variables.grid.temperature, 1) ≈ temperature_grid rtol = 1.0e-5
     end
 end
+
+@testset "Leapfrog: moving the grid variables back doesn't allocate" begin
+    # broadcasting between the two steps of the same (fused) parent must not make a defensive copy
+    spectral_grid = SpectralGrid(truncation = 22, nlayers = 4)
+    model = PrimitiveWetModel(spectral_grid)
+    add!(model, Tracer(:abc))
+    simulation = initialize!(model)
+    run!(simulation, steps = 1)                     # to fill the grid variables
+    (; variables) = simulation
+    move_back!(variables, model, move) =
+        SpeedyWeather.move_prognostic_grid_variables_back!(variables, model.time_stepping, model; move)
+    allocations(variables, model, move) = (move_back!(variables, model, move); @allocated move_back!(variables, model, move))
+
+    temperature = variables.grid.temperature
+    get_step(temperature, 1) .= 0
+    temperature_current = copy(get_step(temperature, 2))
+    @test !any(iszero, temperature_current)
+
+    move_back!(variables, model, false)              # leaves the previous step unchanged
+    @test all(iszero, get_step(temperature, 1))
+    move_back!(variables, model, true)               # copies the current to the previous step
+    @test get_step(temperature, 1) == temperature_current
+    @test get_step(temperature, 2) == temperature_current
+
+    @test allocations(variables, model, true) == 0
+    @test allocations(variables, model, false) == 0
+end

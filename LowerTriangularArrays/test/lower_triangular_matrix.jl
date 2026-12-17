@@ -426,6 +426,26 @@ end
     end
 end
 
+@testset "LowerTriangularArray mightalias" begin
+    L = rand(LowerTriangularArray{Float32}, 5, 5, 3, 2)
+    step1 = LowerTriangularArrays.lta_view(L, :, :, 1)
+    step2 = LowerTriangularArrays.lta_view(L, :, :, 2)
+
+    @test Base.mightalias(L, L)
+    @test Base.mightalias(step1, L)
+    @test Base.mightalias(step1, LowerTriangularArrays.lta_view(L, :, :, 1))
+    @test !Base.mightalias(step1, step2)            # views of disjoint indices of the same parent
+    @test !Base.mightalias(L, rand(LowerTriangularArray{Float32}, 5, 5, 3, 2))
+
+    # broadcasting between the two steps therefore doesn't make a defensive copy
+    copy_step!(a, b, move) = (a .= ifelse.(move, b, a); nothing)
+    allocations(a, b, move) = (copy_step!(a, b, move); @allocated copy_step!(a, b, move))
+    copy_step!(step1, step2, true)
+    @test step1 == step2
+    @test allocations(step1, step2, true) == 0
+    @test allocations(step1, step2, false) == 0
+end
+
 @testset "convert(LowerTriangularMatrix{T}, L) skips no-op cast" begin
     # Regression: under Reactant, `T.(L.data)` with `eltype(L.data) === T` traces as a
     # self-recursive `copy(::Broadcasted)` that blows the Julia stack. Same-eltype convert

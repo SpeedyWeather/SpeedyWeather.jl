@@ -82,14 +82,15 @@ NFs = (Float32,)
 
 
 # Function to generate random inputs
-function get_test_data(; truncation, nlayers, Grid, NF)
+# `kwargs` are passed on to the transform on the GPU, e.g. `dft_bands = 0` for the tests of its FFTs
+function get_test_data(; truncation, nlayers, Grid, NF, kwargs...)
     # We use dealiasing=3 to ensure that the transform is exact for both
     # Clenshaw and Gaussian grids
     spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
     spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
 
     S_cpu = SpectralTransform(spectral_grid_cpu)
-    S_gpu = SpectralTransform(spectral_grid_gpu)
+    S_gpu = SpectralTransform(spectral_grid_gpu; kwargs...)
 
     field_cpu = rand(
         NF, spectral_grid_cpu.grid,
@@ -243,7 +244,9 @@ end
             spectral_grid_cpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid)
             spectral_grid_gpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid, architecture = SpeedyWeather.GPU)
             S_cpu = SpectralTransform(spectral_grid_cpu)
-            S_gpu = SpectralTransform(spectral_grid_gpu)
+            # the kernels without bands of orders, whatever the default of the backend (the Legendre
+            # transform in bands is tested in its own testset below)
+            S_gpu = SpectralTransform(spectral_grid_gpu; legendre_bands = 0)
             cpu_arch = S_cpu.architecture
             nfreqs = S_cpu.nlons .÷ 2 .+ 1      # frequencies per ring the Fourier transform reads
 
@@ -304,7 +307,7 @@ end
         spectral_grid_cpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid = HEALPixGrid)
         spectral_grid_gpu = SpectralGrid(; NF, truncation = 32, nlayers, Grid = HEALPixGrid, architecture = SpeedyWeather.GPU)
         S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut)
-        S_gpu = SpectralTransform(spectral_grid_gpu; LegendreShortcut)
+        S_gpu = SpectralTransform(spectral_grid_gpu; LegendreShortcut, legendre_bands = 0)
         cpu_arch = S_cpu.architecture
 
         # guard: this really is the non-monotonic case the kernels have to cope with
@@ -329,7 +332,7 @@ end
                 @testset for NF in NFs
                     # Generate test data
                     S_cpu, S_gpu, grid_cpu, grid_gpu, spec_cpu, spec_gpu = get_test_data(
-                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF
+                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF, dft_bands = 0
                     )
 
                     cpu_arch = S_cpu.architecture
@@ -381,15 +384,16 @@ function test_fourier_batched_gpu_graphs_equivalence(ext, prefix)
                 coeffs = rand(ComplexF32, spectral_grid.spectrum, spectral_grid.nlayers)
 
                 # reference: generic (allocating) GPU path, graphs disabled on this transform
+                # (both with FFTs, `dft_bands = 0`: the truncated DFT in bands of rings has no graphs)
                 SpeedyTransforms.clear_fourier_graph_cache!()
-                S_off = SpectralTransform(spectral_grid; gpu_graphs = false)
+                S_off = SpectralTransform(spectral_grid; gpu_graphs = false, dft_bands = 0)
                 spec_off = transform(field, S_off)      # grid -> spectral
                 grid_off = transform(coeffs, S_off)      # spectral -> grid
 
                 # GPU-graphs path (explicitly enabled: default `gpu_graphs` is backend-dependent,
                 # e.g. `false` on AMDGPU — see `default_gpu_graphs` — so don't rely on it here)
                 SpeedyTransforms.clear_fourier_graph_cache!()
-                S_on = SpectralTransform(spectral_grid; gpu_graphs = true)
+                S_on = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0)
                 spec_on = transform(field, S_on)
                 grid_on = transform(coeffs, S_on)
 
@@ -427,7 +431,7 @@ Metal_executed = Base.get_extension(SpeedyWeather.SpeedyTransforms, :SpeedyTrans
                 @testset for NF in NFs
                     # Generate test data
                     S_cpu, S_gpu, grid_cpu, grid_gpu, spec_cpu, spec_gpu = get_test_data(
-                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF
+                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF, dft_bands = 0
                     )
 
                     cpu_arch = S_cpu.architecture
@@ -475,7 +479,7 @@ end
                 @testset for NF in NFs
                     # Generate test data
                     S_cpu, S_gpu, grid_cpu, grid_gpu, spec_cpu, spec_gpu = get_test_data(
-                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF
+                        truncation = truncation, nlayers = nlayers, Grid = Grid, NF = NF, dft_bands = 0
                     )
 
                     gpu_arch = S_gpu.architecture
@@ -643,13 +647,14 @@ end
     # model type, not from `nlayers` alone, so `transform_batch` cannot generally list them all
     # at `SpectralGrid` construction. On GPU a missing K (K=1 included, where the serial path is
     # neither batched nor GPU-graph captured) is therefore planned on first use. Verify that the
-    # plan appears and that the result is identical to the serial path it replaces.
+    # plan appears and that the result is identical to the serial path it replaces. With FFTs
+    # (`dft_bands = 0`): the truncated DFT in bands of rings has no plans.
     architecture = GPU()
     NF = Float32
 
     @testset for K in (1, 3)
         spectral_grid = SpectralGrid(; truncation = 21, nlayers = max(K, 2), architecture)
-        S = SpectralTransform(spectral_grid; transform_batch = Int[1, 2])
+        S = SpectralTransform(spectral_grid; transform_batch = Int[1, 2], dft_bands = 0)
         @test !haskey(S.rfft_plans_batched, K)          # not pre-planned
 
         coeffs = rand(Complex{NF}, spectral_grid.spectrum, K)
@@ -687,7 +692,228 @@ end
 
     # K beyond the scratch memory capacity cannot use the batched path and stays serial
     spectral_grid = SpectralGrid(truncation = 21, nlayers = 2, architecture = architecture)
-    S = SpectralTransform(spectral_grid)
+    S = SpectralTransform(spectral_grid; dft_bands = 0)
     @test SpeedyTransforms.ensure_batched_plans!(S, S.nlayers + 1) == false
     @test !haskey(S.rfft_plans_batched, S.nlayers + 1)
+end
+
+# The Fourier transform as truncated DFT in bands of latitude rings: one batched matrix product per band and
+# direction (`NNlib.batched_mul!`, the batched product of the backend) with kernels around it, in place of
+# the FFTs of the rings, see SpeedyTransforms/src/fourier_bands.jl. The same transform as on the CPU and as
+# with FFTs on the device.
+@testset "Fourier transform as truncated DFT in bands of rings" begin
+    NF, truncation, nlayers = Float32, 32, 4
+    rtol = 100 * eps(NF)
+    cpu_arch = SpeedyWeather.CPU()
+
+    # also on a grid with a ring on the Equator, which is transformed once
+    @testset for Grid in (grid_list..., HEALPixGrid), dft_bands in (1, 3)
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
+        # the references: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_cpu = SpectralTransform(spectral_grid_cpu; dft_bands = 0, legendre_bands = 0)
+        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid_gpu; dft_bands)
+        gpu_arch = S.architecture
+
+        # matrices, index tables and scratch memory on the device, no batched FFT plans
+        (; bands, matrices, workspace) = S.dft_bands
+        @test S.dft_bands isa SpeedyTransforms.FourierBands
+        @test length(bands) <= dft_bands
+        @test all(W -> architecture(W) isa SpeedyWeather.GPU, matrices)
+        @test architecture(workspace.quads) isa SpeedyWeather.GPU
+        @test isempty(S.rfft_plans_batched) && isempty(S.brfft_plans_batched)
+        @test isnothing(S_fft.dft_bands)
+
+        # also for fewer layers than the transform was created for
+        for K in (nlayers, nlayers - 1)
+            coeffs_cpu = rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, K)
+            field_cpu = rand(NF, spectral_grid_cpu.grid, K)
+            coeffs, field = on_architecture(gpu_arch, coeffs_cpu), on_architecture(gpu_arch, field_cpu)
+
+            # scratch memory that is read before it is written would show up as NaN
+            scratches = (S.scratch_memory.north, S.scratch_memory.south, workspace.quads, workspace.orders)
+            for scratch in scratches
+                fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
+            end
+            field_bands = on_architecture(cpu_arch, transform(coeffs, S).data)
+            @test field_bands ≈ transform(coeffs_cpu, S_cpu).data rtol = rtol
+            @test field_bands ≈ on_architecture(cpu_arch, transform(coeffs, S_fft).data) rtol = rtol
+
+            for scratch in scratches
+                fill!(scratch, eltype(scratch)(NaN))
+            end
+            coeffs_bands = on_architecture(cpu_arch, transform(field, S).data)
+            @test coeffs_bands ≈ transform(field_cpu, S_cpu).data rtol = rtol
+            @test coeffs_bands ≈ on_architecture(cpu_arch, transform(field, S_fft).data) rtol = rtol
+        end
+
+        # no batched FFT plans were made on the way
+        @test isempty(S.rfft_plans_batched)
+    end
+
+    # the Fourier stage alone, also accumulating onto the field as the adjoint of the transform does
+    @testset "Fourier stage, accumulating" begin
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
+        S_fft = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid_gpu; dft_bands = 2)
+        coeffs = on_architecture(S.architecture, rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, nlayers))
+        field_reference = transform(coeffs, S_fft)
+
+        # the Legendre-transformed coefficients of the FFT transform as input of both Fourier stages
+        (; north, south) = S_fft.scratch_memory
+        field = on_architecture(S.architecture, zeros(NF, spectral_grid_cpu.grid, nlayers))
+        SpeedyTransforms._fourier!(field, north, south, S)
+        @test on_architecture(cpu_arch, field.data) ≈ on_architecture(cpu_arch, field_reference.data) rtol = rtol
+        SpeedyTransforms._fourier!(field, north, south, S; add = true)
+        @test on_architecture(cpu_arch, field.data) ≈ 2 * on_architecture(cpu_arch, field_reference.data) rtol = rtol
+    end
+
+    # by default a truncated DFT up to T1024 on every GPU backend (measured to be faster than FFTs with CUDA)
+    @testset "default number of bands" begin
+        (; default_dft_bands, default_bands, GPU_DFT_BANDS_MAX_TRUNCATION) = SpeedyTransforms
+        gpu_arch = SpeedyWeather.GPU()
+        for truncation in (32, 128, GPU_DFT_BANDS_MAX_TRUNCATION, 2GPU_DFT_BANDS_MAX_TRUNCATION)
+            spectral_grid = SpectralGrid(; truncation, architecture = gpu_arch)
+            (; spectrum, grid) = spectral_grid
+            bands = truncation <= GPU_DFT_BANDS_MAX_TRUNCATION ? default_bands(spectrum) : 0
+            @test default_dft_bands(gpu_arch, spectrum, grid) == bands
+        end
+        S = SpectralTransform(SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU))
+        @test S.dft_bands isa SpeedyTransforms.FourierBands
+    end
+
+    # on views into a larger array, as the variables of a model are views into their fused parent
+    @testset "views into a larger array" begin
+        spectral_grid = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
+        S_fft = SpectralTransform(spectral_grid; dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid; dft_bands = 3)
+        layers = (nlayers + 1):(2nlayers)
+
+        coeffs_parent = rand(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers)
+        coeffs_parent = on_architecture(S.architecture, coeffs_parent)
+        coeffs = LowerTriangularArray(view(coeffs_parent.data, :, layers), spectral_grid.spectrum)
+        field_parent = on_architecture(S.architecture, zeros(NF, on_architecture(cpu_arch, spectral_grid.grid), 3nlayers))
+        field = Field(view(field_parent.data, :, layers), spectral_grid.grid)
+
+        transform!(field, coeffs, S)
+        reference = transform(coeffs, S_fft)
+        @test on_architecture(cpu_arch, field.data) ≈ on_architecture(cpu_arch, reference.data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, field_parent.data)[:, 1:nlayers])      # only the view is written
+        @test all(iszero, on_architecture(cpu_arch, field_parent.data)[:, (2nlayers + 1):end])
+
+        coeffs_back_parent = on_architecture(S.architecture, zeros(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers))
+        coeffs_back = LowerTriangularArray(view(coeffs_back_parent.data, :, layers), spectral_grid.spectrum)
+        transform!(coeffs_back, field, S)
+        @test on_architecture(cpu_arch, coeffs_back.data) ≈ on_architecture(cpu_arch, transform(reference, S_fft).data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, coeffs_back_parent.data)[:, 1:nlayers])
+    end
+end
+
+# The Legendre transform in bands of orders: one batched matrix product per band and direction
+# (`NNlib.batched_mul!`, the batched product of the backend) with kernels around it, see
+# SpeedyTransforms/src/legendre_bands.jl. The same transform as on the CPU and as with the kernels without
+# bands on the device.
+@testset "Legendre transform in bands of orders" begin
+    NF, truncation, nlayers = Float32, 32, 4
+    rtol = 100 * eps(NF)
+    cpu_arch = SpeedyWeather.CPU()
+
+    @testset for Grid in grid_list, legendre_bands in (1, 3)
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid, dealiasing = 3)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid, architecture = SpeedyWeather.GPU, dealiasing = 3)
+        # the references: FFTs and the Legendre transform without bands, whatever the defaults are
+        S_cpu = SpectralTransform(spectral_grid_cpu; dft_bands = 0, legendre_bands = 0)
+        S_kernels = SpectralTransform(spectral_grid_gpu; dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid_gpu; legendre_bands)
+        gpu_arch = S.architecture
+
+        # the matrices of the bands replace the two copies of the polynomials on the device
+        (; bands, polynomials, workspace) = S.legendre_bands
+        @test length(bands) == legendre_bands
+        @test all(P -> architecture(P) isa SpeedyWeather.GPU, polynomials)
+        @test size(S.legendre_polynomials.data, 2) == length(S.legendre_polynomials_transposed) == 0
+
+        # also for fewer layers than the transform was created for
+        for K in (nlayers, nlayers - 1)
+            coeffs_cpu = rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, K)
+            field_cpu = rand(NF, spectral_grid_cpu.grid, K)
+            coeffs, field = on_architecture(gpu_arch, coeffs_cpu), on_architecture(gpu_arch, field_cpu)
+
+            for unscale_coslat in (false, true)
+                # scratch memory that is read before it is written would show up as NaN
+                for scratch in (S.scratch_memory.north, S.scratch_memory.south, workspace.operands, workspace.results)
+                    fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
+                end
+                field_bands = on_architecture(cpu_arch, transform(coeffs, S; unscale_coslat).data)
+                @test field_bands ≈ transform(coeffs_cpu, S_cpu; unscale_coslat).data rtol = rtol
+                @test field_bands ≈ on_architecture(cpu_arch, transform(coeffs, S_kernels; unscale_coslat).data) rtol = rtol
+            end
+
+            for scratch in (S.scratch_memory.north, S.scratch_memory.south, workspace.operands, workspace.results)
+                fill!(scratch, eltype(scratch)(NaN))     # of the eltype: no Float64 on Metal
+            end
+            coeffs_bands = on_architecture(cpu_arch, transform(field, S).data)
+            @test coeffs_bands ≈ transform(field_cpu, S_cpu).data rtol = rtol
+            @test coeffs_bands ≈ on_architecture(cpu_arch, transform(field, S_kernels).data) rtol = rtol
+        end
+    end
+
+    # A ring closer to the Equator can have fewer orders than one closer to the pole (see "non-monotonic
+    # Legendre shortcut" above): the matrices of a band are zero for the orders a ring doesn't have, and the
+    # kernels around the products write zeros for them
+    @testset "non-monotonic Legendre shortcut" begin
+        LegendreShortcut = SpeedyTransforms.LegendreShortcutLinCubCoslat
+        spectral_grid_cpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid)
+        spectral_grid_gpu = SpectralGrid(; NF, truncation, nlayers, Grid = HEALPixGrid, architecture = SpeedyWeather.GPU)
+        S_cpu = SpectralTransform(spectral_grid_cpu; LegendreShortcut, dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid_gpu; LegendreShortcut, legendre_bands = 3)
+        @test !issorted(S_cpu.mmax_truncation)
+
+        coeffs_cpu = rand(LowerTriangularArray{Complex{NF}}, spectral_grid_cpu.spectrum, nlayers)
+        field_cpu = transform(coeffs_cpu, S_cpu)
+        field = transform(on_architecture(S.architecture, coeffs_cpu), S)
+        @test on_architecture(cpu_arch, field.data) ≈ field_cpu.data rtol = rtol
+        @test on_architecture(cpu_arch, transform(field, S).data) ≈ transform(field_cpu, S_cpu).data rtol = rtol
+    end
+
+    # by default in bands of orders from T128 on, on every GPU backend (measured to be faster with CUDA and Metal)
+    @testset "default number of bands" begin
+        (; default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION) = SpeedyTransforms
+        gpu_arch = SpeedyWeather.GPU()
+        for truncation in (32, GPU_BANDS_MIN_TRUNCATION, 256, 1024)
+            spectrum = Spectrum(; truncation, architecture = gpu_arch)
+            bands = truncation >= GPU_BANDS_MIN_TRUNCATION ? default_bands(spectrum) : 0
+            @test default_legendre_bands(gpu_arch, spectrum) == bands
+        end
+        @test default_legendre_bands(gpu_arch, Spectrum(; truncation = 256, architecture = gpu_arch)) == 4
+        S = SpectralTransform(SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU))
+        @test isnothing(S.legendre_bands)       # at T32
+    end
+
+    # on views into a larger array, as the variables of a model are views into their fused parent
+    @testset "views into a larger array" begin
+        spectral_grid = SpectralGrid(; NF, truncation, nlayers, architecture = SpeedyWeather.GPU)
+        S_kernels = SpectralTransform(spectral_grid; dft_bands = 0, legendre_bands = 0)
+        S = SpectralTransform(spectral_grid; legendre_bands = 3)
+        layers = (nlayers + 1):(2nlayers)
+
+        coeffs_parent = rand(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers)
+        coeffs_parent = on_architecture(S.architecture, coeffs_parent)
+        coeffs = LowerTriangularArray(view(coeffs_parent.data, :, layers), spectral_grid.spectrum)
+        field_parent = on_architecture(S.architecture, zeros(NF, on_architecture(cpu_arch, spectral_grid.grid), 3nlayers))
+        field = Field(view(field_parent.data, :, layers), spectral_grid.grid)
+
+        transform!(field, coeffs, S)
+        reference = transform(coeffs, S_kernels)
+        @test on_architecture(cpu_arch, field.data) ≈ on_architecture(cpu_arch, reference.data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, field_parent.data)[:, 1:nlayers])      # only the view is written
+
+        coeffs_back_parent = on_architecture(S.architecture, zeros(Complex{NF}, on_architecture(cpu_arch, spectral_grid.spectrum), 3nlayers))
+        coeffs_back = LowerTriangularArray(view(coeffs_back_parent.data, :, layers), spectral_grid.spectrum)
+        transform!(coeffs_back, field, S)
+        @test on_architecture(cpu_arch, coeffs_back.data) ≈ on_architecture(cpu_arch, transform(reference, S_kernels).data) rtol = rtol
+        @test all(iszero, on_architecture(cpu_arch, coeffs_back_parent.data)[:, 1:nlayers])
+    end
 end

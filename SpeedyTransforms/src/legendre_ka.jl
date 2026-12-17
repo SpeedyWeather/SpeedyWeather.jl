@@ -80,6 +80,9 @@ function _legendre!(
         unscale_coslat::Bool = false,               # unscale by cosine of latitude on the fly?
     ) where {NF}
 
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(g_north, g_south, specs, S, unscale_coslat)
+
     (; nlat_half) = S.grid              # dimensions
     (; legendre_polynomials_transposed) = S     # precomputed Legendre polynomials, (j, lm)
     (; jm_indices) = S                  # (j, m) loop indices precomputed for threads
@@ -149,7 +152,7 @@ end
     for r in lm_indices[lm, 3]:lm_indices[lm, 4]
         j = jm_indices[r, 1]
 
-        # SOLID ANGLE QUADRATURE WEIGHT (sinθ Δθ Δϕ) and LONGITUDE OFFSET, the complex
+        # SOLID ANGLE ΔΩ_j = 2π w_j / N_j (with the quadrature weight w_j) and LONGITUDE OFFSET, the complex
         # conjugate rotating back to the prime meridian
         ΔΩ_rotated = solid_angles[j] * conj(lon_offsets[m, j])
 
@@ -167,6 +170,9 @@ function _legendre!(                        # GRID TO SPECTRAL
         scratch_memory::ColumnScratchMemory,    # scratch memory (not used here, but for CPU _legendre!)
         S::SpectralTransform{NF, <:Architectures.GPU},        # precomputed transform
     ) where {NF}
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(specs, f_north, f_south, S, false)
+
     (; legendre_polynomials) = S            # precomputed Legendre polynomials
     (; lm_indices, jm_indices) = S          # coefficient indices precomputed for threads
     (; solid_angles, lon_offsets) = S
