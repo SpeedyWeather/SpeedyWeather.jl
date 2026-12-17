@@ -15,6 +15,9 @@ SpeedyWeather.variables(::AnalyticBandLongwave{NF}, ::SpeedyWeather.AbstractMode
 
 SpeedyWeather.initialize!(::AnalyticBandLongwave, ::SpeedyWeather.PrimitiveEquation) = nothing
 
+# the sea ice surface balance emits with the scheme's ocean emissivity
+SpeedyWeather.ocean_emissivity(scheme::AnalyticBandLongwave) = scheme.ocean_emissivity
+
 # Every constant comes from the SpeedyWeather model, so the radiation runs
 # with the host's values; SpeedyWeather stores molar masses in g mol⁻¹.
 @inline function physical_constants(model)
@@ -45,7 +48,7 @@ Base.@propagate_inbounds function SpeedyWeather.parameterization!(ij, variables,
     q_all    = SpeedyWeather.get_prognostic_step(variables.grid.humidity, time_stepping, scheme)
     dTdt_all = SpeedyWeather.get_tendency_step(variables.tendencies.grid.temperature, time_stepping, scheme)
     sst_all  = SpeedyWeather.get_prognostic_step(variables.prognostic.ocean.sea_surface_temperature,
-                                                 time_stepping, scheme)
+                                                 SpeedyWeather.time_stepper(time_stepping, :ocean), scheme)
 
     T    = @view T_all[ij, :]
     q    = @view q_all[ij, :]
@@ -68,7 +71,8 @@ Base.@propagate_inbounds function SpeedyWeather.parameterization!(ij, variables,
     geometry = column_geometry(model)
     # SpeedyWeather has no surface emissivity of its own: the scheme's values are used
     surface  = SurfaceState{NF}(
-        sea_surface_temperature  = sst_all[ij],
+        # sea ice aware: open water and ice emit together at this flux-equivalent temperature
+        sea_surface_temperature  = SpeedyWeather.ocean_surface_emission_temperature(ij, variables, sst_all, scheme, model),
         land_surface_temperature = variables.prognostic.land.soil_temperature[ij, 1],
         land_fraction            = model.land_sea_mask.land_fraction[ij],
         ocean_emissivity         = scheme.ocean_emissivity,

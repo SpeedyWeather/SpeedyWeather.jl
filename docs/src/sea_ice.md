@@ -27,72 +27,94 @@ model.sea_ice
 Note that in SpeedyWeather the sea ice model and its [albedo](@ref "Albedo") are defined
 independently, means you can have a sea ice model without affecting the albedo
 and `sea_ice=nothing` but set the sea ice concentration manually and use its albedo
-effect, this will be discussed in `ThermodynamicSeaIce` below.
+effect, this will be discussed in `ThermodynamicSeaIce` below. The sea ice concentration also
+lowers the surface longwave emission of the ocean, with any sea ice model and also with
+`sea_ice=nothing`, see [Radiation](@ref).
 
 ## Thermodynamic sea ice model
 
 Thermodynamic sea ice models do not account for advection through wind and currents or rheological processes
 but are only concerned with local freezing, ice growth and melt and the thermodynamic processes involved.
-The `ThermodynamicSeaIce` model defined here uses only sea ice concentration ``c`` in units of
-``[\text{m}^2/\text{m}^2]`` as a prognostic variable.
+`ThermodynamicSeaIce` has the sea ice volume per unit ocean area ``V`` [m] as prognostic variable
+(`variables.prognostic.ocean.sea_ice_volume`) and the ice surface temperature ``T_i``
+(`sea_ice_surface_temperature`). The sea ice concentration ``ℵ`` (the area fraction of the ocean covered by ice)
+and the ice thickness ``h`` follow from ``V``.
 
-Melting and freezing is dependent on the sea surface temperature ``SST`` at the previous time step ``i-1``
-and the current ``i`` and air-sea fluxes applied to get from one time step to the other.
-Sea ice may modify the sea surface temperatures SST (particularly in the case of freezing) and so we denote the
-uncorrected SST with ``SST^*`` meaning that the sea ice time step has not been applied yet.
-The time step size is ``\Delta t``.
+### Thickness and concentration
 
-Air-sea fluxes ``F`` of heat and humidity are reduced following a simple sea ice concentration-dependent
-scaling
-
-```math
-F \leftarrow \frac{F}{1 + \frac{c_{i-1}}{c_s}} \\
-```
-With ``c_s = 0.01`` meaning that at a sea ice concentration of ``c_{i-1} = 1`` at the previous time step only 1% of the
-flux goes through the ice. The albedo ``a`` is chosen linearly with respect to sea ice concentration
+The ice thickness is tied to the concentration,
+``h(ℵ) = h_{thin} + (h_{pack} - h_{thin}) ℵ``, with ``h_{thin} = 0.2~\text{m}`` (`thin_ice_thickness`) and
+``h_{pack} = 2.5~\text{m}`` (`pack_ice_thickness`): a low concentration is new, thin ice and full cover is thick pack
+ice. This closure is a choice made for SpeedyWeather, not taken from the literature. The volume ``V = ℵ h(ℵ)`` is
+inverted exactly,
 
 ```math
-a = a_o + c_{i-1}*(a_i - a_o)
+ℵ(V) = \frac{2V}{h_{thin} + \sqrt{h_{thin}^2 + 4 (h_{pack} - h_{thin}) V}}
 ```
-with ``a_o = 0.06`` the albedo of ocean, and ``a_i = 0.6`` the albedo of ice.
+for ``0 \leq V \leq h_{pack}``. Beyond full cover the ice thickens, ``h = V``.
 
-Now determine a tendency in sea ice concentration ``\Delta c`` from the melting and freezing, both proportional to the
-difference of the sea surface temperature to freezing temperature with freeze rate ``f`` in ``[\text{m}^2/\text{m}^2/K]``
-and melt rate ``m`` in ``[\text{m}^2/\text{m}^2/s/K]``. The freeze rate misses a ``1/s`` in the units as it is applied with
-``1/\Delta t`` below because ``\min(SST_i^* - T_f, 0)`` estimates ``\Delta t rF`` from above not purely the
-(insulated) flux ``rF``
+### Ice surface temperature
+
+Each ocean grid point is split into open water ``1 - ℵ`` at the sea surface temperature and ice ``ℵ`` at its
+surface temperature ``T_i``, which, as the surface tiles of the IFS [IFSCycle50r1](@citep), have their own albedo,
+heat and humidity drag and turbulent fluxes (the momentum drag is not tiled); the atmosphere receives their
+area-weighted mean. Heat is conducted through the ice
+(zero-layer model, [Semtner1976](@citet)), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
+``T_f`` with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the
+surface energy balance
 
 ```math
-\begin{aligned}
-\Delta c &= -m \max(SST_i^* - T_f, 0) - \frac{f}{\Delta t} \min(SST_i^* - T_f, 0) \\
-c_i^* &= c_{i-1} + \Delta t \Delta c
-\end{aligned}
+ϵσT_i^4 + \frac{k}{h}(T_i - T_f) + c_p C_H (T_i - T_a) + L_v C_Q (q^*(T_i) - q_a) = (1 - α_i) R_{sd} + R_{ld}
 ```
+with the ocean emissivity ``ϵ`` of the longwave scheme, the ice albedo ``α_i`` (`albedo_ice` of the ocean albedo),
+the downward shortwave ``R_{sd}`` and longwave ``R_{ld}`` at the surface, and the sensible and latent heat exchange with
+the air of temperature ``T_a`` and humidity ``q_a`` as in the surface fluxes, ``C_H = ρ C_h |V|`` and
+``C_Q = ρ C_q |V|``, with drag coefficients over ice from the bulk Richardson number at ``T_i`` and a roughness length
+of ``10^{-3}`` m (`roughness_length`, as the IFS). Evaporation from ice uses the latent heat of condensation as
+everywhere in SpeedyWeather and does not remove ice. The balance is solved in the sea ice time step with six Newton
+steps (`newton_steps`) from the previous ``T_i``, bounded below by 150 K (`minimum_temperature`, which only acts on
+unphysical inputs) and capped at the melting temperature ``T_m = 0˚C`` (`melting_temperature`); the surplus then melts
+ice at the top. The next time step's radiation, drag and fluxes use
+this ``T_i``. Like open water and land, the ice absorbs all of the downward longwave and emits ``ϵσT_i^4``;
+none of the longwave schemes reflects longwave radiation at the surface.
 
-These corrections are not applied directly in place. The sea ice concentration bound is enforced
-exactly, after the full time step, via `filter!` (see [Filtering](@ref) below). The sea surface
-temperature correction, however, is only added as a tendency (alongside the other SST tendencies,
-e.g. from radiative and turbulent fluxes) for the time stepper to integrate; there is no
-equivalent post-hoc clamp for sea surface temperature. So while ``c_i`` is always exactly within
-``[0, 1]``, ``SST_i \geq T_f`` is only approximately enforced (exactly so for an isolated
-Euler-forward step, but not guaranteed once other sea surface temperature tendencies act within
-the same time step too):
+### Energy budget
 
-```math
-\begin{aligned}
-SST_i &\approx \max(SST_i^*, T_f) \\
-c_i &= \max( \min( c_i^*, 1) , 0)
-\end{aligned}
-```
+The ocean under the ice is charged exactly the surface fluxes the atmosphere receives, so energy is conserved. The
+`SlabOcean` subtracts the top melt from its budget and `ThermodynamicSeaIce` turns it into a loss of ice volume,
+``dV/dt = -ℵ \times \text{surplus}/(ρ_i L_f)`` with ``ρ_i = 917~\text{kg/m}^3`` and ``L_f = 3.34 \times 10^5~\text{J/kg}``
+(`density`, `latent_heat_fusion`). After every time step `filter!` applies, with ``C`` the heat capacity per area of
+the mixed layer,
+
+1. top melt beyond the ice present warms the ocean instead, ``SST \leftarrow SST + ρ_i L_f \max(-V, 0)/C``;
+2. freezing: the ocean's heat deficit below freezing becomes ice, ``V \leftarrow V + C \max(T_f - SST, 0)/(ρ_i L_f)``;
+3. bottom melt: a flux ``γ \max(SST - T_f, 0)`` per ice area melts at most the ice present, paid for by the ocean,
+   with ``γ = ρ_w c_w c_h u^*`` [MaykutMcPhee1995](@citep), ``c_h = 0.006`` (`basal_heat_transfer_coefficient`) and
+   a fixed ``u^* = 0.005~\text{m/s}`` (`ocean_friction_velocity`) as in Icepack [Icepack2026](@citep), about
+   ``125~\text{W/m}^2\text{/K}``.
+
+Then ``ℵ = ℵ(V)``, and ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. A change of the SST smaller than
+its precision rounds (Float32: about ``3 \cdot 10^{-5}`` K), so the ice melts or freezes only as much as the rounded SST
+change pays for, and no latent heat is lost to rounding.
+Over a prescribed ocean the SST is not changed; its heat deficit below freezing with a nominal 50 m mixed layer
+(`prescribed_ocean_heat_capacity`) sets a minimum ice volume.
+
+The albedo of the ocean part blends linearly with the concentration, ``α = α_o + ℵ(α_i - α_o)``, with ``α_i = 0.6``
+(`OceanSeaIceAlbedo` and `JinOceanAlbedo`), which also store ``α_i`` for the ice surface balance. With an ocean albedo
+without sea ice (e.g. `GlobalConstantAlbedo`) the ice uses that albedo. `PrescribedSeaIce` and `sea_ice = nothing`
+have no ice surface temperature: their ice emits at the surface air temperature (at most the SST) and the heat and
+humidity fluxes are reduced by ``1 + ℵ/c_s`` with ``c_s = 0.01`` (`sea_ice_insulation` of the ocean fluxes).
+
+Setting the sea ice concentration directly, e.g. with `set!(simulation, sea_ice_concentration=...)`, is overwritten
+by the concentration of the ice volume after the next time step: set the `sea_ice_volume` instead
+(``V = ℵ h(ℵ)``). Initial concentrations are converted to volumes in `initialize!`.
 
 ### Filtering
 
-Sea ice concentration cannot always be kept in ``[0, 1]`` through a tendency alone (e.g. when
-combined with other tendencies that push it outside those bounds), so `ThermodynamicSeaIce`
-clamps it after the time step instead. SpeedyWeather calls `filter!(vars, model.sea_ice, model)`
+SpeedyWeather calls `filter!(vars, model.sea_ice, model)`
 (and similarly for `model.ocean`, `model.land`) once every time step, after all prognostic
 variables have been updated, so that components can apply such corrections that don't fit
-naturally into a tendency. (See also [Ocean models](@ref) and
+naturally into a tendency, here freezing and bottom melt. (See also [Ocean models](@ref) and
 [Land surface model](@ref) for the respective `filter!` methods.)
 
 ### Usage
@@ -117,12 +139,6 @@ model = PrimitiveWetModel(spectral_grid; sea_ice, albedo)
 nothing # hide
 ```
 
-Note that the insulating factor (``r`` above) of sea ice on air-sea fluxes is controlled
-in `SlabOcean` which takes as keyword argument `sea_ice_insulation = (x) -> x` a function
-of one argument (the sea ice concentration) yielding the reduction of air-sea fluxes,
-see [Slab ocean](@ref). So you likely want to map 0 to 0 with that function to have
-no insulation (i.e. no impact) in the case of no ice.
-
 ## Output
 
 And output is added like
@@ -130,6 +146,17 @@ And output is added like
 ```@example sea_ice
 add!(model, OutputVariables.SeaIceConcentration())
 ```
+
+With `ThermodynamicSeaIce` also its sea ice volume per unit ocean area (the prognostic variable) and the
+ice surface temperature
+
+```@example sea_ice
+add!(model, OutputVariables.SeaIceVolume(), OutputVariables.SeaIceSurfaceTemperature())
+```
+
+A restart file written before the sea ice volume became the prognostic variable has a concentration but no
+volume. Set the volume from the concentration after such a restart, e.g. with
+`V = SpeedyWeather.sea_ice_volume.(ℵ, Ref(model.sea_ice))`.
 
 or as part of `OutputVariables.Ocean()`
 

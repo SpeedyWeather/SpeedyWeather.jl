@@ -96,3 +96,51 @@ end
     @test all(isfinite, simulation.variables.parameterizations.outgoing_longwave)
     @test all(isfinite, simulation.variables.prognostic.temperature)
 end
+
+@testset "Surface longwave emission over sea ice" begin
+    @testset for radiation in (
+            Radiation(spectral_grid; shortwave = nothing, longwave = AnalyticBandLongwave(spectral_grid)),
+            ClearSkyEcCKDRadiation(spectral_grid),
+        )
+        # PrescribedSeaIce: the ice emits at the surface air temperature (here colder than the sea surface)
+        model = PrimitiveWetModel(spectral_grid; radiation, parameterizations = (:radiation,), sea_ice = PrescribedSeaIce())
+        initialize!(model.radiation, model)
+        variables = Variables(model)
+        @test haskey(variables.prognostic.ocean, :sea_ice_concentration)
+
+        function surface_longwave_up(sea_ice_concentration)
+            set_test_state!(variables, model)       # sea surface temperature 295 K everywhere, above the air
+            variables.prognostic.ocean.sea_ice_concentration .= sea_ice_concentration
+            variables.parameterizations.surface_air_temperature .= 250
+            SpeedyWeather.column_parameterizations!(variables, model)
+            return Array(variables.parameterizations.ocean.surface_longwave_up), Array(variables.parameterizations.land.surface_longwave_up)
+        end
+        ocean_open, land_open = surface_longwave_up(0)
+        ocean_ice, land_ice = surface_longwave_up(1)
+        @test all(ocean_ice .< ocean_open)          # ice at 250 K emits less than open water at 295 K
+        @test land_ice == land_open                 # land unaffected
+
+        # ThermodynamicSeaIce: the ice emits at its surface temperature of the previous sea ice time step,
+        # which the radiation only reads, with the scheme's ocean emissivity also in the ice surface balance
+        model = PrimitiveWetModel(spectral_grid; radiation, parameterizations = (:radiation,))
+        @test model.sea_ice isa ThermodynamicSeaIce
+        @test SpeedyWeather.ocean_emissivity(model) ==
+            (radiation isa ClearSkyEcCKDRadiation ? radiation.surface_emissivity : radiation.longwave.ocean_emissivity)
+        initialize!(model.radiation, model)
+        variables = Variables(model)
+        (; ocean) = variables.prognostic
+        function ice_longwave_up(T_i)
+            set_test_state!(variables, model)
+            ocean.sea_surface_temperature .= model.sea_ice.freezing_temperature
+            ocean.sea_ice_concentration .= 1
+            ocean.sea_ice_volume .= model.sea_ice.pack_ice_thickness
+            ocean.sea_ice_surface_temperature .= T_i
+            SpeedyWeather.column_parameterizations!(variables, model)
+            @test all(ocean.sea_ice_surface_temperature .== T_i)     # read only
+            return Array(variables.parameterizations.ocean.surface_longwave_up)
+        end
+        cold, warm = ice_longwave_up(240), ice_longwave_up(260)
+        @test all(isfinite, cold)
+        @test all(cold .< warm)                     # the ice emits at its own surface temperature
+    end
+end

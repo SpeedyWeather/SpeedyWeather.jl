@@ -118,8 +118,8 @@ function time_step!(
     if ~model.dynamics_only                 # switch on/off all physics parameterizations
         greenhouse_gases_time_step!(vars, model)
         parameterization_tendencies!(vars, model)
+        sea_ice_timestep!(vars, model)      # ice surface balance and top melt, before the ocean uses them
         ocean_timestep!(vars, model)
-        sea_ice_timestep!(vars, model)
         land_timestep!(vars, model)         # soil moisture and temperature,...
     end
 

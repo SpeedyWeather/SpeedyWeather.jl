@@ -43,8 +43,18 @@ initialize!(::ConstantDrag, ::PrimitiveEquation) = nothing
     vars.parameterizations.ocean.boundary_layer_drag_momentum[ij] = scheme.ocean_drag
     vars.parameterizations.ocean.boundary_layer_drag_heat[ij] = scheme.ocean_drag
     vars.parameterizations.ocean.boundary_layer_drag_humidity[ij] = scheme.ocean_drag
+
+    # drag over sea ice, for sea ice models with an ice surface temperature
+    no_value = zero(scheme.ocean_drag)
+    sea_ice_drag!(ij, vars, get_sea_ice(model), no_value, no_value, no_value, scheme, model)
     return nothing
 end
+
+"""$(TYPEDSIGNATURES)
+Drag over the sea ice part of grid point `ij` for sea ice models with an ice surface temperature of their own (see
+`ThermodynamicSeaIce`), returning the bulk Richardson number of the ocean part. Without (`PrescribedSeaIce`,
+`nothing`) the ocean part is treated as open water and `Ri_water` is returned."""
+@propagate_inbounds sea_ice_drag!(ij, vars, sea_ice, Ri_water, z, ΔΦ₀, drag, model) = Ri_water
 
 export BulkRichardsonDrag
 
@@ -115,7 +125,9 @@ variables(drag::BulkRichardsonDrag) = (
     # they call it Ri_a = Ri_land/Ri_ocean here
     ΔΦ₀ = gravity * z     # geopotential height relative to surface
     Ri_land, Ri_ocean = bulk_richardson_surface(ij, ΔΦ₀, vars, atmosphere, drag, time_stepping)
-    vars.parameterizations.surface_bulk_richardson[ij] = land_fraction * Ri_land + (1 - land_fraction) * Ri_ocean
+    # with sea ice: the drag over ice is stored separately, the ocean part's Ri is the mean of water and ice
+    Ri_ocean_mean = sea_ice_drag!(ij, vars, get_sea_ice(model), Ri_ocean, z, ΔΦ₀, drag, model)
+    vars.parameterizations.surface_bulk_richardson[ij] = land_fraction * Ri_land + (1 - land_fraction) * Ri_ocean_mean
     Ri_cutoff = drag.Richardson_cutoff
     (; drag_min) = drag
 

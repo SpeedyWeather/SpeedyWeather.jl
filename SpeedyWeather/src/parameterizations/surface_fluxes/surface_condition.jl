@@ -211,7 +211,7 @@ initialize!(::LearnedWindSlowdown, ::PrimitiveEquation) = nothing
             vars.prognostic.ocean.sea_surface_temperature,
             time_stepper(time_stepping, :ocean), ws,
         )
-        T_skin += (one(land_fraction) - land_fraction) * ocean_temp[ij]
+        T_skin += (one(land_fraction) - land_fraction) * ocean_skin_temperature(ij, vars, ocean_temp[ij])
     end
 
     # Surface virtual temperature
@@ -291,7 +291,7 @@ initialize!(::BeljaarsWindGust, ::PrimitiveEquation) = nothing
     SST = get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature, ts, surface_condition)[ij]
     ts = time_stepper(model.time_stepping, :land)
     T_land = get_prognostic_step(vars.prognostic.land.soil_temperature, ts, surface_condition)[ij, 1]
-    T_skin = SST * (1 - land_fraction) + T_land * land_fraction
+    T_skin = ocean_skin_temperature(ij, vars, SST) * (1 - land_fraction) + T_land * land_fraction
 
     # Calculate skin virtual temperature
     q_skin = saturation_humidity(T_skin, pₛ, atmosphere)
