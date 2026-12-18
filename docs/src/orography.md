@@ -78,9 +78,22 @@ The smoothing is controlled with the keyword `smoothing`, a `NamedTuple` with an
 `enabled` (`true`/`false` to switch smoothing on/off), `power` (power of the Laplacian),
 `strength` (factor the highest degree is multiplied by) and `fraction` (fraction of highest
 wavenumbers to smooth), the same as for `set!` below, see `SpeedyWeather.spectral_smoothing_grid!`.
-Parameters not given take their default values.
-An orogaphy at T86 resolution (1-based) that is as smooth as it would be at T43
-(controlled by `fraction`, the fraction of highest wavenumbers
+Parameters not given take their default values. To compare, the orography without any
+smoothing, i.e. only the grid-cell average of the high-resolution orography, is
+
+```@example orography
+orography = EarthOrography(spectral_grid, smoothing=(enabled=false,))
+initialize!(orography, model)
+
+heatmap(orography.orography, title="Earth's orography at T86 resolution, no smoothing")
+save("earth_orography_unsmoothed.png", ans) # hide
+nothing # hide
+```
+![EarthOrography_unsmoothed](earth_orography_unsmoothed.png)
+
+which has higher peaks and sharper coastlines but is blocky at the grid-cell edges.
+An orography at T86 resolution (1-based) that is as smooth as it would be at T43
+(controlled by `fraction`, the fraction of highest wavenumbers that are removed,
 which are the top half here, about T43 to T86) for example can be created with
 
 ```@example orography
