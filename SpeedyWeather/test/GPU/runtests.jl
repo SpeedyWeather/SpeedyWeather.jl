@@ -38,6 +38,9 @@ include("kernels_GPU.jl")
 # BROADCASTING
 include("broadcasting.jl")
 
+# TIME STEPPING
+include("time_stepping.jl")
+
 # SPECTRAL TRANSFORMS
 include("spectral_transform.jl")
 
@@ -57,6 +60,7 @@ include("vertical_integration.jl")
 include("barotropic.jl")
 include("shallowwater.jl")
 include("primitive_wet.jl")
+include("ocean_heat_transport.jl")
 
 # COPY! AND DEEPCOPY OF THE VARIABLES, CPU <-> GPU, FUSED VARIABLES REMAIN VIEWS OF THEIR PARENTS
 include("copy_variables.jl")

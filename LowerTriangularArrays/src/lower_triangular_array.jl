@@ -157,6 +157,10 @@ end
 
 @inline Base.dataids(L::LowerTriangularArray) = Base.dataids(L.data)
 
+# compare the data directly so that Base's finer checks apply, e.g. views of the same parent with
+# disjoint indices (such as two time steps) don't alias and broadcasting between them doesn't copy
+@inline Base.mightalias(A::LowerTriangularArray, B::LowerTriangularArray) = Base.mightalias(A.data, B.data)
+
 # CREATE INSTANCES (ZEROS, ONES, UNDEF)
 for f in (:zeros, :ones, :rand, :randn)
     # rand and randn additionally accept a random number generator as optional first argument

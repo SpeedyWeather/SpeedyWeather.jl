@@ -43,6 +43,9 @@ function _legendre!(
         S::SpectralTransform;                   # precomputed transform
         unscale_coslat::Bool = false,           # unscale by cosine of latitude on the fly?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(g_north, g_south, specs, S, unscale_coslat)
+
     (; nlat_half) = S.grid                  # dimensions
     (; lmax, mmax) = S.spectrum            # 1-based max degree l, order m of spherical harmonics
     (; legendre_polynomials) = S            # precomputed Legendre polynomials
@@ -136,6 +139,9 @@ function _legendre!(                        # GRID TO SPECTRAL
         S::SpectralTransform;                   # precomputed transform
         add::Bool = false,                      # accumulate onto `specs` instead of overwriting it?
     )
+    # in bands of orders with batched matrix products instead, see legendre_bands.jl
+    isnothing(S.legendre_bands) || return _legendre_bands!(specs, f_north, f_south, S, add)
+
     (; nlat) = S                            # dimensions
     (; nlat_half) = S.grid
     (; lmax, mmax) = S.spectrum             # 1-based max degree l, order m of spherical harmonics
@@ -165,8 +171,8 @@ function _legendre!(                        # GRID TO SPECTRAL
     return @inbounds for j_north in 1:nlat_half    # symmetry: loop over northern latitudes only
         j = j_north                         # symmetric index / ring-away from pole index
 
-        # SOLID ANGLES including quadrature weights (sinθ Δθ) and azimuth (Δϕ) on ring j
-        ΔΩ = solid_angles[j]                # = sinθ Δθ Δϕ, solid angle for a grid point
+        # SOLID ANGLES including quadrature weights w_j and longitude 2π/N_j on ring j
+        ΔΩ = solid_angles[j]                # = ΔΩ_j = 2π w_j / N_j, solid angle for a grid point
 
         lm = 1                              # single running index for spherical harmonics
         for m in 1:(mmax_truncation[j] + 1)   # Σ_{m=0}^{mmax}, but 1-based index, shortened to mmax_truncation

@@ -19,6 +19,19 @@ import SpeedyWeatherInternals.Architectures: GPU
 # runs on) — pass `gpu_graphs = true` explicitly to opt in.
 default_gpu_graphs(::AMDGPU.ROCBackend) = false
 
+# Legendre transform in bands of orders (batched products of rocBLAS via NNlib, legendre_bands.jl) from the
+# same truncation on and with the same number of bands as with CUDA and Metal, see `default_legendre_bands`.
+# Not measured with AMDGPU.
+import SpeedyTransforms: default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION
+default_legendre_bands(::AMDGPU.ROCBackend, spectrum::AbstractSpectrum) =
+    spectrum.mmax < GPU_BANDS_MIN_TRUNCATION ? 0 : default_bands(spectrum)
+
+# Fourier transform as truncated DFT in bands of latitude rings (batched products of rocBLAS via NNlib,
+# fourier_bands.jl) by default, with the same number of bands as with CUDA, in place of the FFTs below (which
+# remain with `dft_bands = 0`). The number of bands was measured with CUDA on an Nvidia H100, not with AMDGPU.
+import SpeedyTransforms: default_dft_bands, gpu_dft_bands
+default_dft_bands(::AMDGPU.ROCBackend, spectrum::AbstractSpectrum, grid::AbstractGrid) = gpu_dft_bands(spectrum, grid)
+
 # trim AMDGPU's memory pool, see `clear_fourier_graph_cache!`
 SpeedyTransforms.reclaim!(::GPU{<:AMDGPU.ROCBackend}) = (AMDGPU.reclaim(); nothing)
 

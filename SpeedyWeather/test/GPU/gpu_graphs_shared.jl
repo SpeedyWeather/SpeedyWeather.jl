@@ -13,6 +13,8 @@
 # default for `SpectralTransform`'s `gpu_graphs` keyword on AMDGPU — that's intentional, it's the
 # same trust decision, not a separate toggle.
 
+# All transforms here are with FFTs (`dft_bands = 0`): the Fourier transform as truncated DFT in bands of
+# rings, the default on some backends, has no graphs.
 function test_gpu_graphs(ext, prefix)
     @testset "$prefix Graphs: clearing the cache reclaims device memory" begin
         if ext !== nothing
@@ -22,7 +24,7 @@ function test_gpu_graphs(ext, prefix)
             @test SpeedyTransforms.reclaim!(architecture) === nothing
 
             spectral_grid = SpectralGrid(; truncation = 32, nlayers = 8, architecture)
-            S = SpectralTransform(spectral_grid; gpu_graphs = true)
+            S = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0)
             transform(rand(Float32, spectral_grid.grid, spectral_grid.nlayers), S)
 
             @test SpeedyTransforms.clear_fourier_graph_cache!(gc = false) === nothing
@@ -41,7 +43,7 @@ function test_gpu_graphs(ext, prefix)
             spectral_grid = SpectralGrid(; truncation = 32, nlayers = 8, architecture = SpeedyWeather.GPU())
             # gpu_graphs explicit: default is backend-dependent (see `default_gpu_graphs`), this
             # test specifically exercises the graphs-enabled path
-            model = PrimitiveWetModel(spectral_grid; spectral_transform = SpectralTransform(spectral_grid; gpu_graphs = true))
+            model = PrimitiveWetModel(spectral_grid; spectral_transform = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0))
             simulation = initialize!(model)
 
             SpeedyTransforms.clear_fourier_graph_cache!()
@@ -79,7 +81,7 @@ function test_gpu_graphs(ext, prefix)
     @testset "$prefix Graphs: per-step views of one buffer reuse a single graph" begin
         if ext !== nothing && SpeedyTransforms.default_gpu_graphs(SpeedyWeather.GPU())
             spectral_grid = SpectralGrid(; truncation = 32, nlayers = 8, architecture = SpeedyWeather.GPU())
-            S = SpectralTransform(spectral_grid; gpu_graphs = true)
+            S = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0)
             nlayers = spectral_grid.nlayers
 
             gridded = rand(spectral_grid.GridVariableXYZT, spectral_grid.grid, nlayers, 2)
@@ -116,8 +118,8 @@ function test_gpu_graphs(ext, prefix)
             architecture = SpeedyWeather.GPU()
             spectral_grid = SpectralGrid(; truncation = 32, nlayers = 8, architecture)
             (; NF, grid, spectrum, nlayers) = spectral_grid
-            S = SpectralTransform(spectral_grid; gpu_graphs = true)
-            S_reference = SpectralTransform(spectral_grid; gpu_graphs = false)     # with its own scratch memory
+            S = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0)
+            S_reference = SpectralTransform(spectral_grid; gpu_graphs = false, dft_bands = 0)     # with its own scratch memory
             scratches = [SpeedyTransforms.ScratchMemory(NF, architecture, grid, nlayers) for _ in 1:2]
             n_graphs(execs) = sum(length(getfield(c, execs)) for c in values(SpeedyTransforms.GRAPH_CACHES); init = 0)
 
@@ -155,7 +157,7 @@ function test_gpu_graphs(ext, prefix)
     return @testset "$prefix Graphs: add=true accumulates exactly once and uses its own graph" begin
         if ext !== nothing && SpeedyTransforms.default_gpu_graphs(SpeedyWeather.GPU())
             spectral_grid = SpectralGrid(; truncation = 16, nlayers = 4, architecture = SpeedyWeather.GPU())
-            S = SpectralTransform(spectral_grid; gpu_graphs = true)
+            S = SpectralTransform(spectral_grid; gpu_graphs = true, dft_bands = 0)
             nlayers = spectral_grid.nlayers
             specs = rand(ComplexF32, spectral_grid.spectrum, nlayers)
             field = zeros(Float32, spectral_grid.grid, nlayers)

@@ -252,10 +252,8 @@ function UV_from_vor!(
         S::AbstractSpectralTransform;
         radius = DEFAULT_RADIUS,
     )
-    (; vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2) = S.gradients
     @boundscheck ismatching(S, U) || throw(DimensionMismatch(S, U))
-
-    launch!(architecture(U), SpectralWorkOrder, size(U), _UV_from_vor_kernel!, U, V, vor, vor.spectrum.l_indices, vor.spectrum.lmax, vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2)
+    _UV_from_vor!(U, V, vor, S)
 
     # *radius scaling if not unit sphere (*radius² for ∇⁻² then /radius to get from stream function to velocity)
     if radius != 1
@@ -263,6 +261,13 @@ function UV_from_vor!(
         V .*= radius
     end
 
+    return U, V
+end
+
+# U, V from vorticity on the unit sphere with a kernel (array operations on Reactant, see SpeedyTransformsReactantExt)
+function _UV_from_vor!(U, V, vor, S::AbstractSpectralTransform)
+    (; vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2) = S.gradients
+    launch!(architecture(U), SpectralWorkOrder, size(U), _UV_from_vor_kernel!, U, V, vor, vor.spectrum.l_indices, vor.spectrum.lmax, vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2)
     return U, V
 end
 
@@ -323,10 +328,8 @@ function UV_from_vordiv!(
         S::AbstractSpectralTransform;
         radius = DEFAULT_RADIUS,
     )
-    (; vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2) = S.gradients
     @boundscheck ismatching(S, U) || throw(DimensionMismatch(S, U))
-
-    launch!(architecture(U), SpectralWorkOrder, size(U), _UV_from_vordiv_kernel!, U, V, vor, div, vor.spectrum.l_indices, vor.spectrum.lmax, vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2)
+    _UV_from_vordiv!(U, V, vor, div, S)
 
     # *radius scaling if not unit sphere (*radius² for ∇⁻², then /radius to get from stream function to velocity)
     if radius != 1
@@ -335,6 +338,13 @@ function UV_from_vordiv!(
         V .*= radius
     end
 
+    return U, V
+end
+
+# U, V from vorticity and divergence on the unit sphere with a kernel (array operations on Reactant)
+function _UV_from_vordiv!(U, V, vor, div, S::AbstractSpectralTransform)
+    (; vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2) = S.gradients
+    launch!(architecture(U), SpectralWorkOrder, size(U), _UV_from_vordiv_kernel!, U, V, vor, div, vor.spectrum.l_indices, vor.spectrum.lmax, vordiv_to_uv_x, vordiv_to_uv1, vordiv_to_uv2)
     return U, V
 end
 
@@ -521,14 +531,8 @@ function ∇!(
         S::AbstractSpectralTransform{NF};           # includes precomputed arrays
         radius = DEFAULT_RADIUS,                # scale with radius if provided, otherwise unit sphere
     ) where {NF}
-    (; grad_y1, grad_y2) = S.gradients
-    (; m_indices) = p.spectrum
     @boundscheck ismatching(S, p) || throw(DimensionMismatch(S, p))
-
-    # TODO: there's currently a scalar indexing error when using p direclty instead of p.data, this should be fixed
-    @. dpdx = complex(0, m_indices - one(NF)) * p.data
-
-    launch!(architecture(dpdy), SpectralWorkOrder, size(dpdy), dpdy_kernel!, dpdy, p.data, grad_y1, grad_y2)
+    _∇!(dpdx, dpdy, p, S)
 
     # 1/radius factor if not unit sphere
     if radius != 1
@@ -537,6 +541,18 @@ function ∇!(
         dpdy .*= R⁻¹
     end
 
+    return dpdx, dpdy
+end
+
+# zonal and meridional gradient on the unit sphere with a broadcast and a kernel
+# (array operations on Reactant, see SpeedyTransformsReactantExt)
+function _∇!(dpdx, dpdy, p, S::AbstractSpectralTransform{NF}) where {NF}
+    (; grad_y1, grad_y2) = S.gradients
+    (; m_indices) = p.spectrum
+
+    # TODO: there's currently a scalar indexing error when using p direclty instead of p.data, this should be fixed
+    @. dpdx = complex(0, m_indices - one(NF)) * p.data
+    launch!(architecture(dpdy), SpectralWorkOrder, size(dpdy), dpdy_kernel!, dpdy, p.data, grad_y1, grad_y2)
     return dpdx, dpdy
 end
 
