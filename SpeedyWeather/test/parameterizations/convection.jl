@@ -339,21 +339,28 @@ end
     end
 
     @testset "Elevated convection" begin
-        # the rainiest column with a cold and dry lowermost layer: the surface parcel is not buoyant,
-        # the most unstable parcel starts above the surface layer and convects. The geopotential is not
-        # recomputed: its change (≈ 1 m) is negligible against 3 K in the moist static energy
-        ij = argmax(ij -> rain_surface[ij], 1:npoints)
-        temp_surface, humid_surface = temp[ij, nlayers], humid[ij, nlayers]
-        temp[ij, nlayers] -= 3
-        humid[ij, nlayers] *= 0.6
+        # a cold and dry lowermost layer in all columns: in the columns that rained, the surface parcel is not
+        # buoyant anymore, the most unstable parcel starts above the lowermost layer and convects in many of
+        # them, not in all (≈ 60 % at T32, also with 8 layers): in the others the convection was driven by
+        # the lowermost layer alone. Statistics over all columns, a single column depends on the spin-up,
+        # which differs between machines. The geopotential is not recomputed: its change (≈ 1 m) is
+        # negligible against 3 K in the moist static energy
+        raining = filter(ij -> rain_surface[ij] > 0, 1:npoints)
+        temp_surface, humid_surface = temp[:, nlayers], humid[:, nlayers]
+        temp[:, nlayers] .-= 3
+        humid[:, nlayers] .*= 0.6f0
 
+        surface = convect!(vars, model.convection, model)
         most_unstable = MostUnstableParcel(spectral_grid)
-        @test convect!(vars, model.convection, model).rain[ij] == 0
-        (; dT, dq, rain) = convect!(vars, BettsMillerConvection(spectral_grid; parcel = most_unstable), model)
-        @test start(most_unstable, ij)[1] < nlayers
-        @test rain[ij] > 0
-        @test dT[ij, nlayers] == dq[ij, nlayers] == 0
+        (; dT, dq, rain, snow) = convect!(vars, BettsMillerConvection(spectral_grid; parcel = most_unstable), model)
+        elevated = filter(raining) do ij     # rain or snow: the colder lowermost layer can turn rain into snow
+            surface.rain[ij] + surface.snow[ij] == 0 && rain[ij] + snow[ij] > 0 && start(most_unstable, ij)[1] < nlayers
+        end
+        @test count(ij -> surface.rain[ij] + surface.snow[ij] > 0, raining) <= length(raining) ÷ 10
+        @test length(elevated) >= length(raining) ÷ 4
+        @test all(ij -> dT[ij, nlayers] == dq[ij, nlayers] == 0, elevated)
 
-        temp[ij, nlayers], humid[ij, nlayers] = temp_surface, humid_surface    # restore the state
+        temp[:, nlayers] .= temp_surface        # restore the state
+        humid[:, nlayers] .= humid_surface
     end
 end
