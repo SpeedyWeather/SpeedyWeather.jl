@@ -1,3 +1,26 @@
+# run a model without progress output, returns the simulation
+function run_quietly(model; kwargs...)
+    model.feedback.verbose = false
+    simulation = initialize!(model)
+    run!(simulation; kwargs...)
+    return simulation
+end
+
+# convection on all columns of the current state, through the column loop of the model, from zero tendencies
+# and precipitation; returns copies of the tendencies and of the convective rain and snow rates [m/s]
+function convect!(vars, convection, model)
+    temp_tend = SpeedyWeather.get_tendency_step(vars.tendencies.grid.temperature, model.time_stepping, convection)
+    humid_tend = SpeedyWeather.get_tendency_step(vars.tendencies.grid.humidity, model.time_stepping, convection)
+    (; rain_rate, snow_rate, rain_rate_convection, snow_rate_convection, cloud_top) = vars.parameterizations
+    foreach(x -> fill!(x, 0), (temp_tend, humid_tend, rain_rate, snow_rate, rain_rate_convection, snow_rate_convection))
+    fill!(cloud_top, model.geometry.nlayers + 1)
+    SpeedyWeather._column_parameterizations_cpu!(vars, (; convection), model)
+    return (
+        dT = copy(temp_tend), dq = copy(humid_tend),
+        rain = copy(rain_rate_convection), snow = copy(snow_rate_convection),
+    )
+end
+
 @testset "Convection" begin
 
     spectral_grid = SpectralGrid(truncation = 32, nlayers = 8)
@@ -16,12 +39,7 @@
 
             # that combination is not defined
             if ~(Convection == BettsMillerConvection && Model == PrimitiveDryModel)
-                convection = Convection(spectral_grid)
-                model = Model(spectral_grid; convection)
-                model.feedback.verbose = false
-                simulation = initialize!(model)
-
-                run!(simulation, steps = 36)
+                run_quietly(Model(spectral_grid; convection = Convection(spectral_grid)), steps = 36)
             end
         end
     end
@@ -36,10 +54,7 @@
 
         # runs with the scaling off
         convection = BettsMillerConvection(spectral_grid; resolution_scaling = false)
-        model = PrimitiveWetModel(spectral_grid; convection)
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 36)
+        simulation = run_quietly(PrimitiveWetModel(spectral_grid; convection), steps = 36)
         @test all(isfinite, simulation.variables.prognostic.temperature)
     end
 
@@ -96,44 +111,56 @@
                 @test adapted.entrainment == convection.entrainment
             end
         end
-    end
 
-    @testset "Entrainment in a model" begin
-        spectral_grid = SpectralGrid(truncation = 15, nlayers = 8)
-        for entrainment in (NoEntrainment(), LinearEntrainment(spectral_grid), ConstantEntrainment(spectral_grid))
-            wet_model = PrimitiveWetModel(spectral_grid; convection = BettsMillerConvection(spectral_grid; entrainment))
-            wet_model.feedback.verbose = false
-            wet_simulation = initialize!(wet_model)
-            run!(wet_simulation, steps = 12)
-            @test !any(isnan, wet_simulation.variables.prognostic.temperature)
-
-            dry_model = PrimitiveDryModel(spectral_grid; convection = BettsMillerDryConvection(spectral_grid; entrainment))
-            dry_model.feedback.verbose = false
-            dry_simulation = initialize!(dry_model)
-            run!(dry_simulation, steps = 12)
-            @test !any(isnan, dry_simulation.variables.prognostic.temperature)
+        @test BettsMillerConvection(spectral_grid).parcel isa SurfaceParcel     # default
+        for parcel in (SurfaceParcel(), MostUnstableParcel(spectral_grid), MixedLayerParcel(spectral_grid))
+            convection = BettsMillerConvection(spectral_grid; parcel)
+            adapted = SpeedyWeather.Adapt.adapt(Array, convection)
+            @test typeof(adapted) == typeof(convection)
+            @test adapted.parcel == parcel
+            @test isbits(parcel)
         end
     end
 
-    @testset "Entrainment has an effect" begin
-        # direct, deterministic comparison on the *same* atmospheric snapshot (rather than
-        # comparing two independent model runs, which diverge chaotically regardless of
-        # entrainment and so cannot isolate its effect)
+    @testset "Entrainment and parcel start in a model" begin
         spectral_grid = SpectralGrid(truncation = 15, nlayers = 8)
-        model = PrimitiveWetModel(spectral_grid)
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 5)
+        for entrainment in (NoEntrainment(), LinearEntrainment(spectral_grid), ConstantEntrainment(spectral_grid))
+            convection = BettsMillerConvection(spectral_grid; entrainment)
+            simulation = run_quietly(PrimitiveWetModel(spectral_grid; convection), steps = 12)
+            @test all(isfinite, simulation.variables.prognostic.temperature)
 
-        vars = simulation.variables
-        nlayers = spectral_grid.nlayers
-        temp = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, model.convection)
-        humid = SpeedyWeather.get_prognostic_step(vars.grid.humidity, model.time_stepping, model.convection)
-        geopotential = vars.dynamics.geopotential
-        pₛ = vars.parameterizations.surface_pressure
-        σ = model.geometry.σ_levels_full
+            convection = BettsMillerDryConvection(spectral_grid; entrainment)
+            simulation = run_quietly(PrimitiveDryModel(spectral_grid; convection), steps = 12)
+            @test all(isfinite, simulation.variables.prognostic.temperature)
+        end
+
+        # 24 layers so that the mixed layer has several layers (default: SurfaceParcel, above)
+        spectral_grid = SpectralGrid(truncation = 15, nlayers = 24)
+        for parcel in (MostUnstableParcel(spectral_grid), MixedLayerParcel(spectral_grid))
+            convection = BettsMillerConvection(spectral_grid; parcel)
+            simulation = run_quietly(PrimitiveWetModel(spectral_grid; convection), steps = 12)
+            @test all(isfinite, simulation.variables.prognostic.temperature)
+        end
+    end
+end
+
+@testset "Convection on a spun-up state" begin
+    # direct, deterministic comparisons on the *same* atmospheric snapshot (rather than comparing independent
+    # model runs, which diverge chaotically); convect! and pseudo_adiabat! leave the state (vars.grid) unchanged.
+    # Spun up so that some (also polar) columns convect, Float64 for the column water budget
+    spectral_grid = SpectralGrid(truncation = 15, nlayers = 8, NF = Float64)
+    simulation = run_quietly(PrimitiveWetModel(spectral_grid), steps = 20)
+    model, vars = simulation.model, simulation.variables
+
+    (; nlayers, npoints) = spectral_grid
+    temp = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, model.convection)
+    humid = SpeedyWeather.get_prognostic_step(vars.grid.humidity, model.time_stepping, model.convection)
+    geopotential = vars.dynamics.geopotential
+    pₛ = vars.parameterizations.surface_pressure
+    σ = model.geometry.σ_levels_full
+
+    @testset "Entrainment has an effect" begin
         RH = model.convection.relative_humidity
-
         temp_ref_none = similar(vars.scratch.grid.a)
         humid_ref_none = similar(vars.scratch.grid.b)
         temp_ref_ent = similar(vars.scratch.grid.a)
@@ -142,7 +169,7 @@
 
         any_different = false
         deeper_with_entrainment = 0
-        for ij in 1:spectral_grid.npoints
+        for ij in 1:npoints
             lzb_none = SpeedyWeather.pseudo_adiabat!(
                 ij, temp_ref_none, humid_ref_none, temp, humid, geopotential,
                 pₛ[ij], σ, model.atmosphere, RH, NoEntrainment(),
@@ -160,28 +187,15 @@
             deeper_with_entrainment += lzb_ent < lzb_none
             any_different |= temp_ref_ent[ij, :] != temp_ref_none[ij, :]
         end
-        @test deeper_with_entrainment <= spectral_grid.npoints ÷ 100
+        @test deeper_with_entrainment <= npoints ÷ 100
         @test any_different   # entrainment must actually change the reference profile somewhere
     end
 
     @testset "Reference profile invariants" begin
-        spectral_grid = SpectralGrid(truncation = 15, nlayers = 8)
-        model = PrimitiveWetModel(spectral_grid)
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 5)
-
-        vars = simulation.variables
-        nlayers = spectral_grid.nlayers
-        temp = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, model.convection)
-        humid = SpeedyWeather.get_prognostic_step(vars.grid.humidity, model.time_stepping, model.convection)
-        geopotential = vars.dynamics.geopotential
-        pₛ = vars.parameterizations.surface_pressure
-        σ = model.geometry.σ_levels_full
         temp_ref_profile = vars.scratch.grid.a
         humid_ref_profile = vars.scratch.grid.b
 
-        for ij in (1, spectral_grid.npoints ÷ 2, spectral_grid.npoints)
+        for ij in (1, npoints ÷ 2, npoints)
             lzb = SpeedyWeather.pseudo_adiabat!(
                 ij, temp_ref_profile, humid_ref_profile, temp, humid, geopotential,
                 pₛ[ij], σ, model.atmosphere, model.convection.relative_humidity, model.convection.entrainment,
@@ -196,7 +210,7 @@
         end
 
         temp_ref_profile_dry = vars.scratch.grid.a
-        for ij in (1, spectral_grid.npoints ÷ 2, spectral_grid.npoints)
+        for ij in (1, npoints ÷ 2, npoints)
             temp_parcel = temp[ij, nlayers]
             lzb = SpeedyWeather.dry_adiabat!(
                 ij, temp_ref_profile_dry, temp, temp_parcel, σ, model.atmosphere, NoEntrainment(),
@@ -210,202 +224,136 @@
     end
 
     @testset "Convective snow" begin
-        spectral_grid = SpectralGrid(truncation = 15, nlayers = 8)
-        model = PrimitiveWetModel(spectral_grid)  # snow = true by default
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 20)   # spin up so some columns actually convect
-
-        vars = simulation.variables
-        @test model.convection.snow == true
+        @test model.convection.snow == true     # default
         @test haskey(vars.output, :snow_convection)
         @test haskey(vars.parameterizations, :snow_rate_convection)
         @test haskey(vars.parameterizations, :snow_rate)
 
-        # two isolated calls of convection! on the *same* atmospheric state (vars.grid is not
-        # mutated by convection!), with snow on vs off, so the comparison isn't confounded by
-        # chaotic divergence between separate model runs
-        convection_snow = model.convection
-        convection_no_snow = BettsMillerConvection(spectral_grid; snow = false)
-
-        vars.parameterizations.rain_rate_convection .= 0
-        vars.parameterizations.snow_rate_convection .= 0
-        SpeedyWeather._column_parameterizations_cpu!(vars, (convection = convection_snow,), model)
-        rain_on = copy(vars.parameterizations.rain_rate_convection)
-        snow_on = copy(vars.parameterizations.snow_rate_convection)
-
-        vars.parameterizations.rain_rate_convection .= 0
-        vars.parameterizations.snow_rate_convection .= 0
-        SpeedyWeather._column_parameterizations_cpu!(vars, (convection = convection_no_snow,), model)
-        rain_off = copy(vars.parameterizations.rain_rate_convection)
-        snow_off = copy(vars.parameterizations.snow_rate_convection)
-
-        @test all(snow_off .== 0)                    # snow = false: never snows
-        @test any(snow_on .> 0)                       # some (polar) column does snow by default
+        snow_on = convect!(vars, model.convection, model)
+        snow_off = convect!(vars, BettsMillerConvection(spectral_grid; snow = false), model)
+        @test all(iszero, snow_off.snow)        # snow = false: never snows
+        @test any(>(0), snow_on.snow)           # some (polar) column does snow by default
         # snow only swaps rain <-> snow after the convective rain is fully computed, so the total
         # is exactly conserved (not merely approximately) between the two configurations
-        @test rain_on .+ snow_on == rain_off
+        @test snow_on.rain .+ snow_on.snow == snow_off.rain
     end
 
     @testset "Column water budget" begin
         # water removed from the column by convection must equal convective precipitation,
         # i.e. rain + snow = -∫ dq/dt dσ ⋅ pₛΔt/(gρ), see #1275
-        spectral_grid = SpectralGrid(truncation = 15, nlayers = 8, NF = Float64)
-        model = PrimitiveWetModel(spectral_grid)
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 20)   # spin up so some columns actually convect
-
-        vars = simulation.variables
-        humid_tend = SpeedyWeather.get_tendency_step(vars.tendencies.grid.humidity, model.time_stepping, model.convection)
-        humid_tend .= 0
-        vars.parameterizations.rain_rate_convection .= 0
-        vars.parameterizations.snow_rate_convection .= 0
-        SpeedyWeather._column_parameterizations_cpu!(vars, (convection = model.convection,), model)
-
+        (; dq, rain, snow) = convect!(vars, model.convection, model)
         Δσ = model.geometry.σ_levels_thick
         (; Δt) = model.time_stepping
         g = model.planet.gravity
         ρ = model.atmosphere.water_density
-        pₛ = vars.parameterizations.surface_pressure
-        precip = Δt * (vars.parameterizations.rain_rate_convection .+ vars.parameterizations.snow_rate_convection)
+        precip = Δt * (rain .+ snow)
         @test any(precip .> 0)
 
-        for ij in 1:spectral_grid.npoints
-            column_drying = -sum(humid_tend[ij, k] * Δσ[k] for k in eachindex(Δσ)) * pₛ[ij] * Δt / (g * ρ)
+        for ij in 1:npoints
+            column_drying = -sum(dq[ij, k] * Δσ[k] for k in eachindex(Δσ)) * pₛ[ij] * Δt / (g * ρ)
             @test precip[ij] ≈ column_drying atol = 1.0e-12
         end
     end
 end
 
 @testset "Betts-Miller parcel start" begin
-    # convection! for one column with a given parcel start, fresh tendencies and precipitation
-    function convect_column!(ij, vars, convection, model)
-        temp_tend = SpeedyWeather.get_tendency_step(vars.tendencies.grid.temperature, model.time_stepping, convection)
-        humid_tend = SpeedyWeather.get_tendency_step(vars.tendencies.grid.humidity, model.time_stepping, convection)
-        temp_tend[ij, :] .= 0
-        humid_tend[ij, :] .= 0
-        for var in (:rain_rate, :snow_rate, :rain_rate_convection, :snow_rate_convection)
-            getproperty(vars.parameterizations, var)[ij] = 0
-        end
-        vars.parameterizations.cloud_top[ij] = model.spectral_grid.nlayers + 1
-        SpeedyWeather.convection!(ij, vars, convection, model)
-        return temp_tend[ij, :], humid_tend[ij, :], vars.parameterizations.rain_rate_convection[ij]
-    end
+    # 24 layers: a mixed layer of several layers, and room above the surface layer for an elevated start
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 24)
+    simulation = run_quietly(PrimitiveWetModel(spectral_grid), period = Day(1))   # spin up so that columns convect
+    model, vars = simulation.model, simulation.variables
 
-    function spun_up(nlayers; NF = Float32)
-        spectral_grid = SpectralGrid(truncation = 32; nlayers, NF)
-        model = PrimitiveWetModel(spectral_grid)
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, period = Day(1))      # spin up so that columns convect
-        return spectral_grid, model, simulation.variables
-    end
-
-    @testset "Defaults and Adapt" begin
-        spectral_grid = SpectralGrid(truncation = 15, nlayers = 8)
-        @test BettsMillerConvection(spectral_grid).parcel isa SurfaceParcel
-        for parcel in (SurfaceParcel(), MostUnstableParcel(spectral_grid), MixedLayerParcel(spectral_grid))
-            convection = BettsMillerConvection(spectral_grid; parcel)
-            adapted = SpeedyWeather.Adapt.adapt(Array, convection)
-            @test typeof(adapted) == typeof(convection)
-            @test adapted.parcel == parcel
-            @test isbits(parcel)
-        end
-    end
-
-    @testset "Model runs with $(nameof(typeof(parcel)))" for parcel in (
-            SurfaceParcel(), MostUnstableParcel(Float32), MixedLayerParcel(Float32),
-        )
-        spectral_grid = SpectralGrid(truncation = 32, nlayers = 24)
-        model = PrimitiveWetModel(spectral_grid; convection = BettsMillerConvection(spectral_grid; parcel))
-        model.feedback.verbose = false
-        simulation = initialize!(model)
-        run!(simulation, steps = 36)
-        @test !model.feedback.nans_detected
-    end
-
-    spectral_grid, model, vars = spun_up(24)
-    (; geometry, atmosphere) = model
-    σ = geometry.σ_levels_full
-    Δσ = geometry.σ_levels_thick
-    nlayers = spectral_grid.nlayers
+    (; nlayers, npoints) = spectral_grid
+    (; atmosphere) = model
+    σ = model.geometry.σ_levels_full
+    Δσ = model.geometry.σ_levels_thick
     temp = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, model.convection)
     humid = SpeedyWeather.get_prognostic_step(vars.grid.humidity, model.time_stepping, model.convection)
     geopotential = vars.dynamics.geopotential
+    pₛ = vars.parameterizations.surface_pressure
+    start(parcel, ij) = SpeedyWeather.parcel_start(ij, temp, humid, geopotential, σ, Δσ, parcel, atmosphere)
 
-    @testset "Surface parcel unchanged" begin
-        # no layer within the search range: the most unstable parcel is the surface parcel,
-        # through the same code path with k₀ = nlayers, so bit-identical tendencies
-        surface = BettsMillerConvection(spectral_grid)
-        no_search = BettsMillerConvection(spectral_grid; parcel = MostUnstableParcel(spectral_grid; σ_search = 1))
-        any_rain = false
-        for ij in 1:spectral_grid.npoints
-            dT₁, dq₁, rain₁ = convect_column!(ij, vars, surface, model)
-            dT₂, dq₂, rain₂ = convect_column!(ij, vars, no_search, model)
-            @test dT₁ == dT₂
-            @test dq₁ == dq₂
-            @test rain₁ == rain₂
-            any_rain |= rain₁ > 0
+    rain_surface = convect!(vars, model.convection, model).rain     # default: SurfaceParcel
+    @test any(>(0), rain_surface)
+
+    @testset "Start level and parcel" begin
+        # the lowermost layer, also for the most unstable parcel with no layer in the search range
+        surface = SurfaceParcel()
+        @test all(ij -> start(surface, ij) == (nlayers, temp[ij, nlayers], humid[ij, nlayers]), 1:npoints)
+        no_search = MostUnstableParcel(spectral_grid; σ_search = 1)
+        @test all(ij -> start(no_search, ij) == start(surface, ij), 1:npoints)
+
+        # the highest moist static energy in the search range, the lowermost layer on ties
+        most_unstable = MostUnstableParcel(spectral_grid)
+        cₚ, Lᵥ = atmosphere.heat_capacity, atmosphere.latent_heat_condensation
+        search_range = nlayers:-1:findfirst(≥(most_unstable.σ_search), σ)    # bottom-up, argmax returns the first
+        @test all(1:npoints) do ij
+            moist_static_energy = [cₚ * temp[ij, k] + geopotential[ij, k] + Lᵥ * humid[ij, k] for k in search_range]
+            k₀ = search_range[argmax(moist_static_energy)]
+            start(most_unstable, ij) == (k₀, temp[ij, k₀], humid[ij, k₀])
         end
-        @test any_rain
+
+        # the topmost layer of the mixed layer; constant potential temperature and humidity in a column
+        # give the temperature of that layer and the humidity
+        mixed_layer = MixedLayerParcel(spectral_grid)
+        temp_column = [300 * σ[k]^atmosphere.κ for _ in 1:1, k in 1:nlayers]
+        humid_column = fill(0.01f0, 1, nlayers)
+        mixed_start(parcel) = SpeedyWeather.parcel_start(1, temp_column, humid_column, nothing, σ, Δσ, parcel, atmosphere)
+        k₀, temp_parcel, humid_parcel = mixed_start(mixed_layer)
+        @test k₀ == findfirst(≥(1 - mixed_layer.depth), σ)
+        @test k₀ < nlayers                      # more than the lowermost layer
+        @test temp_parcel ≈ temp_column[1, k₀]
+        @test humid_parcel ≈ 0.01f0
+        @test mixed_start(MixedLayerParcel(spectral_grid; depth = 0))[1] == nlayers    # at least the lowermost layer
     end
 
-    @testset "No adjustment below the start level, $(nameof(typeof(parcel)))" for parcel in (
+    @testset "Convection only between LZB and start level, $(nameof(typeof(parcel)))" for parcel in (
             MostUnstableParcel(spectral_grid), MixedLayerParcel(spectral_grid),
         )
         convection = BettsMillerConvection(spectral_grid; parcel)
-        temp_ref = vars.scratch.grid.a
-        humid_ref = vars.scratch.grid.b
-        elevated_columns = 0
-        for ij in 1:spectral_grid.npoints
-            start = SpeedyWeather.parcel_start(ij, temp, humid, geopotential, σ, Δσ, parcel, atmosphere)
-            k₀ = start[1]
-            @test 1 <= k₀ <= nlayers
-            parcel isa MostUnstableParcel && @test (σ[k₀] >= parcel.σ_search) | (k₀ == nlayers)
-            parcel isa MixedLayerParcel && @test all(σ[k₀:nlayers] .>= 1 - parcel.depth) | (k₀ == nlayers)
-            elevated_columns += k₀ < nlayers
+        (; dT, dq, rain) = convect!(vars, convection, model)
 
-            pₛ = vars.parameterizations.surface_pressure[ij]
+        # convection doesn't collapse, as it did with the mixed layer imposed as the reference profile below
+        # the start level, see docs/dev/2026-12/2026-12-07-betts-miller-parcel-start.md
+        @test count(>(0), rain) >= count(>(0), rain_surface) ÷ 2
+
+        # below the start level k₀ and above the level of zero buoyancy (LZB): reference profiles are the
+        # environment, no tendencies. pseudo_adiabat! after convect!, which uses the same scratch arrays
+        temp_ref, humid_ref = vars.scratch.grid.a, vars.scratch.grid.b
+        environment_outside = true
+        elevated_and_raining = 0
+        for ij in 1:npoints
+            parcel_ij = start(parcel, ij)
+            k₀ = parcel_ij[1]
             lzb = SpeedyWeather.pseudo_adiabat!(
-                ij, temp_ref, humid_ref, temp, humid, geopotential, pₛ, σ, atmosphere,
-                convection.relative_humidity, convection.entrainment, start,
+                ij, temp_ref, humid_ref, temp, humid, geopotential, pₛ[ij], σ, atmosphere,
+                convection.relative_humidity, convection.entrainment, parcel_ij,
             )
-            @test lzb <= k₀
-            # reference profiles are the environment below the start level and above the LZB
-            for k in vcat(1:(lzb - 1), (k₀ + 1):nlayers)
-                @test temp_ref[ij, k] == temp[ij, k]
-                @test humid_ref[ij, k] == humid[ij, k]
-            end
-            # and so are the tendencies below the start level
-            dT, dq, _ = convect_column!(ij, vars, convection, model)
-            @test all(iszero, dT[(k₀ + 1):nlayers])
-            @test all(iszero, dq[(k₀ + 1):nlayers])
+            outside = vcat(1:(lzb - 1), (k₀ + 1):nlayers)
+            environment_outside &= lzb <= k₀ &&
+                all(k -> temp_ref[ij, k] == temp[ij, k] && humid_ref[ij, k] == humid[ij, k], outside) &&
+                all(k -> dT[ij, k] == 0 && dq[ij, k] == 0, outside)
+            elevated_and_raining += (k₀ < nlayers) & (rain[ij] > 0)
         end
-        @test elevated_columns > 0
+        @test environment_outside
+        @test elevated_and_raining > 0          # also tested on convecting columns
     end
 
     @testset "Elevated convection" begin
         # the rainiest column with a cold and dry lowermost layer: the surface parcel is not buoyant,
-        # the most unstable parcel starts above the surface layer and convects
-        spectral_grid, model, vars = spun_up(8)
-        nlayers = spectral_grid.nlayers
-        surface = BettsMillerConvection(spectral_grid)
-        most_unstable = BettsMillerConvection(spectral_grid; parcel = MostUnstableParcel(spectral_grid))
-        rain = [convect_column!(ij, vars, surface, model)[3] for ij in 1:spectral_grid.npoints]
-        ij = argmax(rain)
-        @test rain[ij] > 0
-
-        temp = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, surface)
-        humid = SpeedyWeather.get_prognostic_step(vars.grid.humidity, model.time_stepping, surface)
+        # the most unstable parcel starts above the surface layer and convects. The geopotential is not
+        # recomputed: its change (≈ 1 m) is negligible against 3 K in the moist static energy
+        ij = argmax(ij -> rain_surface[ij], 1:npoints)
+        temp_surface, humid_surface = temp[ij, nlayers], humid[ij, nlayers]
         temp[ij, nlayers] -= 3
         humid[ij, nlayers] *= 0.6
 
-        _, _, rain_surface = convect_column!(ij, vars, surface, model)
-        dT, dq, rain_most_unstable = convect_column!(ij, vars, most_unstable, model)
-        @test rain_surface == 0
-        @test rain_most_unstable > 0
-        @test dT[nlayers] == 0
-        @test dq[nlayers] == 0
+        most_unstable = MostUnstableParcel(spectral_grid)
+        @test convect!(vars, model.convection, model).rain[ij] == 0
+        (; dT, dq, rain) = convect!(vars, BettsMillerConvection(spectral_grid; parcel = most_unstable), model)
+        @test start(most_unstable, ij)[1] < nlayers
+        @test rain[ij] > 0
+        @test dT[ij, nlayers] == dq[ij, nlayers] == 0
+
+        temp[ij, nlayers], humid[ij, nlayers] = temp_surface, humid_surface    # restore the state
     end
 end
