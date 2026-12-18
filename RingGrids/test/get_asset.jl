@@ -64,6 +64,30 @@ end
     @test data_local == data_remote
 end
 
+@testset "get_asset: Interpolation of a local NetCDF file" begin
+    mktempdir() do dir
+        path = joinpath(dir, "latitude.nc")
+        source_grid = FullClenshawGrid(4)
+        latitudes = Float32[lat for lon in get_lond(source_grid), lat in get_latd(source_grid)]
+        NCDataset(path, "c") do ds
+            defDim(ds, "lon", size(latitudes, 1))
+            defDim(ds, "lat", size(latitudes, 2))
+            defVar(ds, "field", Float32, ("lon", "lat"))[:, :] = latitudes
+        end
+
+        # A field linear in latitude interpolates to the target latitudes.
+        target_grid = FullGaussianGrid(2)
+        field = get_asset(
+            path; from_assets = false, name = "field", ArrayType = FullClenshawField,
+            FileFormat = NCDataset, output_grid = target_grid
+        )
+        _, expected_latitudes = get_londlatds(target_grid)
+        @test field.grid == target_grid
+        @test size(field) == size(expected_latitudes)
+        @test field.data ≈ Float32.(expected_latitudes)
+    end
+end
+
 @testset "get_asset: Nonexistent variable name (NCDatasets)" begin
     @test_throws ErrorException get_asset(
         LSM_PATH; name = "nonexistent_var", FileFormat = NCDataset
