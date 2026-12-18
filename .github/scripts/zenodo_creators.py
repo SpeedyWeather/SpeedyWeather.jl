@@ -44,7 +44,8 @@ def main():
             overrides = tomllib.load(file)
 
     creators = []
-    for contributor in contributors():  # API returns them sorted by commits
+    by_commits = sorted(contributors(), key=lambda c: c["contributions"], reverse=True)
+    for contributor in by_commits:
         login = contributor["login"]
         extra = overrides.get(login, {})
         if extra.get("exclude", False):
