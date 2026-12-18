@@ -37,6 +37,14 @@ Base revision: a75c5d9308cf89277d8ca99d4813c13cb9acc7ac
 - `set!(model; orography, orography_smoothing = (; enabled, power, strength, fraction))` replaces the
   four separate smoothing keywords; any subset of keys, the rest from `model.orography`, unknown keys error.
 
+> you think the smoothing! function should also be more general? So also other fields could be smoothed?
+> [...] I like your suggestion go for it!
+
+- `smooth_orography!` replaced by the general `spectral_smoothing_grid!(field, spectral_transform;
+  enabled, power, strength, fraction)` in `dynamics/spectral_smoothing.jl` for any grid field
+  (any number of layers), only in SpeedyWeather (no SpeedyTransforms changes, no type piracy).
+  `smoothing_parameters`/`orography_smoothing_parameters` now return these keyword names.
+
 - `NoOrography`/`ManualOrography` have a single field after the removal, which makes the generic
   `AbstractOrography(spectral_grid)` constructor ambiguous with the `@kwdef` positional one:
   added explicit `SpectralGrid` constructors for both.
@@ -61,11 +69,11 @@ Bernoulli potential before the transform). The inconsistency is therefore resolv
 
 - Remove `surface_geopotential` from `NoOrography`, `ManualOrography`, `ZonalRidge`,
   `EarthOrography`, the generic constructor and `Adapt.adapt_structure`.
-- New `smooth_orography!(orography, spectral_transform; smoothing, smoothing_power,
-  smoothing_strength, smoothing_fraction)` holding exactly the previous `EarthOrography` smoothing
-  (spectral round trip + `spectral_smoothing!`); `EarthOrography.initialize!` calls it.
+- New `spectral_smoothing_grid!(field, spectral_transform; enabled, power, strength, fraction)`
+  for any grid field, holding exactly the previous `EarthOrography` smoothing
+  (spectral round trip + `spectral_smoothing!`); `EarthOrography.initialize!` and `set!` call it.
 - New `smoothing_parameters(orog)`: the orography's own smoothing fields if present, otherwise
-  `DEFAULT_OROGRAPHY_SMOOTHING` (the `EarthOrography` defaults, smoothing on).
+  `DEFAULT_SPECTRAL_SMOOTHING` (the `EarthOrography` defaults, smoothing on).
 - `EarthOrography` averages the high-resolution orography onto the model's grid cells
   (`RingGrids.grid_cell_average!`, on CPU then moved to the architecture, like the land-sea mask).
 - Spectral smoothing on by default for `EarthOrography` and `set!`; in `set!` switched off with

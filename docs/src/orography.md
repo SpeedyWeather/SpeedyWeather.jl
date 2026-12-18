@@ -173,8 +173,9 @@ nothing # hide
 ![Orography with super Hawaii](orography_hawaii.png)
 
 If you don't use `set!`, the orography is used as is, without smoothing.
-You can also smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
-which takes the keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`.
+You can also smooth it, or any other grid field, manually with
+`SpeedyWeather.spectral_smoothing_grid!(orography.orography, model.spectral_transform)`
+which takes the keywords `enabled`, `power`, `strength`, `fraction`, i.e. the same as `orography_smoothing`.
 
 ## Spherical distance
 

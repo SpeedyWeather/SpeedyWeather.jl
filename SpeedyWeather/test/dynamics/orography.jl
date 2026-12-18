@@ -49,14 +49,41 @@ end
     end
 
     # parameters
-    @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing_power = 2)).smoothing_power == 2
-    @test SpeedyWeather.smoothing_parameters(ManualOrography(spectral_grid)) == SpeedyWeather.DEFAULT_OROGRAPHY_SMOOTHING
-    @test SpeedyWeather.DEFAULT_OROGRAPHY_SMOOTHING.smoothing == true
+    @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing_power = 2)).power == 2
+    @test SpeedyWeather.smoothing_parameters(ManualOrography(spectral_grid)) == SpeedyWeather.DEFAULT_SPECTRAL_SMOOTHING
+    @test SpeedyWeather.DEFAULT_SPECTRAL_SMOOTHING.enabled == true
 
     # orography_smoothing NamedTuple overwrites only the given parameters
     orography = EarthOrography(spectral_grid, smoothing_power = 2)
     parameters = SpeedyWeather.orography_smoothing_parameters(orography, (strength = 0.5,))
-    @test parameters == (smoothing = true, smoothing_power = 2, smoothing_strength = 0.5, smoothing_fraction = orography.smoothing_fraction)
-    @test SpeedyWeather.orography_smoothing_parameters(orography, (enabled = false,)).smoothing == false
+    @test parameters == (enabled = true, power = 2, strength = 0.5, fraction = orography.smoothing_fraction)
+    @test SpeedyWeather.orography_smoothing_parameters(orography, (enabled = false,)).enabled == false
     @test_throws ArgumentError SpeedyWeather.orography_smoothing_parameters(orography, (smoothing_power = 2,))
+end
+
+@testset "Spectral smoothing of grid fields" begin
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 3)
+    S = SpectralTransform(spectral_grid)
+    field = rand(spectral_grid.GridVariable3D, spectral_grid.grid, spectral_grid.nlayers)
+    original = copy(field)
+
+    # disabled: unchanged
+    SpeedyWeather.spectral_smoothing_grid!(field, S, enabled = false)
+    @test field == original
+
+    # smoothing reduces the variance of noise in every layer, more for stronger smoothing
+    SpeedyWeather.spectral_smoothing_grid!(field, S)
+    strong = copy(original)
+    SpeedyWeather.spectral_smoothing_grid!(strong, S, strength = 0.01, fraction = 0.5)
+    for k in 1:spectral_grid.nlayers
+        variance(x) = sum(abs2, x .- sum(x) / length(x))
+        @test variance(field[:, k]) < variance(original[:, k])
+        @test variance(strong[:, k]) < variance(field[:, k])
+    end
+
+    # strength = 1 and fraction = 0 is only a spectral round trip, which a smooth field survives
+    smooth = zeros(spectral_grid.GridVariable2D, spectral_grid.grid)
+    smooth .= cosd.(Geometry(spectral_grid).latds) .^ 2
+    roundtrip = SpeedyWeather.spectral_smoothing_grid!(copy(smooth), S, strength = 1, fraction = 0)
+    @test roundtrip ≈ smooth rtol = 1.0e-3
 end

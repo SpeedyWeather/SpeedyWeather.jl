@@ -139,6 +139,7 @@ include("dynamics/planet.jl")
 include("parameterizations/thermodynamics.jl")   # before atmosphere: default saturation vapor pressure
 include("dynamics/atmosphere.jl")
 include("dynamics/adiabatic_conversion.jl")
+include("dynamics/spectral_smoothing.jl")
 include("dynamics/orography.jl")
 include("parameterizations/land_sea_mask.jl")
 

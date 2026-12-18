@@ -10,47 +10,20 @@ function (O::Type{<:AbstractOrography})(spectral_grid::SpectralGrid; kwargs...)
     return O(; orography, kwargs...)
 end
 
-# default smoothing parameters, used by set! for orographies that don't define their own
-# smoothing on by default: unsmoothed orography makes the (spectral) surface pressure ring
-const DEFAULT_OROGRAPHY_SMOOTHING = (
-    smoothing = true,
-    smoothing_power = 1.0,
-    smoothing_strength = 0.1,
-    smoothing_fraction = 0.05,
-)
-
 """$(TYPEDSIGNATURES)
-Smoothing parameters of orography `orog` as NamedTuple with fields `smoothing`, `smoothing_power`,
-`smoothing_strength`, `smoothing_fraction`. Returns the fields of `orog` if it has them,
-otherwise the defaults (smoothing on)."""
-smoothing_parameters(orog::AbstractOrography) = NamedTuple{keys(DEFAULT_OROGRAPHY_SMOOTHING)}(
-    hasfield(typeof(orog), k) ? getfield(orog, k) : v for (k, v) in pairs(DEFAULT_OROGRAPHY_SMOOTHING)
-)
-
-"""$(TYPEDSIGNATURES)
-Smooth the grid-point `orography` in spectral space: transform to spectral, dampen the
-highest `smoothing_fraction` of degrees with `SpeedyTransforms.spectral_smoothing!` (the
-highest degree multiplied by `smoothing_strength`, `smoothing_power` of the Laplacian) and
-transform back. The spectral round trip also truncates `orography` to the model's resolution.
-Does nothing if `smoothing == false`."""
-function smooth_orography!(
-        orography::AbstractField,
-        spectral_transform::AbstractSpectralTransform;
-        smoothing::Bool = DEFAULT_OROGRAPHY_SMOOTHING.smoothing,
-        smoothing_power::Real = DEFAULT_OROGRAPHY_SMOOTHING.smoothing_power,
-        smoothing_strength::Real = DEFAULT_OROGRAPHY_SMOOTHING.smoothing_strength,
-        smoothing_fraction::Real = DEFAULT_OROGRAPHY_SMOOTHING.smoothing_fraction,
+Smoothing parameters of orography `orog` as NamedTuple with keys `enabled`, `power`, `strength`,
+`fraction` (see `spectral_smoothing_grid!`) from the fields `smoothing`, `smoothing_power`,
+`smoothing_strength`, `smoothing_fraction` of `orog` if it has them, otherwise
+`DEFAULT_SPECTRAL_SMOOTHING` (smoothing on: unsmoothed orography makes the spectral surface pressure ring)."""
+function smoothing_parameters(orog::AbstractOrography)
+    get_field(name, default) = hasfield(typeof(orog), name) ? getfield(orog, name) : default
+    defaults = DEFAULT_SPECTRAL_SMOOTHING
+    return (
+        enabled = get_field(:smoothing, defaults.enabled),
+        power = get_field(:smoothing_power, defaults.power),
+        strength = get_field(:smoothing_strength, defaults.strength),
+        fraction = get_field(:smoothing_fraction, defaults.fraction),
     )
-    smoothing || return orography
-    orography_spectral = transform(orography, spectral_transform)
-
-    # get trunc=lmax 0-based from size of the spectral orography, degree of harmonics to be truncated
-    trunc = (size(orography_spectral, 1, as = Matrix) - 2)
-    truncation = round(Int, trunc * (1 - smoothing_fraction))
-    SpeedyTransforms.spectral_smoothing!(orography_spectral, smoothing_strength; power = smoothing_power, truncation)
-
-    transform!(orography, orography_spectral, spectral_transform)
-    return orography
 end
 
 export NoOrography
@@ -90,7 +63,7 @@ initialize!(orog::ManualOrography, model::AbstractModel) = nothing
 Set the orography `orography.orography` [m] to `v` (function, scalar, grid, ...) or add to it with
 `add = true`. The resulting orography is then smoothed in spectral space by default with the smoothing parameters
 of `orography` (see `smoothing_parameters`), which can be overwritten with the NamedTuple
-`orography_smoothing`, see `orography_smoothing_parameters`, e.g.
+`orography_smoothing` (keys `enabled`, `power`, `strength`, `fraction`, see `spectral_smoothing_grid!`), e.g.
 `orography_smoothing = (enabled = false,)` to switch smoothing off."""
 function set!(
         orography::AbstractOrography,
@@ -101,28 +74,18 @@ function set!(
         orography_smoothing::NamedTuple = (;),  # overwrite smoothing parameters of orography
     )
     set!(orography.orography, v, geometry, spectral_transform; add)
-    smooth_orography!(orography.orography, spectral_transform; orography_smoothing_parameters(orography, orography_smoothing)...)
+    spectral_smoothing_grid!(orography.orography, spectral_transform; orography_smoothing_parameters(orography, orography_smoothing)...)
     return nothing
 end
 
-const OROGRAPHY_SMOOTHING_KEYS = (:enabled, :power, :strength, :fraction)
-
 """$(TYPEDSIGNATURES)
 Smoothing parameters of `orography` (see `smoothing_parameters`) overwritten by those given in
-the NamedTuple `orography_smoothing` with any of the keys `enabled` (Bool, smoothing on/off),
-`power` (power of the Laplacian), `strength` (factor the highest degree is multiplied by)
-and `fraction` (fraction of highest wavenumbers to smooth). Returns keyword arguments for
-`smooth_orography!`."""
+the NamedTuple `orography_smoothing` with any of the keys `enabled`, `power`, `strength`, `fraction`
+(see `spectral_smoothing_grid!`). Returns keyword arguments for `spectral_smoothing_grid!`."""
 function orography_smoothing_parameters(orography::AbstractOrography, orography_smoothing::NamedTuple)
-    unknown = setdiff(keys(orography_smoothing), OROGRAPHY_SMOOTHING_KEYS)
-    isempty(unknown) || throw(ArgumentError("Unknown orography_smoothing keys $unknown, use any of $OROGRAPHY_SMOOTHING_KEYS."))
-    defaults = smoothing_parameters(orography)
-    return (
-        smoothing = get(orography_smoothing, :enabled, defaults.smoothing),
-        smoothing_power = get(orography_smoothing, :power, defaults.smoothing_power),
-        smoothing_strength = get(orography_smoothing, :strength, defaults.smoothing_strength),
-        smoothing_fraction = get(orography_smoothing, :fraction, defaults.smoothing_fraction),
-    )
+    unknown = setdiff(keys(orography_smoothing), keys(DEFAULT_SPECTRAL_SMOOTHING))
+    isempty(unknown) || throw(ArgumentError("Unknown orography_smoothing keys $unknown, use any of $(keys(DEFAULT_SPECTRAL_SMOOTHING))."))
+    return merge(smoothing_parameters(orography), orography_smoothing)
 end
 
 export ZonalRidge
@@ -286,6 +249,6 @@ function initialize!(
     RingGrids.grid_cell_average!(orography_cpu, orography_highres)
     orography .= on_architecture(architecture(orography), orography_cpu)
     orography .*= scale                     # scale orography (default 1)
-    smooth_orography!(orography, S; smoothing_parameters(orog)...)
+    spectral_smoothing_grid!(orography, S; smoothing_parameters(orog)...)
     return nothing
 end
