@@ -14,7 +14,7 @@ end
     spectral_grid = SpectralGrid(truncation = 32, nlayers = 1)
 
     # EarthOrography: grid-cell average without smoothing has no negative heights
-    model_raw = ShallowWaterModel(spectral_grid; orography = EarthOrography(spectral_grid, smoothing = false))
+    model_raw = ShallowWaterModel(spectral_grid; orography = EarthOrography(spectral_grid, smoothing = (enabled = false,)))
     initialize!(model_raw.orography, model_raw)
     averaged = copy(model_raw.orography.orography)
     @test minimum(averaged) >= 0
@@ -49,16 +49,18 @@ end
     end
 
     # parameters
-    @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing_power = 2)).power == 2
+    @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing = (power = 2,))).power == 2
     @test SpeedyWeather.smoothing_parameters(ManualOrography(spectral_grid)) == SpeedyWeather.DEFAULT_SPECTRAL_SMOOTHING
     @test SpeedyWeather.DEFAULT_SPECTRAL_SMOOTHING.enabled == true
 
     # orography_smoothing NamedTuple overwrites only the given parameters
-    orography = EarthOrography(spectral_grid, smoothing_power = 2)
+    orography = EarthOrography(spectral_grid, smoothing = (power = 2,))
     parameters = SpeedyWeather.orography_smoothing_parameters(orography, (strength = 0.5,))
-    @test parameters == (enabled = true, power = 2, strength = 0.5, fraction = orography.smoothing_fraction)
+    @test parameters == (enabled = true, power = 2, strength = 0.5, fraction = orography.smoothing.fraction)
     @test SpeedyWeather.orography_smoothing_parameters(orography, (enabled = false,)).enabled == false
     @test_throws ArgumentError SpeedyWeather.orography_smoothing_parameters(orography, (smoothing_power = 2,))
+    @test_throws ArgumentError EarthOrography(spectral_grid, smoothing = (smoothing_power = 2,))
+    @test EarthOrography(spectral_grid).smoothing == SpeedyWeather.DEFAULT_SPECTRAL_SMOOTHING
 end
 
 @testset "Spectral smoothing of grid fields" begin

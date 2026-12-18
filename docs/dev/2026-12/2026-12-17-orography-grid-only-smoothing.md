@@ -45,6 +45,13 @@ Base revision: a75c5d9308cf89277d8ca99d4813c13cb9acc7ac
   (any number of layers), only in SpeedyWeather (no SpeedyTransforms changes, no type piracy).
   `smoothing_parameters`/`orography_smoothing_parameters` now return these keyword names.
 
+> [Rename EarthOrography's fields to match the set! keys] Do 1 please!
+
+- `EarthOrography`'s fields `smoothing::Bool`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`
+  replaced by one field `smoothing::NamedTuple` with the same keys as `orography_smoothing`, e.g.
+  `EarthOrography(spectral_grid, smoothing = (enabled = false,))`; any subset of keys
+  (`merge_smoothing_parameters`), unknown keys throw an `ArgumentError`.
+
 - `NoOrography`/`ManualOrography` have a single field after the removal, which makes the generic
   `AbstractOrography(spectral_grid)` constructor ambiguous with the `@kwdef` positional one:
   added explicit `SpectralGrid` constructors for both.

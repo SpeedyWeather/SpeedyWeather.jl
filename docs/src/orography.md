@@ -67,19 +67,24 @@ model = PrimitiveDryModel(spectral_grid; orography)
 initialize!(orography, model)   # happens also in simulation = initialize!(model)
 
 using CairoMakie
-heatmap(orography.orography, title="Earth's orography at T86 resolution, no smoothing")
+heatmap(orography.orography, title="Earth's orography at T86 resolution, default smoothing")
 save("earth_orography.png", ans) # hide
 nothing # hide
 ```
 ![EarthOrography](earth_orography.png)
 
 typing `?EarthOrography` shows the various options that are provided.
+The smoothing is controlled with the keyword `smoothing`, a `NamedTuple` with any of the keys
+`enabled` (`true`/`false` to switch smoothing on/off), `power` (power of the Laplacian),
+`strength` (factor the highest degree is multiplied by) and `fraction` (fraction of highest
+wavenumbers to smooth), the same as for `set!` below, see `SpeedyWeather.spectral_smoothing_grid!`.
+Parameters not given take their default values.
 An orogaphy at T86 resolution (1-based) that is as smooth as it would be at T43
-(controlled by the `smoothing_fraction`, the fraction of highest wavenumbers
+(controlled by `fraction`, the fraction of highest wavenumbers
 which are the top half here, about T43 to T86) for example can be created with
 
 ```@example orography
-orography = EarthOrography(spectral_grid, smoothing=true, smoothing_fraction=0.5)
+orography = EarthOrography(spectral_grid, smoothing=(fraction=0.5,))
 initialize!(orography, model)
 
 heatmap(orography.orography, title="Earth's orography at T86 resolution, smoothed to T43")
@@ -143,7 +148,7 @@ smoothing parameters of `model.orography` (or defaults if it does not have any).
 These can be changed per call with the keyword `orography_smoothing`, a `NamedTuple`
 with any of the keys `enabled` (`true`/`false` to switch smoothing on/off), `power` (power of
 the Laplacian), `strength` (factor the highest degree is multiplied by) and `fraction` (fraction
-of highest wavenumbers to smooth). Parameters not given are taken from `model.orography`.
+of highest wavenumbers to smooth). Parameters not given are taken from `model.orography` (e.g. its `smoothing` field for `EarthOrography`).
 `orography_smoothing` is only applied to the orography, not to other fields set at the same time, e.g.
 
 ```@example orography

@@ -12,19 +12,10 @@ end
 
 """$(TYPEDSIGNATURES)
 Smoothing parameters of orography `orog` as NamedTuple with keys `enabled`, `power`, `strength`,
-`fraction` (see `spectral_smoothing_grid!`) from the fields `smoothing`, `smoothing_power`,
-`smoothing_strength`, `smoothing_fraction` of `orog` if it has them, otherwise
+`fraction` (see `spectral_smoothing_grid!`): the field `smoothing` of `orog` if it has one, otherwise
 `DEFAULT_SPECTRAL_SMOOTHING` (smoothing on: unsmoothed orography makes the spectral surface pressure ring)."""
-function smoothing_parameters(orog::AbstractOrography)
-    get_field(name, default) = hasfield(typeof(orog), name) ? getfield(orog, name) : default
-    defaults = DEFAULT_SPECTRAL_SMOOTHING
-    return (
-        enabled = get_field(:smoothing, defaults.enabled),
-        power = get_field(:smoothing_power, defaults.power),
-        strength = get_field(:smoothing_strength, defaults.strength),
-        fraction = get_field(:smoothing_fraction, defaults.fraction),
-    )
-end
+smoothing_parameters(orog::AbstractOrography) =
+    hasfield(typeof(orog), :smoothing) ? orog.smoothing : DEFAULT_SPECTRAL_SMOOTHING
 
 export NoOrography
 
@@ -82,11 +73,8 @@ end
 Smoothing parameters of `orography` (see `smoothing_parameters`) overwritten by those given in
 the NamedTuple `orography_smoothing` with any of the keys `enabled`, `power`, `strength`, `fraction`
 (see `spectral_smoothing_grid!`). Returns keyword arguments for `spectral_smoothing_grid!`."""
-function orography_smoothing_parameters(orography::AbstractOrography, orography_smoothing::NamedTuple)
-    unknown = setdiff(keys(orography_smoothing), keys(DEFAULT_SPECTRAL_SMOOTHING))
-    isempty(unknown) || throw(ArgumentError("Unknown orography_smoothing keys $unknown, use any of $(keys(DEFAULT_SPECTRAL_SMOOTHING))."))
-    return merge(smoothing_parameters(orography), orography_smoothing)
-end
+orography_smoothing_parameters(orography::AbstractOrography, orography_smoothing::NamedTuple) =
+    merge_smoothing_parameters(smoothing_parameters(orography), orography_smoothing)
 
 export ZonalRidge
 
@@ -163,7 +151,7 @@ export EarthOrography
 """Earth's orography read from file, averaged onto the grid cells of the model grid,
 and smoothed in spectral space (on by default).
 $(TYPEDFIELDS)"""
-@kwdef struct EarthOrography{NF, GridVariable2D} <: AbstractOrography
+@kwdef struct EarthOrography{NF, GridVariable2D, Smoothing <: NamedTuple} <: AbstractOrography
     "[OPTION] filename of orography"
     file::String = "orography.nc"
 
@@ -185,27 +173,20 @@ $(TYPEDFIELDS)"""
     "[OPTION] scale orography by a factor"
     scale::NF = 1.0
 
-    "[OPTION] smooth the orography field in spectral space?"
-    smoothing::Bool = true
-
-    "[OPTION] power of Laplacian for smoothing"
-    smoothing_power::NF = 1.0
-
-    "[OPTION] highest degree l is multiplied by"
-    smoothing_strength::NF = 0.1
-
-    "[OPTION] fraction of highest wavenumbers to smooth"
-    smoothing_fraction::NF = 0.05
+    "[OPTION] spectral smoothing, NamedTuple with keys enabled, power, strength, fraction, see spectral_smoothing_grid!"
+    smoothing::Smoothing = DEFAULT_SPECTRAL_SMOOTHING
 
     # FIELDS (to be initialized in initialize!)
     "[DERIVED] height [m] on grid-point space."
     orography::GridVariable2D
 end
 
-function EarthOrography(spectral_grid::SpectralGrid; kwargs...)
+function EarthOrography(spectral_grid::SpectralGrid; smoothing::NamedTuple = (;), kwargs...)
     (; NF, GridVariable2D, grid) = spectral_grid
     orography = zeros(GridVariable2D, grid)
-    return EarthOrography{NF, GridVariable2D}(; orography, kwargs...)
+    # any subset of the smoothing parameters, the rest from the defaults
+    smoothing = merge_smoothing_parameters(DEFAULT_SPECTRAL_SMOOTHING, smoothing)
+    return EarthOrography{NF, GridVariable2D, typeof(smoothing)}(; orography, smoothing, kwargs...)
 end
 
 # function barrier

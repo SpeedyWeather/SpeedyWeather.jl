@@ -7,6 +7,16 @@ const DEFAULT_SPECTRAL_SMOOTHING = (
 )
 
 """$(TYPEDSIGNATURES)
+Overwrite the smoothing parameters `defaults` with those in `smoothing`, any subset of the keys
+`enabled`, `power`, `strength`, `fraction` (see `spectral_smoothing_grid!`), unknown keys throw an error."""
+function merge_smoothing_parameters(defaults::NamedTuple, smoothing::NamedTuple)
+    valid = keys(DEFAULT_SPECTRAL_SMOOTHING)
+    unknown = setdiff(keys(smoothing), valid)
+    isempty(unknown) || throw(ArgumentError("Unknown smoothing parameters $unknown, use any of $valid."))
+    return merge(defaults, smoothing)
+end
+
+"""$(TYPEDSIGNATURES)
 Smooth the grid `field` (any number of layers) in spectral space: transform to spectral,
 dampen the highest degrees with `SpeedyTransforms.spectral_smoothing!` and transform back.
 The spectral round trip also truncates `field` to the resolution of `spectral_transform`.
