@@ -598,7 +598,7 @@ default depends on the architecture (`SpeedyTransforms.default_legendre_bands`):
 | CPU                    | 0 (loops)                                              | BLAS                      |
 | GPU with CUDA          | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | cuBLAS                    |
 | GPU with Metal         | 0 below T128, then 1 at T128, 4 up to T512, 16 above   | MPSGraph                  |
-| GPU with AMDGPU        | as with CUDA, not measured there yet                   | rocBLAS                   |
+| GPU with AMDGPU        | 0 (one kernel per direction)                           |                           |
 | Reactant               | 1 up to T128, 4 up to T512, 16 above                   | XLA                       |
 
 The bands, their matrices and the index maps between the coefficients and the matrices are the same on all
@@ -606,7 +606,9 @@ architectures (`SpeedyTransforms.LegendreBands`), only the way they are executed
 matrix multiplication is the batched one of the backend, called through `NNlib.batched_mul!`, with kernels
 around it that sort the coefficients into the bands and combine the results to the northern and southern
 rings. On Reactant the same matrices are used in array operations that XLA compiles, see
-[Reactant Support](@ref).
+[Reactant Support](@ref). With AMDGPU the Legendre transform is without bands by default: the batched
+products of AMDGPU.jl (up to at least v2.13.1) are wrong for the bands beyond the first, so pass
+`legendre_bands > 1` there only with a version that has the fix (JuliaGPU/AMDGPU.jl#1270).
 
 The matrices of the bands replace the Legendre polynomials (on GPUs two copies of them), so they need the
 same memory with one band and less with more. The operands and results of the matrix multiplications are
@@ -855,7 +857,7 @@ the resolution (`SpeedyTransforms.DEFAULT_BANDS`):
 | CPU                    | 0                                                   | FFTs (FFTW)                               |
 | GPU with CUDA          | 1 up to T128, 4 up to T512, 16 up to T1024, 0 above | DFT with cuBLAS, above T1024 FFTs (cuFFT) |
 | GPU with Metal         | as with CUDA                                        | DFT with MPSGraph, above T1024 FFTs       |
-| GPU with AMDGPU        | as with CUDA                                        | DFT with rocBLAS, above T1024 FFTs        |
+| GPU with AMDGPU        | 0                                                   | FFTs (rocFFT)                             |
 | Reactant               | 1 up to T128, 4 up to T512, 16 above                | DFT with XLA                              |
 
 ```julia
@@ -887,7 +889,9 @@ device, with FFTs 11.9 GB.
 
 By default the DFT is used on GPUs up to T1024 and FFTs above, where its matrices are many GB; pass
 `dft_bands` to choose. The number of bands and that limit were measured with CUDA on an Nvidia H100. Metal
-and AMDGPU use the same ones, not measured there yet.
+uses the same ones, not measured there yet. With AMDGPU the Fourier transform stays with FFTs by default:
+the batched products of AMDGPU.jl (up to at least v2.13.1) are wrong for the bands beyond the first, so
+pass `dft_bands > 1` there only with a version that has the fix (JuliaGPU/AMDGPU.jl#1270).
 
 ### Accuracy of the zonal mean
 
