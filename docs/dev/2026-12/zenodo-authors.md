@@ -1,4 +1,4 @@
-# Automatic Zenodo creators from GitHub contributors
+# Zenodo creators from GitHub contributors, updated via a PR label
 
 > Status: **completed**. Workflow, generator script and initial `.zenodo.json` added.
 
@@ -22,6 +22,11 @@ Base revision: 0dba778f08be461b97502582fc2a3b100fa7c3f1
 > The abstract in the CITATION.cff should also be updated to our current repo description
 > → abstract updated; `.zenodo.json` description follows the repo description automatically.
 
+> Hold on, with this workflow, every commit to main would get a second commit with an updated `.zenodo.json` ?
+
+> Can we create a label like "update zenodo authors" such that the workflow would run when that label is added to a PR? Then we can remember to add it to a version bumping PR
+> → trigger changed from every push to `main` to the PR label; ties in commit count broken by login so reruns are deterministic.
+
 ## Problem description
 
 Without a `.zenodo.json`, Zenodo takes its creators from the top-level `authors` of
@@ -37,11 +42,13 @@ current on `main` when a release is made.
 
 ## Summary of changes
 
-- `.github/workflows/zenodo_authors.yml`: on every push to `main` (and manually), run the
-  generator and commit `.zenodo.json` if it changed (`[skip ci]`).
+- `.github/workflows/zenodo_authors.yml`: when a PR gets the label `update zenodo authors`
+  (meant for the version-bump PR before a release), or manually, run the generator on `main`
+  and commit `.zenodo.json` to `main` if it changed (`[skip ci]`). Uses
+  `pull_request_target` so fork PRs work too; only `main` is checked out, never PR code.
 - `.github/scripts/zenodo_creators.py`: Python stdlib only. Lists contributors via the
   GitHub API, drops bots, uses the GitHub profile name (or login), ordered by number
-  of commits. Keeps other `.zenodo.json` fields, sets title, `upload_type`, `license` (`eupl-1.2`, as in `LICENSE`).
+  of commits, ties by login. Keeps other `.zenodo.json` fields, sets title, `upload_type`, `license` (`eupl-1.2`, as in `LICENSE`).
 - `.github/zenodo_authors.toml`: optional per-login `name`, `orcid`, `affiliation`, `exclude`.
 - `.zenodo.json`: initial version generated from the current contributors.
 - `CITATION.cff`: license corrected from MIT to EUPL-1.2, abstract set to the current repo description (authors unchanged).

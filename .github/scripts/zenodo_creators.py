@@ -1,8 +1,8 @@
 """Regenerate .zenodo.json with all GitHub contributors as Zenodo creators.
 
-Run by .github/workflows/zenodo_authors.yml on every push to main. Contributors are
-ordered by number of commits. Optional per-person metadata (name, ORCID, affiliation,
-exclusion) is read from .github/zenodo_authors.toml, keyed by GitHub login.
+Run by .github/workflows/zenodo_authors.yml when a PR gets the "update zenodo authors"
+label. Contributors are ordered by number of commits (ties by login). Optional
+per-person metadata (name, ORCID, affiliation, exclusion) is read from .github/zenodo_authors.toml, keyed by GitHub login.
 """
 
 import json
@@ -44,7 +44,7 @@ def main():
             overrides = tomllib.load(file)
 
     creators = []
-    by_commits = sorted(contributors(), key=lambda c: c["contributions"], reverse=True)
+    by_commits = sorted(contributors(), key=lambda c: (-c["contributions"], c["login"].lower()))
     for contributor in by_commits:
         login = contributor["login"]
         extra = overrides.get(login, {})

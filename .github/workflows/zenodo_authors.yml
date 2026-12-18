@@ -1,8 +1,14 @@
 name: Zenodo authors
 
+# Regenerates .zenodo.json (creators from GitHub contributors) and commits it to main.
+# Triggered by adding the "update zenodo authors" label to a PR, e.g. the version-bump
+# PR before a release, so that the release tag includes all contributors. Uses
+# pull_request_target so it also works for PRs from forks; it checks out main only,
+# never code from the PR.
+
 on:
-  push:
-    branches: [main]
+  pull_request_target:
+    types: [labeled]
   workflow_dispatch:
 
 permissions:
@@ -14,9 +20,12 @@ concurrency:
 
 jobs:
   update:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'update zenodo authors'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -24,7 +33,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python .github/scripts/zenodo_creators.py
-      - name: Commit if changed
+      - name: Commit to main if changed
         run: |
           if git diff --quiet --exit-code -- .zenodo.json && git ls-files --error-unmatch .zenodo.json >/dev/null 2>&1; then
             echo "Creators unchanged."; exit 0
@@ -33,4 +42,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .zenodo.json
           git commit -m "Update Zenodo creators [skip ci]"
-          git push
+          git push origin HEAD:main
