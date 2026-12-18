@@ -56,7 +56,8 @@ const ONE_LAYER_TOLERANCES = (
 )
 
 const PRIMITIVE_TOLERANCES = (
-    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 6.0e-3, pressure = 2.0e-3),
+    # humidity: 1.15e-4 measured with the grid-cell averaged orography (#1487), 3e-5 to 7e-5 before
+    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 6.0e-3, pressure = 2.0e-3, humidity = 5.0e-4),
     time_stepping = (
         default = 2.0e-2,       # vorticity, v, humidity
         divergence = 1.0e-1, temperature = 5.0e-4, pressure = 2.0e-5, u = 1.0e-2,
