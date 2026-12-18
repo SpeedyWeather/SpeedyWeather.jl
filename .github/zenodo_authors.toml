@@ -7,3 +7,6 @@
 # orcid = "0000-0000-0000-0000"
 # affiliation = "University of Somewhere"
 # exclude = true                  # leave out of the Zenodo record
+
+[dmey]
+name = "David Meyer"
