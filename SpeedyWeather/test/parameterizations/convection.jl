@@ -359,7 +359,7 @@ end
         humid_ref = vars.scratch.grid.b
         elevated_columns = 0
         for ij in 1:spectral_grid.npoints
-            start = SpeedyWeather.parcel_start(parcel, ij, temp, humid, geopotential, σ, Δσ, atmosphere)
+            start = SpeedyWeather.parcel_start(ij, temp, humid, geopotential, σ, Δσ, parcel, atmosphere)
             k₀ = start[1]
             @test 1 <= k₀ <= nlayers
             parcel isa MostUnstableParcel && @test (σ[k₀] >= parcel.σ_search) | (k₀ == nlayers)
