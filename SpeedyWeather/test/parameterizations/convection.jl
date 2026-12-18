@@ -313,8 +313,9 @@ end
         (; dT, dq, rain) = convect!(vars, convection, model)
 
         # convection doesn't collapse, as it did with the mixed layer imposed as the reference profile below
-        # the start level, see docs/dev/2026-12/2026-12-07-betts-miller-parcel-start.md
-        @test count(>(0), rain) >= count(>(0), rain_surface) ÷ 2
+        # the start level, see docs/dev/2026-12/2026-12-07-betts-miller-parcel-start.md: in ≥ 80 % of the
+        # columns the surface parcel rains in (93–98 % at T32 L24 after 1 and 2 days of spin-up)
+        @test count(>(0), rain) >= 4 * count(>(0), rain_surface) ÷ 5
 
         # below the start level k₀ and above the level of zero buoyancy (LZB): reference profiles are the
         # environment, no tendencies. pseudo_adiabat! after convect!, which uses the same scratch arrays
@@ -357,7 +358,7 @@ end
             surface.rain[ij] + surface.snow[ij] == 0 && rain[ij] + snow[ij] > 0 && start(most_unstable, ij)[1] < nlayers
         end
         @test count(ij -> surface.rain[ij] + surface.snow[ij] > 0, raining) <= length(raining) ÷ 10
-        @test length(elevated) >= length(raining) ÷ 4
+        @test length(elevated) >= 2 * length(raining) ÷ 5
         @test all(ij -> dT[ij, nlayers] == dq[ij, nlayers] == 0, elevated)
 
         temp[:, nlayers] .= temp_surface        # restore the state
