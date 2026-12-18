@@ -24,7 +24,11 @@
     end
 end
 
-@testset "GPU PrimitiveWetModel (Legendre transform in bands of orders)" begin
+# The transforms in bands are off with AMDGPU: its batched products are wrong for the bands beyond the first,
+# see SpeedyTransformsAMDGPUExt
+on_amdgpu = !isnothing(Base.get_extension(SpeedyWeather.SpeedyTransforms, :SpeedyTransformsAMDGPUExt))
+
+on_amdgpu || @testset "GPU PrimitiveWetModel (Legendre transform in bands of orders)" begin
     # the Legendre transform as batched matrix products per band of orders (`legendre_bands`) in a model:
     # transforms of all batch sizes of a time step, on the variables that are views into their fused parents
     spectral_grid = SpectralGrid(truncation = 33, nlayers = 8, architecture = SpeedyWeather.GPU())
@@ -40,9 +44,9 @@ end
 @testset "GPU PrimitiveWetModel (Fourier transform as truncated DFT in bands of rings)" begin
     # the Fourier transform as batched matrix products per band of rings (`dft_bands`) in a model, in place of
     # FFTs: transforms of all batch sizes of a time step, on the variables that are views into their fused
-    # parents; and the same model with FFTs (`dft_bands = 0`)
+    # parents; and the same model with FFTs (`dft_bands = 0`), only that with AMDGPU (`on_amdgpu` above)
     spectral_grid = SpectralGrid(truncation = 33, nlayers = 8, architecture = SpeedyWeather.GPU())
-    @testset for dft_bands in (2, 0)
+    @testset for dft_bands in (on_amdgpu ? (0,) : (2, 0))
         spectral_transform = SpectralTransform(spectral_grid; dft_bands)
         @test isnothing(spectral_transform.dft_bands) == (dft_bands == 0)
         model = PrimitiveWetModel(spectral_grid; spectral_transform)

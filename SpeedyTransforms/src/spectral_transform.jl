@@ -208,8 +208,9 @@ rings of the Fourier transform as truncated DFT with the four-point symmetry of 
 product per band and direction; 0 for FFTs (on Reactant, where the Fourier transform always is a truncated
 DFT: with all rings padded to the longest). On Reactant the more bands the higher the truncation (see
 [`DEFAULT_BANDS`](@ref)) if all rings have a multiple of four longitudes (as the symmetry needs), otherwise 0.
-On the GPU backends (CUDA, Metal, AMDGPU; a method in their extension) the same number of bands up to
-[`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) and FFTs above, see [`gpu_dft_bands`](@ref). On the CPU 0. As for
+On the GPU backends CUDA and Metal (a method in their extension) the same number of bands up to
+[`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) and FFTs above, see [`gpu_dft_bands`](@ref). On the CPU and with
+AMDGPU 0 (see SpeedyTransformsAMDGPUExt). As for
 [`default_legendre_bands`](@ref) the method for an architecture dispatches on its device. Passing `dft_bands`
 to `SpectralTransform` overrides this."""
 default_dft_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum, grid::AbstractGrid) =
@@ -220,7 +221,7 @@ default_dft_bands(backend, spectrum::AbstractSpectrum, grid::AbstractGrid) = 0  
 The default number of bands of the truncated DFT on the GPU backends, the same on all of them: that of
 [`DEFAULT_BANDS`](@ref) for the truncation of `spectrum` up to [`GPU_DFT_BANDS_MAX_TRUNCATION`](@ref) if all
 rings of `grid` have a multiple of four longitudes, otherwise 0 (FFTs). Measured with CUDA on an Nvidia H100;
-with Metal and AMDGPU the same number is used without a measurement there."""
+with Metal the same number is used without a measurement there."""
 gpu_dft_bands(spectrum::AbstractSpectrum, grid::AbstractGrid) =
     spectrum.mmax <= GPU_DFT_BANDS_MAX_TRUNCATION && has_symmetric_rings(grid) ? default_bands(spectrum) : 0
 default_dft_bands(::ReactantDevice, spectrum::AbstractSpectrum, grid::AbstractGrid) =
@@ -235,9 +236,9 @@ has_symmetric_rings(grid::AbstractGrid) = all(j -> RingGrids.get_nlon_per_ring(g
 Default value for the `legendre_bands` keyword of [`SpectralTransform`](@ref): the number of bands of
 orders of the Legendre transform as batched matrix products, 0 for the Legendre transform without bands.
 On Reactant the more bands the higher the truncation (see [`DEFAULT_BANDS`](@ref)), and so on the GPU
-backends (CUDA, Metal, AMDGPU) from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on; measured with CUDA and Metal, with
-AMDGPU the same numbers without a measurement there. Otherwise 0: loops on the CPU, one kernel per direction
-on GPUs at low resolution. As for
+backends CUDA and Metal from [`GPU_BANDS_MIN_TRUNCATION`](@ref) on, as measured there. Otherwise 0: loops on
+the CPU, one kernel per direction on GPUs at low resolution and always with AMDGPU (see
+SpeedyTransformsAMDGPUExt). As for
 [`default_gpu_graphs`](@ref) the method for an architecture dispatches on its device, and the extension of
 a backend adds its method. Passing `legendre_bands` to `SpectralTransform` overrides this."""
 default_legendre_bands(architecture::AbstractArchitecture, spectrum::AbstractSpectrum) =

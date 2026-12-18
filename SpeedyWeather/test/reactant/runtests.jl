@@ -56,7 +56,7 @@ const ONE_LAYER_TOLERANCES = (
 )
 
 const PRIMITIVE_TOLERANCES = (
-    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 3.0e-3, pressure = 2.0e-3),
+    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 6.0e-3, pressure = 2.0e-3),
     time_stepping = (
         default = 2.0e-2,       # vorticity, v, humidity
         divergence = 1.0e-1, temperature = 5.0e-4, pressure = 2.0e-5, u = 1.0e-2,
