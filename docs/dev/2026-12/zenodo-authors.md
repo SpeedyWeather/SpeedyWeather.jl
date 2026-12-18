@@ -1,0 +1,65 @@
+# Automatic Zenodo creators from GitHub contributors
+
+> Status: **completed**. Workflow, generator script and initial `.zenodo.json` added.
+
+Date of initial draft: 2026-12-18
+
+Base revision: 0dba778f08be461b97502582fc2a3b100fa7c3f1
+
+## Originating prompt
+
+> Why do the Zenodo author's say "SpeedyWeather contributors" only?
+
+> What if a new person is contributing at a later release? I don't want to deal with this manually
+
+> please open a PR do define this workflow running on every push to main
+
+## Revision log
+
+> Related, the zenodo DOI has to wrong license attached, why is that?
+> → `.zenodo.json` sets the license explicitly (`mit`).
+
+## Problem description
+
+Without a `.zenodo.json`, Zenodo takes its creators from the top-level `authors` of
+`CITATION.cff`, which is the single entry "SpeedyWeather contributors". Every version DOI
+therefore lists no names. The license on the records is also wrong. Keeping a list
+by hand is error-prone as new people contribute.
+
+## Background
+
+Zenodo's GitHub integration reads `.zenodo.json` (preferred over `CITATION.cff`) at the
+release tag. Tags are created by TagBot after registration, so the file must already be
+current on `main` when a release is made.
+
+## Summary of changes
+
+- `.github/workflows/zenodo_authors.yml`: on every push to `main` (and manually), run the
+  generator and commit `.zenodo.json` if it changed (`[skip ci]`).
+- `.github/scripts/zenodo_creators.py`: Python stdlib only. Lists contributors via the
+  GitHub API, drops bots, uses the GitHub profile name (or login), ordered by number
+  of commits. Keeps other `.zenodo.json` fields, sets title, `upload_type`, `license`.
+- `.github/zenodo_authors.toml`: optional per-login `name`, `orcid`, `affiliation`, `exclude`.
+- `.zenodo.json`: initial version generated from the current contributors.
+- `CITATION.cff` unchanged (GitHub's "Cite this repository" still shows the paper).
+
+## Testing and verification
+
+Generator run locally against the GitHub API: 41 creators written, first entries match
+the main contributors.
+
+## Documentation changes
+
+None beyond the comments in `zenodo_authors.toml`.
+
+## Known limitations
+
+- If `main` is protected against pushes from `GITHUB_TOKEN`, the commit step fails; the
+  workflow then needs a token allowed to bypass protection, or should open a PR instead.
+- Co-authors credited only via `Co-authored-by` trailers are not in the contributors API.
+- Existing Zenodo records are not changed; edit them by hand on zenodo.org if wanted.
+- Profile names are used as written (e.g. "Given Family"), not split into family/given.
+
+## Future work
+
+- Fill `zenodo_authors.toml` with ORCIDs/affiliations of the paper authors.

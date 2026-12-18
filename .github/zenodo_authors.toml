@@ -1,0 +1,9 @@
+# Optional metadata for the Zenodo creators list (.zenodo.json), keyed by GitHub login.
+# .zenodo.json is regenerated on every push to main from the GitHub contributors,
+# everyone is included by default. Add yourself here only to change how you appear:
+#
+# [your-github-login]
+# name = "Family, Given"          # default: name on your GitHub profile, else login
+# orcid = "0000-0000-0000-0000"
+# affiliation = "University of Somewhere"
+# exclude = true                  # leave out of the Zenodo record
