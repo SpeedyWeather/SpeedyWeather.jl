@@ -12,6 +12,7 @@ Adapt.@adapt_structure SurfaceParcel
 h = cₚT + Φ + Lᵥq (a proxy for the equivalent potential temperature) among the layers with
 σ ≥ `σ_search`, i.e. within the lowest ~(1 - σ_search) × surface pressure. Allows convection fed
 from above a cold or dry surface layer (elevated convection). The lowermost layer is chosen on ties.
+Follows the most unstable (highest θₑ) parcel of the Betts-Miller-Janjić scheme (Janjić, 1994).
 Fields are $(TYPEDFIELDS)"""
 @parameterized @kwdef struct MostUnstableParcel{NF} <: AbstractParcelStart
     "[OPTION] Search the layers with σ ≥ σ_search for the most unstable parcel [1]"
@@ -26,6 +27,8 @@ MostUnstableParcel(::Type{NF}; kwargs...) where {NF} = MostUnstableParcel{NF}(; 
 (at least the lowermost layer). The parcel has the σ-thickness weighted mean potential temperature
 and specific humidity of these layers, and starts at the topmost of them. The mixed layer is used only
 for the ascent: no reference profile is imposed on the layers below the start level.
+Follows the launch parcel of the Zhang-McFarlane scheme in CAM7 (option `zmconv_parcel_pbl`, Neale, 2021,
+ESCOMP/CAM).
 Fields are $(TYPEDFIELDS)"""
 @parameterized @kwdef struct MixedLayerParcel{NF} <: AbstractParcelStart
     "[OPTION] σ depth of the mixed layer, e.g. 0.05 ≈ the lowest 50 hPa [1]"
@@ -39,15 +42,17 @@ MixedLayerParcel(::Type{NF}; kwargs...) where {NF} = MixedLayerParcel{NF}(; kwar
 """$(TYPEDSIGNATURES)
 Start level `k₀`, temperature [K] and specific humidity [kg/kg] of the parcel lifted in the Betts-Miller
 convection in column `ij`. The lowermost layer for `SurfaceParcel`."""
-@propagate_inbounds function parcel_start(::SurfaceParcel, ij, temp, humid, geopotential, σ, Δσ, atmosphere)
+@propagate_inbounds function parcel_start(ij, temp, humid, geopotential, σ, Δσ, ::SurfaceParcel, atmosphere)
     nlayers = length(σ)
     return nlayers, temp[ij, nlayers], humid[ij, nlayers]
 end
 
 """$(TYPEDSIGNATURES)
 Start level `k₀`, temperature [K] and specific humidity [kg/kg] of the parcel: the layer with the highest moist
-static energy cₚT + Φ + Lᵥq with σ ≥ `σ_search`, the lowermost layer on ties or if no layer is in the search range."""
-@propagate_inbounds function parcel_start(parcel::MostUnstableParcel, ij, temp, humid, geopotential, σ, Δσ, atmosphere)
+static energy cₚT + Φ + Lᵥq with σ ≥ `σ_search`, the lowermost layer on ties or if no layer is in the search range.
+The most unstable parcel as in the Betts-Miller-Janjić scheme (Janjić, 1994; Baldwin et al., 2002) and the default
+launch level of the Zhang-McFarlane scheme in CAM (Zhang and McFarlane, 1995)."""
+@propagate_inbounds function parcel_start(ij, temp, humid, geopotential, σ, Δσ, parcel::MostUnstableParcel, atmosphere)
     nlayers = length(σ)
     cₚ = atmosphere.heat_capacity
     Lᵥ = atmosphere.latent_heat_condensation
@@ -66,8 +71,9 @@ end
 """$(TYPEDSIGNATURES)
 Start level `k₀` (the topmost layer with σ ≥ 1 - `depth`, at least the lowermost layer), temperature [K] and
 specific humidity [kg/kg] of the parcel: σ-thickness weighted means of potential temperature (converted back
-to temperature at σ[k₀]) and specific humidity over the mixed layer."""
-@propagate_inbounds function parcel_start(parcel::MixedLayerParcel, ij, temp, humid, geopotential, σ, Δσ, atmosphere)
+to temperature at σ[k₀]) and specific humidity over the mixed layer. `depth` is a parameter of the scheme 
+`MixedLayerParcel`. The mixed-layer parcel as in the Zhang-McFarlane scheme in CAM7 (`zmconv_parcel_pbl`, Neale, 2021)."""
+@propagate_inbounds function parcel_start(ij, temp, humid, geopotential, σ, Δσ, parcel::MixedLayerParcel, atmosphere)
     nlayers = length(σ)
     NF = eltype(temp)
     (; κ) = atmosphere

@@ -91,7 +91,7 @@ and relaxes current vertical profiles to the adjusted references."""
 
     # CONVECTIVE CRITERIA AND FIRST GUESS RELAXATION
     # level k₀, temperature and humidity of the lifted parcel (k₀ = nlayers for SurfaceParcel)
-    parcel = parcel_start(convection.parcel, ij, temp, humid, geopotential, σ, Δσ, atmosphere)
+    parcel = parcel_start(ij, temp, humid, geopotential, σ, Δσ, convection.parcel, atmosphere)
     k₀ = parcel[1]
 
     # pseudo_adiabat! also fills humid_ref_profile; above the level of zero buoyancy (LZB)
