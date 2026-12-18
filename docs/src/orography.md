@@ -140,14 +140,17 @@ not the Earth's orography anymore.
 The `set!` function smooths the orography by default, in the same way as
 `EarthOrography` is smoothed in spectral space (see above), using the
 smoothing parameters of `model.orography` (or defaults if it does not have any).
-These can be changed per call with the keywords `smoothing_power`, `smoothing_strength`,
-`smoothing_fraction`, and smoothing switched off with `smoothing=false`
-to set the orography exactly as given, e.g.
+These can be changed per call with the keyword `orography_smoothing`, a `NamedTuple`
+with any of the keys `enabled` (`true`/`false` to switch smoothing on/off), `power` (power of
+the Laplacian), `strength` (factor the highest degree is multiplied by) and `fraction` (fraction
+of highest wavenumbers to smooth). Parameters not given are taken from `model.orography`.
+`orography_smoothing` is only applied to the orography, not to other fields set at the same time, e.g.
 
 ```@example orography
-set!(model, orography=(λ,φ) -> 2000*cosd(φ))                            # default smoothing
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing=false)           # no smoothing
-set!(model, orography=(λ,φ) -> 2000*cosd(φ), smoothing_fraction=0.2)    # smooth more
+set!(model, orography=(λ,φ) -> 2000*cosd(φ))                                                # default smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), orography_smoothing=(enabled=false,))          # no smoothing
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), orography_smoothing=(fraction=0.2,))           # smooth more
+set!(model, orography=(λ,φ) -> 2000*cosd(φ), orography_smoothing=(power=2, strength=0.3))   # different smoothing
 nothing # hide
 ```
 
@@ -171,7 +174,7 @@ nothing # hide
 
 If you don't use `set!`, the orography is used as is, without smoothing.
 You can also smooth it manually with `SpeedyWeather.smooth_orography!(orography.orography, model.spectral_transform)`
-which takes the same smoothing keywords as `set!`.
+which takes the keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`.
 
 ## Spherical distance
 

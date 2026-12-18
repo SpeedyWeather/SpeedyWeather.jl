@@ -37,14 +37,14 @@ end
         @test any(h .< 0)                       # Gibbs ripples from the spectral round trip
 
         # switch smoothing off: field as given
-        set!(model, orography = plateau, smoothing = false)
+        set!(model, orography = plateau, orography_smoothing = (enabled = false,))
         @test maximum(h) == 4000
         @test minimum(h) == 0
 
         # stronger smoothing dampens more
         set!(model, orography = plateau)
         default_max = maximum(h)
-        set!(model, orography = plateau, smoothing_fraction = 0.5, smoothing_strength = 0.01)
+        set!(model, orography = plateau, orography_smoothing = (fraction = 0.5, strength = 0.01))
         @test maximum(h) < default_max
     end
 
@@ -52,4 +52,11 @@ end
     @test SpeedyWeather.smoothing_parameters(EarthOrography(spectral_grid, smoothing_power = 2)).smoothing_power == 2
     @test SpeedyWeather.smoothing_parameters(ManualOrography(spectral_grid)) == SpeedyWeather.DEFAULT_OROGRAPHY_SMOOTHING
     @test SpeedyWeather.DEFAULT_OROGRAPHY_SMOOTHING.smoothing == true
+
+    # orography_smoothing NamedTuple overwrites only the given parameters
+    orography = EarthOrography(spectral_grid, smoothing_power = 2)
+    parameters = SpeedyWeather.orography_smoothing_parameters(orography, (strength = 0.5,))
+    @test parameters == (smoothing = true, smoothing_power = 2, smoothing_strength = 0.5, smoothing_fraction = orography.smoothing_fraction)
+    @test SpeedyWeather.orography_smoothing_parameters(orography, (enabled = false,)).smoothing == false
+    @test_throws ArgumentError SpeedyWeather.orography_smoothing_parameters(orography, (smoothing_power = 2,))
 end

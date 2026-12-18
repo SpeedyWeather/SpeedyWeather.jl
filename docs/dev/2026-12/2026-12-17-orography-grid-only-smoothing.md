@@ -31,6 +31,12 @@ Base revision: a75c5d9308cf89277d8ca99d4813c13cb9acc7ac
   2% off, the spectral surface pressure cannot represent the unsmoothed peak). Spectral smoothing
   back on by default for `EarthOrography` and `set!`, on top of the grid-cell average.
 
+> Can this be one named tuple called orography_smoothing with (enabled=true, power=1, strength=...) etc?
+> Otherwise it's ambiguous where it's applied too. (review comment on set!)
+
+- `set!(model; orography, orography_smoothing = (; enabled, power, strength, fraction))` replaces the
+  four separate smoothing keywords; any subset of keys, the rest from `model.orography`, unknown keys error.
+
 - `NoOrography`/`ManualOrography` have a single field after the removal, which makes the generic
   `AbstractOrography(spectral_grid)` constructor ambiguous with the `@kwdef` positional one:
   added explicit `SpectralGrid` constructors for both.
@@ -62,8 +68,9 @@ Bernoulli potential before the transform). The inconsistency is therefore resolv
   `DEFAULT_OROGRAPHY_SMOOTHING` (the `EarthOrography` defaults, smoothing on).
 - `EarthOrography` averages the high-resolution orography onto the model's grid cells
   (`RingGrids.grid_cell_average!`, on CPU then moved to the architecture, like the land-sea mask).
-- Spectral smoothing on by default for `EarthOrography` and `set!`; switched off with
-  `smoothing = false`, parameters overridable per call with the other three keywords.
+- Spectral smoothing on by default for `EarthOrography` and `set!`; in `set!` switched off with
+  `orography_smoothing = (enabled = false,)`, parameters overridable per call with the keys
+  `power`, `strength`, `fraction` (`orography_smoothing_parameters`).
 - `ZonalRidge` (analytic, smooth) is not smoothed at `initialize!`, as before.
 
 ## Testing and verification

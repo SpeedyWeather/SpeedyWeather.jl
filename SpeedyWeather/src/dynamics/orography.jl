@@ -89,20 +89,40 @@ initialize!(orog::ManualOrography, model::AbstractModel) = nothing
 """$(TYPEDSIGNATURES)
 Set the orography `orography.orography` [m] to `v` (function, scalar, grid, ...) or add to it with
 `add = true`. The resulting orography is then smoothed in spectral space by default with the smoothing parameters
-of `orography` (see `smoothing_parameters`), which can be overwritten with the keywords
-`smoothing` (`false` to switch off), `smoothing_power`, `smoothing_strength`, `smoothing_fraction`,
-see `smooth_orography!`."""
+of `orography` (see `smoothing_parameters`), which can be overwritten with the NamedTuple
+`orography_smoothing`, see `orography_smoothing_parameters`, e.g.
+`orography_smoothing = (enabled = false,)` to switch smoothing off."""
 function set!(
         orography::AbstractOrography,
         v,                                      # new orography, function, scalar, grid, ...
         geometry::Geometry,
         spectral_transform::SpectralTransform;
         add::Bool = false,
-        kwargs...                               # smoothing parameters
+        orography_smoothing::NamedTuple = (;),  # overwrite smoothing parameters of orography
     )
     set!(orography.orography, v, geometry, spectral_transform; add)
-    smooth_orography!(orography.orography, spectral_transform; smoothing_parameters(orography)..., kwargs...)
+    smooth_orography!(orography.orography, spectral_transform; orography_smoothing_parameters(orography, orography_smoothing)...)
     return nothing
+end
+
+const OROGRAPHY_SMOOTHING_KEYS = (:enabled, :power, :strength, :fraction)
+
+"""$(TYPEDSIGNATURES)
+Smoothing parameters of `orography` (see `smoothing_parameters`) overwritten by those given in
+the NamedTuple `orography_smoothing` with any of the keys `enabled` (Bool, smoothing on/off),
+`power` (power of the Laplacian), `strength` (factor the highest degree is multiplied by)
+and `fraction` (fraction of highest wavenumbers to smooth). Returns keyword arguments for
+`smooth_orography!`."""
+function orography_smoothing_parameters(orography::AbstractOrography, orography_smoothing::NamedTuple)
+    unknown = setdiff(keys(orography_smoothing), OROGRAPHY_SMOOTHING_KEYS)
+    isempty(unknown) || throw(ArgumentError("Unknown orography_smoothing keys $unknown, use any of $OROGRAPHY_SMOOTHING_KEYS."))
+    defaults = smoothing_parameters(orography)
+    return (
+        smoothing = get(orography_smoothing, :enabled, defaults.smoothing),
+        smoothing_power = get(orography_smoothing, :power, defaults.smoothing_power),
+        smoothing_strength = get(orography_smoothing, :strength, defaults.smoothing_strength),
+        smoothing_fraction = get(orography_smoothing, :fraction, defaults.smoothing_fraction),
+    )
 end
 
 export ZonalRidge

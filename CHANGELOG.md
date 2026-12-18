@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `EarthOrography` averaged onto grid cells instead of interpolated, spectral smoothing also applied by default in `set!` (keywords `smoothing`, `smoothing_power`, `smoothing_strength`, `smoothing_fraction`) [#1487](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1487)
+- [BREAKING] Orography only in grid space: `surface_geopotential` removed from all orographies, `EarthOrography` averaged onto grid cells instead of interpolated, spectral smoothing also applied by default in `set!`, controlled with `orography_smoothing = (enabled, power, strength, fraction)` [#1487](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1487)
 - `SubcycledVerticalAdvection(spectral_grid; scheme, courant_target, substeps)`: per-column subcycled SSP-RK3 vertical advection (default WENO5 stages), Courant-adaptive or with a fixed number of substeps, stable for vertical Courant numbers > 1 with many layers [#1436](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1436)
 - `DiagnosticClouds(humidity_smoothing = HumiditySmoothing(spectral_grid, thickness = 1/8))` averages relative humidity over a fixed σ window before taking its free-tropospheric maximum, so that cloud cover does not increase with the number of layers (default `NoHumiditySmoothing()`, unchanged) [#1435](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1435)
 
