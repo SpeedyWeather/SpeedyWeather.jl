@@ -14,7 +14,7 @@ identifiers:
     value: 10.5281/zenodo.6510139
 repository-code: 'https://github.com/SpeedyWeather/SpeedyWeather.jl'
 url: 'https://speedyweather.github.io'
-abstract: Playing atmospheric modelling like it's LEGO.
+abstract: 'An atmospheric model for research: friendly, interactive, extensible, and built for speed'
 license: EUPL-1.2
 
 preferred-citation:

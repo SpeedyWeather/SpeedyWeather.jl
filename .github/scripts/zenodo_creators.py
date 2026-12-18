@@ -64,6 +64,7 @@ def main():
     metadata.setdefault("title", "SpeedyWeather.jl")
     metadata.setdefault("upload_type", "software")
     metadata.setdefault("license", "eupl-1.2")
+    metadata["description"] = api(f"repos/{REPO}")["description"]
     metadata["creators"] = creators
 
     with open(OUTPUT, "w") as file:
