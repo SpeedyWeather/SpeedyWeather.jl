@@ -35,6 +35,33 @@
     @test clock_cpu2.Δt == clock_cpu.Δt
 end
 
+@testset "Clock on Reactant with months, years, centuries and millenia" begin
+    # SpeedyWeather converts these approximately (a month is 30 days, a year 365) to fixed periods, on Reactant
+    # also to Reactant's periods (SpeedyWeatherReactantExt), e.g. the period of the clock, a `ReactantSecond`
+    ReactantDatesExt = Base.get_extension(Reactant, :ReactantDatesExt)
+    value = SpeedyWeather.Dates.value
+    time_stepping = SpeedyWeather.Leapfrog(SpectralGrid(truncation = TRUNCATION))
+    clock_reactant = SpeedyWeather.Clock(ReactantDevice())
+    clock_cpu = Clock()
+
+    for period in (Month(2), Year(10), Century(1), Millenium(1))
+        initialize!(clock_reactant, time_stepping, period)
+        initialize!(clock_cpu, time_stepping, period)
+        @test Int(value(clock_reactant.period)) == value(Second(period))
+        @test Int(clock_reactant.n_time_steps) == clock_cpu.n_time_steps
+        @test Int(clock_reactant.n_steps) == clock_cpu.n_steps
+
+        for (DatesPeriod, ReactantPeriod) in (
+                (Day, ReactantDatesExt.ReactantDay), (Hour, ReactantDatesExt.ReactantHour),
+                (Minute, ReactantDatesExt.ReactantMinute), (Second, ReactantDatesExt.ReactantSecond),
+                (Millisecond, ReactantDatesExt.ReactantMillisecond),
+            )
+            @test value(convert(ReactantPeriod, period)) == value(DatesPeriod(Second(period)))
+            @test value(convert(ReactantPeriod{Int64}, period)) == value(DatesPeriod(Second(period)))
+        end
+    end
+end
+
 @testset "monthly_interpolation with a traced time" begin
     # the seasonal climatologies interpolate in time with the clock's time, traced in compiled code
     # (with `Dates.daysinmonth` for traced numbers from SpeedyWeatherReactantExt)

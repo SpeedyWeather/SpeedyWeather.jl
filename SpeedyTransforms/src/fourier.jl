@@ -3,7 +3,9 @@
 # missing K on the fly (GPU) or fall back to the serial path (K=1 plan, looped) when no batched
 # plan exists for that K (CPU), see `ensure_batched_plans!`. The batch dim K is the sum of number
 # of vertical layers batched together in a single FFT plan.
+# With `dft_bands > 0` a truncated DFT in bands of latitude rings in place of the FFTs, see fourier_bands.jl
 function _fourier!(f_north, f_south, field::AbstractField, S::SpectralTransform)
+    fourier_in_bands(S, size(field, 2)) && return _fourier_bands!(f_north, f_south, field, S)
     if ensure_batched_plans!(S, size(field, 2))
         return _fourier_batched!(f_north, f_south, field, S)
     else
@@ -12,6 +14,7 @@ function _fourier!(f_north, f_south, field::AbstractField, S::SpectralTransform)
 end
 
 function _fourier!(field::AbstractField, f_north, f_south, S::SpectralTransform; add::Bool = false)
+    fourier_in_bands(S, size(field, 2)) && return _fourier_bands!(field, f_north, f_south, S; add)
     if ensure_batched_plans!(S, size(field, 2))
         return _fourier_batched!(field, f_north, f_south, S; add)
     else
@@ -315,10 +318,11 @@ function _fourier_serial!(                  # SPECTRAL TO GRID
 end
 
 """$(TYPEDSIGNATURES)
-Forward and inverse matrices of the Fourier transform as a truncated DFT (`fourier_dft = true`), only
-implemented on Reactant, see SpeedyTransformsReactantExt. Empty vectors on other architectures."""
+Forward and inverse matrices of the Fourier transform as a truncated DFT with all rings padded to the
+longest, only on Reactant (its Fourier transform, see SpeedyTransformsReactantExt). Empty vectors on other
+architectures, which use FFTs."""
 function dense_fourier_matrices(
-        architecture::AbstractArchitecture, ::Type{NF}, fourier_dft::Bool, nlons, lon_offsets, solid_angles, mmax,
+        architecture::AbstractArchitecture, ::Type{NF}, nlons, lon_offsets, solid_angles, mmax,
     ) where {NF}
     empty_vector() = on_architecture(architecture, zeros(NF, 0))
     return empty_vector(), empty_vector()
@@ -326,8 +330,8 @@ end
 
 """$(TYPEDSIGNATURES)
 Generate the per-ring FFT plans for `architecture` from the arrays they will be applied to, see the
-method below. Architectures without plans (Reactant, XLA plans the FFTs of a compiled program
-itself) extend this."""
+method below. Architectures without plans (Reactant, whose Fourier transform is a truncated DFT without
+FFTs) extend this."""
 function plan_FFTs(
         architecture::AbstractArchitecture,
         planned_K::AbstractVector{<:Integer},

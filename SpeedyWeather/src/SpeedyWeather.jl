@@ -139,6 +139,7 @@ include("dynamics/planet.jl")
 include("parameterizations/thermodynamics.jl")   # before atmosphere: default saturation vapor pressure
 include("dynamics/atmosphere.jl")
 include("dynamics/adiabatic_conversion.jl")
+include("dynamics/spectral_smoothing.jl")
 include("dynamics/orography.jl")
 include("parameterizations/land_sea_mask.jl")
 
@@ -159,6 +160,7 @@ include("dynamics/virtual_temperature.jl")
 include("dynamics/initial_conditions.jl")
 include("dynamics/horizontal_diffusion.jl")
 include("dynamics/vertical_advection.jl")
+include("dynamics/subcycled_vertical_advection.jl")
 include("dynamics/scaling.jl")
 include("dynamics/tendencies.jl")
 include("dynamics/tendencies_sequential.jl")
@@ -212,6 +214,7 @@ include("parameterizations/radiation/greenhouse_gases.jl")
 include("parameterizations/stochastic_physics.jl")
 
 # OCEAN AND LAND
+include("parameterizations/ocean_heat_transport.jl")
 include("parameterizations/ocean.jl")
 include("parameterizations/sea_ice.jl")
 include("parameterizations/land/land.jl")

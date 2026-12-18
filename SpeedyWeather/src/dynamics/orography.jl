@@ -1,75 +1,86 @@
 abstract type AbstractOrography <: AbstractModelComponent end
 
 # adapt to GPU only the fields themselves
-Adapt.adapt_structure(to, orog::AbstractOrography) = (orography = adapt_structure(to, orog.orography), surface_geopotential = adapt_structure(to, orog.surface_geopotential))
+Adapt.adapt_structure(to, orog::AbstractOrography) = (orography = adapt_structure(to, orog.orography),)
 
 # general constructor with empty arrays (will be initialized in initialize!)
 function (O::Type{<:AbstractOrography})(spectral_grid::SpectralGrid; kwargs...)
-    (; GridVariable2D, SpectralVariable2D, grid, spectrum) = spectral_grid
+    (; GridVariable2D, grid) = spectral_grid
     orography = zeros(GridVariable2D, grid)
-    surface_geopotential = zeros(SpectralVariable2D, spectrum)
-    return O(; orography, surface_geopotential, kwargs...)
+    return O(; orography, kwargs...)
 end
+
+"""$(TYPEDSIGNATURES)
+Smoothing parameters of orography `orog` as NamedTuple with keys `enabled`, `power`, `strength`,
+`fraction` (see `spectral_smoothing_grid!`): the field `smoothing` of `orog` if it has one, otherwise
+`DEFAULT_SPECTRAL_SMOOTHING` (smoothing on: unsmoothed orography makes the spectral surface pressure ring)."""
+smoothing_parameters(orog::AbstractOrography) =
+    hasfield(typeof(orog), :smoothing) ? orog.smoothing : DEFAULT_SPECTRAL_SMOOTHING
 
 export NoOrography
 
-"""Orography with zero height in `orography` and zero surface geopotential `surface_geopotential`.
+"""Orography with zero height in `orography`.
 Will be initialized (back) to zero at initialize!.
 $(TYPEDFIELDS)"""
-@kwdef struct NoOrography{G, S} <: AbstractOrography
+@kwdef struct NoOrography{G} <: AbstractOrography
     "[OPTION] height [m] on grid-point space."
     orography::G
-
-    "[OPTION] surface geopotential, height*gravity [m²/s²]"
-    surface_geopotential::S
 end
+
+NoOrography(spectral_grid::SpectralGrid) = NoOrography(zeros(spectral_grid.GridVariable2D, spectral_grid.grid))
 
 # set arrays to zero when initialized
 function initialize!(O::NoOrography, ::AbstractModel)
     O.orography .= 0
-    O.surface_geopotential .= 0
     return nothing
 end
 
 export ManualOrography
 
-"""Orography with (initially) zero height in `orography` and zero surface geopotential `surface_geopotential`.
+"""Orography with (initially) zero height in `orography`.
 Will not be changed at initialize! so can be changed at any time with set!
 $(TYPEDFIELDS)"""
-@kwdef struct ManualOrography{G, S} <: AbstractOrography
+@kwdef struct ManualOrography{G} <: AbstractOrography
     "[OPTION] height [m] on grid-point space."
     orography::G
-
-    "[OPTION] surface geopotential, height*gravity [m²/s²]"
-    surface_geopotential::S
 end
+
+ManualOrography(spectral_grid::SpectralGrid) = ManualOrography(zeros(spectral_grid.GridVariable2D, spectral_grid.grid))
 
 # deliberate don't touch the arrays in initialize, as they will be set by the user with set! before the model is run
 initialize!(orog::ManualOrography, model::AbstractModel) = nothing
 
-# set orography with grid, scalar, function
+"""$(TYPEDSIGNATURES)
+Set the orography `orography.orography` [m] to `v` (function, scalar, grid, ...) or add to it with
+`add = true`. The resulting orography is then smoothed in spectral space by default with the smoothing parameters
+of `orography` (see `smoothing_parameters`), which can be overwritten with the NamedTuple
+`orography_smoothing` (keys `enabled`, `power`, `strength`, `fraction`, see `spectral_smoothing_grid!`), e.g.
+`orography_smoothing = (enabled = false,)` to switch smoothing off."""
 function set!(
         orography::AbstractOrography,
         v,                                      # new orography, function, scalar, grid, ...
         geometry::Geometry,
         spectral_transform::SpectralTransform;
-        gravity = DEFAULT_GRAVITY,
         add::Bool = false,
+        orography_smoothing::NamedTuple = (;),  # overwrite smoothing parameters of orography
     )
     set!(orography.orography, v, geometry, spectral_transform; add)
-
-    # now synchronize with geopotential in spectral space (used in primitive models)
-    transform!(orography.surface_geopotential, orography.orography, spectral_transform)
-    orography.surface_geopotential .*= gravity
-    SpeedyTransforms.spectral_truncation!(orography.surface_geopotential)     # set the lmax+1 harmonics to zero
+    spectral_smoothing_grid!(orography.orography, spectral_transform; orography_smoothing_parameters(orography, orography_smoothing)...)
     return nothing
 end
+
+"""$(TYPEDSIGNATURES)
+Smoothing parameters of `orography` (see `smoothing_parameters`) overwritten by those given in
+the NamedTuple `orography_smoothing` with any of the keys `enabled`, `power`, `strength`, `fraction`
+(see `spectral_smoothing_grid!`). Returns keyword arguments for `spectral_smoothing_grid!`."""
+orography_smoothing_parameters(orography::AbstractOrography, orography_smoothing::NamedTuple) =
+    merge_smoothing_parameters(smoothing_parameters(orography), orography_smoothing)
 
 export ZonalRidge
 
 """Zonal ridge orography after Jablonowski and Williamson, 2006.
 $(TYPEDFIELDS)"""
-@kwdef struct ZonalRidge{NF, GridVariable2D, SpectralVariable2D} <: AbstractOrography
+@kwdef struct ZonalRidge{NF, GridVariable2D} <: AbstractOrography
 
     "[OPTION] conversion from σ to Jablonowski's ηᵥ-coordinates"
     η₀::NF = 0.252
@@ -80,16 +91,12 @@ $(TYPEDFIELDS)"""
     # FIELDS (to be initialized in initialize!)
     "height [m] on grid-point space."
     orography::GridVariable2D
-
-    "surface geopotential, height*gravity [m²/s²]"
-    surface_geopotential::SpectralVariable2D
 end
 
 function ZonalRidge(spectral_grid::SpectralGrid; kwargs...)
-    (; architecture, NF, GridVariable2D, SpectralVariable2D, grid, spectrum) = spectral_grid
+    (; NF, GridVariable2D, grid) = spectral_grid
     orography = zeros(GridVariable2D, grid)
-    surface_geopotential = zeros(SpectralVariable2D, spectrum)
-    return ZonalRidge{NF, GridVariable2D, SpectralVariable2D}(; orography, surface_geopotential, kwargs...)
+    return ZonalRidge{NF, GridVariable2D}(; orography, kwargs...)
 end
 
 # function barrier
@@ -102,7 +109,7 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Initialize the arrays `orography`, `surface_geopotential` in `orog` following
+Initialize the array `orography` in `orog` following
 Jablonowski and Williamson, 2006."""
 function initialize!(
         orog::ZonalRidge,
@@ -114,7 +121,7 @@ function initialize!(
     (; radius, gravity, rotation) = P
     φ = G.latds                         # latitude for each grid point [˚N]
 
-    (; orography, surface_geopotential, η₀) = orog
+    (; orography, η₀) = orog
     u₀ = jet_speed(orog.u₀, rotation)       # easterly jet on a retrograde planet
     NF = eltype(orography)
 
@@ -126,10 +133,6 @@ function initialize!(
     arch = architecture(orography)
     worksize = (length(orography), 1)
     launch!(arch, RingGridWorkOrder, worksize, zonal_ridge_orography_kernel!, orography, φ, A, RΩ, g⁻¹)
-
-    transform!(surface_geopotential, orography, S)   # to spectral space
-    surface_geopotential .*= gravity                 # turn orography into surface geopotential
-    SpeedyTransforms.spectral_truncation!(surface_geopotential)       # set the lmax+1 harmonics to zero
     return nothing
 end
 
@@ -145,9 +148,10 @@ end
 
 export EarthOrography
 
-"""Earth's orography read from file, with smoothing.
+"""Earth's orography read from file, averaged onto the grid cells of the model grid,
+and smoothed in spectral space (on by default).
 $(TYPEDFIELDS)"""
-@kwdef struct EarthOrography{NF, GridVariable2D, SpectralVariable2D} <: AbstractOrography
+@kwdef struct EarthOrography{NF, GridVariable2D, Smoothing <: NamedTuple} <: AbstractOrography
     "[OPTION] filename of orography"
     file::String = "orography.nc"
 
@@ -169,31 +173,20 @@ $(TYPEDFIELDS)"""
     "[OPTION] scale orography by a factor"
     scale::NF = 1.0
 
-    "[OPTION] smooth the orography field?"
-    smoothing::Bool = true
-
-    "[OPTION] ower of Laplacian for smoothing"
-    smoothing_power::NF = 1.0
-
-    "[OPTION] highest degree l is multiplied by"
-    smoothing_strength::NF = 0.1
-
-    "[OPTION] fraction of highest wavenumbers to smooth"
-    smoothing_fraction::NF = 0.05
+    "[OPTION] spectral smoothing, NamedTuple with keys enabled, power, strength, fraction, see spectral_smoothing_grid!"
+    smoothing::Smoothing = DEFAULT_SPECTRAL_SMOOTHING
 
     # FIELDS (to be initialized in initialize!)
     "[DERIVED] height [m] on grid-point space."
     orography::GridVariable2D
-
-    "[DERIVED] surface geopotential, height*gravity [m²/s²]"
-    surface_geopotential::SpectralVariable2D
 end
 
-function EarthOrography(spectral_grid::SpectralGrid; kwargs...)
-    (; NF, GridVariable2D, SpectralVariable2D, grid, spectrum) = spectral_grid
+function EarthOrography(spectral_grid::SpectralGrid; smoothing::NamedTuple = (;), kwargs...)
+    (; NF, GridVariable2D, grid) = spectral_grid
     orography = zeros(GridVariable2D, grid)
-    surface_geopotential = zeros(SpectralVariable2D, spectrum)
-    return EarthOrography{NF, GridVariable2D, SpectralVariable2D}(; orography, surface_geopotential, kwargs...)
+    # any subset of the smoothing parameters, the rest from the defaults
+    smoothing = merge_smoothing_parameters(DEFAULT_SPECTRAL_SMOOTHING, smoothing)
+    return EarthOrography{NF, GridVariable2D, typeof(smoothing)}(; orography, smoothing, kwargs...)
 end
 
 # function barrier
@@ -206,8 +199,9 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Initialize the arrays `orography`, `surface_geopotential` in `orog` by reading the
-orography field from file.
+Initialize the array `orography` in `orog` by reading the
+orography field from file, averaging it onto the model's grid cells, scaling and
+smoothing it.
 """
 function initialize!(
         orog::EarthOrography,
@@ -215,8 +209,7 @@ function initialize!(
         S::AbstractSpectralTransform
     )
 
-    (; orography, surface_geopotential, scale) = orog
-    (; gravity) = P
+    (; orography, scale) = orog
 
     # load orography from file
     field = get_asset(
@@ -228,31 +221,15 @@ function initialize!(
         version = orog.version
     )
 
-    # interpolate in the model's precision, not in that of the file (Float32): otherwise the interpolated
-    # orography depends at the level of Float32 rounding on how the interpolation is compiled (e.g. fused
-    # multiply-adds when raised with Reactant), and differs between architectures also in Float64 models
+    # average all high-resolution grid points within each grid cell of the model grid
+    # (instead of interpolating which subsamples and can hit or miss individual peaks)
+    # in the model's precision, on CPU then moved to the model's architecture
     NF = eltype(orography)
-    orography_highres = on_architecture(S.architecture, Field(convert.(NF, field.data), field.grid))
-    synchronize(S.architecture)
-
-    # Interpolate/coarsen to desired resolution, jitted as one compiled function on Reactant
-    interp = RingGrids.interpolator(orography, orography_highres)
-    @maybe_jit S.architecture interpolate!(orography, orography_highres, interp)
+    orography_highres = Field(convert.(NF, field.data), field.grid)
+    orography_cpu = on_architecture(CPU(), orography)
+    RingGrids.grid_cell_average!(orography_cpu, orography_highres)
+    orography .= on_architecture(architecture(orography), orography_cpu)
     orography .*= scale                     # scale orography (default 1)
-    transform!(surface_geopotential, orography, S)   # no *gravity yet
-
-    if orog.smoothing                       # smooth orography in spectral space?
-        # get trunc=lmax 0-based from size of surface_geopotential
-        trunc = (size(surface_geopotential, 1, as = Matrix) - 2)
-        # degree of harmonics to be truncated
-        truncation = round(Int, trunc * (1 - orog.smoothing_fraction))
-        c = orog.smoothing_strength
-        power = orog.smoothing_power
-        SpeedyTransforms.spectral_smoothing!(surface_geopotential, c; power, truncation)
-    end
-
-    transform!(orography, surface_geopotential, S)                  # to grid-point space
-    surface_geopotential .*= gravity                                # turn orography into surface geopotential
-    SpeedyTransforms.spectral_truncation!(surface_geopotential)     # set the lmax+1 harmonics to zero
+    spectral_smoothing_grid!(orography, S; smoothing_parameters(orog)...)
     return nothing
 end

@@ -4,7 +4,8 @@ Test scripts running SpeedyWeather with Reactant, in two groups that CI runs as 
 - `unit`: single features on Reactant (`@maybe_jit`, transforms, interpolation, output, restart files,
   compiled time loops, the implicit solver, differentiation)
 - `correctness`: whole models on Reactant against the CPU (`test_correctness.jl`), their tendencies
-  after one time step and their state after `NSTEPS` time steps
+  after one time step and their state after `NSTEPS` time steps, and that their compiled time loop needs
+  memory independent of the number of time steps (`test_time_loop_memory.jl`)
 
 Run from the repository root with the groups to run as arguments, all groups without:
 
@@ -55,7 +56,8 @@ const ONE_LAYER_TOLERANCES = (
 )
 
 const PRIMITIVE_TOLERANCES = (
-    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 3.0e-3, pressure = 2.0e-3),
+    # humidity: 1.15e-4 measured with the grid-cell averaged orography (#1487), 3e-5 to 7e-5 before
+    tendencies = (default = 1.0e-4, divergence = 2.0e-2, temperature = 6.0e-3, pressure = 2.0e-3, humidity = 5.0e-4),
     time_stepping = (
         default = 2.0e-2,       # vorticity, v, humidity
         divergence = 1.0e-1, temperature = 5.0e-4, pressure = 2.0e-5, u = 1.0e-2,
@@ -71,6 +73,7 @@ if "unit" in GROUPS
     include("test_maybe_jit.jl")
     include("utilities.jl")
     include("test_transform.jl")
+    include("test_gradients.jl")
     include("test_interpolation.jl")
     include("test_output.jl")
     include("test_restart.jl")
@@ -84,4 +87,5 @@ end
 
 if "correctness" in GROUPS
     include("test_correctness.jl")
+    include("test_time_loop_memory.jl")
 end

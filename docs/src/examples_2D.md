@@ -317,7 +317,7 @@ spectral_grid = SpectralGrid(truncation=128, nlayers=1)
 
 # model components
 implicit = ImplicitShallowWater(spectral_grid, centering=0.5)
-orography = EarthOrography(spectral_grid, smoothing=false)
+orography = EarthOrography(spectral_grid, smoothing=(enabled=false,))
 initial_conditions = RandomWaves(spectral_grid, lmin=10, lmax=30)      # between wavenumber 10 and 30
 time_stepping = Leapfrog(spectral_grid)
 
