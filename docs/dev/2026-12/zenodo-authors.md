@@ -17,7 +17,7 @@ Base revision: 0dba778f08be461b97502582fc2a3b100fa7c3f1
 ## Revision log
 
 > Related, the zenodo DOI has to wrong license attached, why is that?
-> → `.zenodo.json` sets the license explicitly (`mit`).
+> → `LICENSE` is EUPL-1.2 but `CITATION.cff` said MIT. Both `.zenodo.json` (`eupl-1.2`) and `CITATION.cff` (`EUPL-1.2`) now state the actual license.
 
 ## Problem description
 
@@ -38,10 +38,10 @@ current on `main` when a release is made.
   generator and commit `.zenodo.json` if it changed (`[skip ci]`).
 - `.github/scripts/zenodo_creators.py`: Python stdlib only. Lists contributors via the
   GitHub API, drops bots, uses the GitHub profile name (or login), ordered by number
-  of commits. Keeps other `.zenodo.json` fields, sets title, `upload_type`, `license`.
+  of commits. Keeps other `.zenodo.json` fields, sets title, `upload_type`, `license` (`eupl-1.2`, as in `LICENSE`).
 - `.github/zenodo_authors.toml`: optional per-login `name`, `orcid`, `affiliation`, `exclude`.
 - `.zenodo.json`: initial version generated from the current contributors.
-- `CITATION.cff` unchanged (GitHub's "Cite this repository" still shows the paper).
+- `CITATION.cff`: license corrected from MIT to EUPL-1.2 (authors unchanged).
 
 ## Testing and verification
 

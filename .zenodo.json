@@ -1,7 +1,7 @@
 {
   "title": "SpeedyWeather.jl",
   "upload_type": "software",
-  "license": "mit",
+  "license": "eupl-1.2",
   "creators": [
     {
       "name": "Milan Klöwer"

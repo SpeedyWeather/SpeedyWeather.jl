@@ -62,7 +62,7 @@ def main():
             metadata = json.load(file)
     metadata.setdefault("title", "SpeedyWeather.jl")
     metadata.setdefault("upload_type", "software")
-    metadata.setdefault("license", "mit")
+    metadata.setdefault("license", "eupl-1.2")
     metadata["creators"] = creators
 
     with open(OUTPUT, "w") as file:

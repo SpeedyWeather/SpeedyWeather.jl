@@ -15,7 +15,7 @@ identifiers:
 repository-code: 'https://github.com/SpeedyWeather/SpeedyWeather.jl'
 url: 'https://speedyweather.github.io'
 abstract: Playing atmospheric modelling like it's LEGO.
-license: MIT
+license: EUPL-1.2
 
 preferred-citation:
   type: article
