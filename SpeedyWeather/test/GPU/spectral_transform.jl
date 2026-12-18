@@ -700,8 +700,10 @@ end
 # The Fourier transform as truncated DFT in bands of latitude rings: one batched matrix product per band and
 # direction (`NNlib.batched_mul!`, the batched product of the backend) with kernels around it, in place of
 # the FFTs of the rings, see SpeedyTransforms/src/fourier_bands.jl. The same transform as on the CPU and as
-# with FFTs on the device.
-@testset "Fourier transform as truncated DFT in bands of rings" begin
+# with FFTs on the device. Not with AMDGPU, where it is off by default: its batched products are wrong for
+# the bands beyond the first, see SpeedyTransformsAMDGPUExt.
+on_amdgpu = !isnothing(Base.get_extension(SpeedyWeather.SpeedyTransforms, :SpeedyTransformsAMDGPUExt))
+on_amdgpu || @testset "Fourier transform as truncated DFT in bands of rings" begin
     NF, truncation, nlayers = Float32, 32, 4
     rtol = 100 * eps(NF)
     cpu_arch = SpeedyWeather.CPU()
@@ -814,8 +816,9 @@ end
 # The Legendre transform in bands of orders: one batched matrix product per band and direction
 # (`NNlib.batched_mul!`, the batched product of the backend) with kernels around it, see
 # SpeedyTransforms/src/legendre_bands.jl. The same transform as on the CPU and as with the kernels without
-# bands on the device.
-@testset "Legendre transform in bands of orders" begin
+# bands on the device. Not with AMDGPU (`on_amdgpu` above), where it is off by default: its batched products
+# are wrong for the bands beyond the first, see SpeedyTransformsAMDGPUExt.
+on_amdgpu || @testset "Legendre transform in bands of orders" begin
     NF, truncation, nlayers = Float32, 32, 4
     rtol = 100 * eps(NF)
     cpu_arch = SpeedyWeather.CPU()

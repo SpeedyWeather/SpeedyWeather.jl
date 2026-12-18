@@ -19,18 +19,13 @@ import SpeedyWeatherInternals.Architectures: GPU
 # runs on) — pass `gpu_graphs = true` explicitly to opt in.
 default_gpu_graphs(::AMDGPU.ROCBackend) = false
 
-# Legendre transform in bands of orders (batched products of rocBLAS via NNlib, legendre_bands.jl) from the
-# same truncation on and with the same number of bands as with CUDA and Metal, see `default_legendre_bands`.
-# Not measured with AMDGPU.
-import SpeedyTransforms: default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION
-default_legendre_bands(::AMDGPU.ROCBackend, spectrum::AbstractSpectrum) =
-    spectrum.mmax < GPU_BANDS_MIN_TRUNCATION ? 0 : default_bands(spectrum)
-
-# Fourier transform as truncated DFT in bands of latitude rings (batched products of rocBLAS via NNlib,
-# fourier_bands.jl) by default, with the same number of bands as with CUDA, in place of the FFTs below (which
-# remain with `dft_bands = 0`). The number of bands was measured with CUDA on an Nvidia H100, not with AMDGPU.
-import SpeedyTransforms: default_dft_bands, gpu_dft_bands
-default_dft_bands(::AMDGPU.ROCBackend, spectrum::AbstractSpectrum, grid::AbstractGrid) = gpu_dft_bands(spectrum, grid)
+# No transforms in bands by default (`default_legendre_bands` and `default_dft_bands` fall back to 0): the
+# Legendre transform without bands, the Fourier transform with the FFTs below, not in bands of orders
+# (legendre_bands.jl) or as truncated DFT in bands of latitude rings (fourier_bands.jl) as with CUDA and Metal.
+# NNlib's batched product on ROCArrays (`rocBLAS.gemm_batched!`) drops the offset of a view in AMDGPU.jl up to
+# at least v2.13.1, so the bands beyond the first, views into the scratch memory at an offset, would read and
+# write the operands of the first. Fixed upstream in JuliaGPU/AMDGPU.jl#1270. Passing `legendre_bands > 1` or
+# `dft_bands > 1` gives wrong results until then.
 
 # trim AMDGPU's memory pool, see `clear_fourier_graph_cache!`
 SpeedyTransforms.reclaim!(::GPU{<:AMDGPU.ROCBackend}) = (AMDGPU.reclaim(); nothing)
