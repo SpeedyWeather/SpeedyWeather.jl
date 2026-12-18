@@ -60,6 +60,7 @@ include("vertical_integration.jl")
 include("barotropic.jl")
 include("shallowwater.jl")
 include("primitive_wet.jl")
+include("ocean_heat_transport.jl")
 
 # COPY! AND DEEPCOPY OF THE VARIABLES, CPU <-> GPU, FUSED VARIABLES REMAIN VIEWS OF THEIR PARENTS
 include("copy_variables.jl")
