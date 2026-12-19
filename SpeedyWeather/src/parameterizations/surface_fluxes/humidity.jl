@@ -102,7 +102,7 @@ variables(::SurfaceOceanHumidityFlux) = (
     if has_ice_surface
         # sea ice with a surface temperature of its own (ThermodynamicSeaIce): open water and ice tiled, each
         # saturated at its own surface temperature, with its own drag (IFS CY50R1 Part IV Sec. 8.2.3)
-        d_ice = vars.parameterizations.ocean.sea_ice_drag_humidity[ij]
+        d_ice = vars.parameterizations.ocean.sea_ice_drag[ij]
         conductance_ice = ρ * ifelse(humidity_flux.use_boundary_layer_drag, d_ice, humidity_flux.drag) * V₀
         T_ice = vars.prognostic.ocean.sea_ice_surface_temperature[ij]
         sat_humid_ice = saturation_humidity(T_ice, pₛ, model.atmosphere)
@@ -110,7 +110,6 @@ variables(::SurfaceOceanHumidityFlux) = (
             sea_ice_concentration, conductance, sat_humid_ocean, conductance_ice, sat_humid_ice, surface_humid
         )
         vars.parameterizations.ocean.sea_ice_humidity_conductance[ij] = conductance_ice     # damped below
-        vars.parameterizations.ocean.sea_ice_air_humidity[ij] = surface_humid
     else
         flux_ocean = conductance * (sat_humid_ocean - surface_humid)
 

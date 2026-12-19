@@ -133,7 +133,7 @@ end
             set_test_state!(variables, model)
             ocean.sea_surface_temperature .= model.sea_ice.freezing_temperature
             ocean.sea_ice_concentration .= 1
-            ocean.sea_ice_volume .= model.sea_ice.pack_ice_thickness
+            ocean.sea_ice_volume .= model.sea_ice.initial_thickness
             ocean.sea_ice_surface_temperature .= T_i
             SpeedyWeather.column_parameterizations!(variables, model)
             @test all(ocean.sea_ice_surface_temperature .== T_i)     # read only

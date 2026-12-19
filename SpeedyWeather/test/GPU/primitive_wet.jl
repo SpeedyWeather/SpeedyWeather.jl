@@ -73,7 +73,7 @@ end
         ice = Float32.(ifelse.(isodd.(1:npoints), x, 0))        # sea ice on every other point
         set_points!(vars.prognostic.ocean.sea_ice_concentration, ice)
         if sea_ice isa ThermodynamicSeaIce      # its prognostic variables: the volume and the ice surface temperature
-            set_points!(vars.prognostic.ocean.sea_ice_volume, SpeedyWeather.sea_ice_volume.(ice, Ref(sea_ice)))
+            set_points!(vars.prognostic.ocean.sea_ice_volume, ice .* sea_ice.initial_thickness)
             set_points!(vars.prognostic.ocean.sea_ice_surface_temperature, Float32.(235 .+ 35 .* x))
         end
 
@@ -81,13 +81,12 @@ end
         balance = nothing
         if sea_ice isa ThermodynamicSeaIce      # then the ice surface balance with radiation and exchange with the air
             p = vars.parameterizations
-            p.ocean.sea_ice_albedo .= 0.6f0
             p.surface_shortwave_down .= 100.0f0
-            p.ocean.sea_ice_air_humidity .= 3.0f-4
+            vars.grid.humidity .= 3.0f-4
             p.ocean.sea_ice_heat_conductance .= 0.01f0
             p.ocean.sea_ice_humidity_conductance .= 0.01f0
             SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
-            balance = Array.((vars.prognostic.ocean.sea_ice_surface_temperature.data, p.ocean.sea_ice_conductive_flux.data, p.ocean.sea_ice_top_melt.data))
+            balance = Array.((vars.prognostic.ocean.sea_ice_surface_temperature.data, p.ocean.sea_ice_top_melt.data))
         end
         return Array(vars.parameterizations.ocean.surface_longwave_up), ice, balance
     end
@@ -140,14 +139,14 @@ end
         set_points!(vars.prognostic.ocean.sea_surface_temperature, Float32.(271.35 .+ 10 .* x))
         ice = Float32.(ifelse.(isodd.(1:npoints), x, 0))        # sea ice on every other point
         set_points!(vars.prognostic.ocean.sea_ice_concentration, ice)
-        set_points!(vars.prognostic.ocean.sea_ice_volume, SpeedyWeather.sea_ice_volume.(ice, Ref(sea_ice)))
+        set_points!(vars.prognostic.ocean.sea_ice_volume, ice .* sea_ice.initial_thickness)
         set_points!(vars.prognostic.ocean.sea_ice_surface_temperature, Float32.(230 .+ 40 .* x))
 
         SpeedyWeather.column_parameterizations!(vars, model)
         p, po = vars.parameterizations, vars.parameterizations.ocean
         return ice, Array.(
                 (
-                    p.surface_bulk_richardson.data, po.sea_ice_drag_heat.data, po.sensible_heat_flux.data,
+                    p.surface_bulk_richardson.data, po.sea_ice_drag.data, po.sensible_heat_flux.data,
                     po.surface_humidity_flux.data, po.sea_ice_heat_conductance.data, po.sea_ice_humidity_conductance.data,
                 )
             )

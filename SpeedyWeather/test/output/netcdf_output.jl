@@ -420,7 +420,7 @@ end
         ℵ = 0.5f0
         if thermodynamic
             ocean.sea_surface_temperature .= sea_ice.freezing_temperature
-            ocean.sea_ice_volume .= SpeedyWeather.sea_ice_volume(ℵ, sea_ice)
+            ocean.sea_ice_volume .= ℵ * sea_ice.initial_thickness
         end
         ocean.sea_ice_concentration .= ℵ
         run!(simulation, output = true, period = Day(1))
@@ -454,7 +454,7 @@ end
     simulation = initialize!(model)
     ocean = simulation.variables.prognostic.ocean
     ocean.sea_surface_temperature .= sea_ice.freezing_temperature
-    ocean.sea_ice_volume .= SpeedyWeather.sea_ice_volume(0.5f0, sea_ice)
+    ocean.sea_ice_volume .= 0.5f0 * sea_ice.initial_thickness
     ocean.sea_ice_concentration .= 0.5
     run!(simulation, output = true, period = model.output.interval)     # one output step after the start
 

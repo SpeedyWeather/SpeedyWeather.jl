@@ -35,23 +35,31 @@ lowers the surface longwave emission of the ocean, with any sea ice model and al
 
 Thermodynamic sea ice models do not account for advection through wind and currents or rheological processes
 but are only concerned with local freezing, ice growth and melt and the thermodynamic processes involved.
-`ThermodynamicSeaIce` has the sea ice volume per unit ocean area ``V`` [m] as prognostic variable
-(`variables.prognostic.ocean.sea_ice_volume`) and the ice surface temperature ``T_i``
-(`sea_ice_surface_temperature`). The sea ice concentration ``ℵ`` (the area fraction of the ocean covered by ice)
-and the ice thickness ``h`` follow from ``V``.
+`ThermodynamicSeaIce` has the sea ice volume per unit ocean area ``V`` [m]
+(`variables.prognostic.ocean.sea_ice_volume`), the sea ice concentration ``ℵ`` (the area fraction of the ocean covered
+by ice, `sea_ice_concentration`) and the ice surface temperature ``T_i`` (`sea_ice_surface_temperature`) as
+prognostic variables, as the two-level model of [Hibler1979](@citet). The ice thickness is ``h = V/ℵ``.
 
 ### Thickness and concentration
 
-The ice thickness is tied to the concentration,
-``h(ℵ) = h_{thin} + (h_{pack} - h_{thin}) ℵ``, with ``h_{thin} = 0.2~\text{m}`` (`thin_ice_thickness`) and
-``h_{pack} = 2.5~\text{m}`` (`pack_ice_thickness`): a low concentration is new, thin ice and full cover is thick pack
-ice. This closure is a choice made for SpeedyWeather, not taken from the literature. The volume ``V = ℵ h(ℵ)`` is
-inverted exactly,
+Volume and concentration change together as in [Hibler1979](@citet) (also used by MITgcm's thermodynamic sea ice).
+Freezing closes open water first, as new ice of the lead closing thickness ``h_0 = 0.5~\text{m}``
+(`lead_closing_thickness`),
 
 ```math
-ℵ(V) = \frac{2V}{h_{thin} + \sqrt{h_{thin}^2 + 4 (h_{pack} - h_{thin}) V}}
+ℵ \leftarrow \min(ℵ + ΔV/h_0, 1)
 ```
-for ``0 \leq V \leq h_{pack}``. Beyond full cover the ice thickens, ``h = V``.
+for a gain of ice volume ``ΔV > 0``; once the ocean is fully covered the ice thickens. Melting removes area as
+``\partial ℵ/\partial V = ℵ/(2V)``, i.e. for ice thicknesses spread evenly between zero and twice the mean, which is
+integrated exactly over a time step,
+
+```math
+ℵ \leftarrow ℵ \sqrt{V_{new}/V_{old}},
+```
+keeping ``V/ℵ^2``; without ice left the concentration is zero. For the conduction through the ice the thickness is at
+least ``h_{min} = 0.1~\text{m}`` (`minimum_thickness`). Ice given only by a concentration (initial conditions) has the
+thickness ``h_{init} = 1.5~\text{m}`` (`initial_thickness`), the fixed sea ice thickness of the IFS
+[IFSCycle50r1](@citep).
 
 ### Ice surface temperature
 
@@ -81,40 +89,42 @@ none of the longwave schemes reflects longwave radiation at the surface.
 ### Energy budget
 
 The ocean under the ice is charged exactly the surface fluxes the atmosphere receives, so energy is conserved. The
-`SlabOcean` subtracts the top melt from its budget and `ThermodynamicSeaIce` turns it into a loss of ice volume,
-``dV/dt = -ℵ \times \text{surplus}/(ρ_i L_f)`` with ``ρ_i = 917~\text{kg/m}^3`` and ``L_f = 3.34 \times 10^5~\text{J/kg}``
-(`density`, `latent_heat_fusion`). After every time step `filter!` applies, with ``C`` the heat capacity per area of
-the mixed layer,
+`SlabOcean` subtracts the top melt from its budget in the time step. After every time step `filter!` applies, with
+``C`` the heat capacity per area of the mixed layer, ``ρ_i = 917~\text{kg/m}^3`` and
+``L_f = 3.34 \times 10^5~\text{J/kg}`` (`density`, `latent_heat_fusion`),
 
+0. top melt: ``V \leftarrow V - ℵ \times \text{surplus} \, Δt/(ρ_i L_f)``, the concentration following the melt law above;
 1. top melt beyond the ice present warms the ocean instead, ``SST \leftarrow SST + ρ_i L_f \max(-V, 0)/C``;
-2. freezing: the ocean's heat deficit below freezing becomes ice, ``V \leftarrow V + C \max(T_f - SST, 0)/(ρ_i L_f)``;
+2. freezing: the ocean's heat deficit below freezing becomes ice, ``V \leftarrow V + C \max(T_f - SST, 0)/(ρ_i L_f)``,
+   closing open water first;
 3. bottom melt: a flux ``γ \max(SST - T_f, 0)`` per ice area melts at most the ice present, paid for by the ocean,
    with ``γ = ρ_w c_w c_h u^*`` [MaykutMcPhee1995](@citep), ``c_h = 0.006`` (`basal_heat_transfer_coefficient`) and
    a fixed ``u^* = 0.005~\text{m/s}`` (`ocean_friction_velocity`) as in Icepack [Icepack2026](@citep), about
-   ``125~\text{W/m}^2\text{/K}``.
+   ``125~\text{W/m}^2\text{/K}``, the concentration following the melt law above.
 
-Then ``ℵ = ℵ(V)``, and ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. A change of the SST smaller than
+Then ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. A change of the SST smaller than
 its precision rounds (Float32: about ``3 \cdot 10^{-5}`` K), so the ice melts or freezes only as much as the rounded SST
 change pays for, and no latent heat is lost to rounding.
 Over a prescribed ocean the SST is not changed; its heat deficit below freezing with a nominal 50 m mixed layer
-(`prescribed_ocean_heat_capacity`) sets a minimum ice volume.
+(`prescribed_ocean_heat_capacity`) sets a minimum ice volume, at most ``h_{init}``.
 
 The albedo of the ocean part blends linearly with the concentration, ``α = α_o + ℵ(α_i - α_o)``, with ``α_i = 0.6``
-(`OceanSeaIceAlbedo` and `JinOceanAlbedo`), which also store ``α_i`` for the ice surface balance. With an ocean albedo
-without sea ice (e.g. `GlobalConstantAlbedo`) the ice uses that albedo. `PrescribedSeaIce` and `sea_ice = nothing`
+(`OceanSeaIceAlbedo` and `JinOceanAlbedo`), a constant of the albedo scheme that the ice surface balance also uses (as
+the IFS's sea ice albedo, no extra array). With an ocean albedo without sea ice (e.g. `GlobalConstantAlbedo`) the ice
+uses that albedo. `PrescribedSeaIce` and `sea_ice = nothing`
 have no ice surface temperature: their ice emits at the surface air temperature (at most the SST) and the heat and
 humidity fluxes are reduced by ``1 + ℵ/c_s`` with ``c_s = 0.01`` (`sea_ice_insulation` of the ocean fluxes).
 
-Setting the sea ice concentration directly, e.g. with `set!(simulation, sea_ice_concentration=...)`, is overwritten
-by the concentration of the ice volume after the next time step: set the `sea_ice_volume` instead
-(``V = ℵ h(ℵ)``). Initial concentrations are converted to volumes in `initialize!`.
+Set both the `sea_ice_volume` and the `sea_ice_concentration` (e.g. with `set!`), ``V = ℵ h``. Ice volume without a
+concentration is given that of ice of thickness ``h_{init}``, and a concentration without volume is removed after the
+next time step. Initial concentrations are converted to volumes of ice of thickness ``h_{init}`` in `initialize!`.
 
 ### Filtering
 
 SpeedyWeather calls `filter!(vars, model.sea_ice, model)`
 (and similarly for `model.ocean`, `model.land`) once every time step, after all prognostic
 variables have been updated, so that components can apply such corrections that don't fit
-naturally into a tendency, here freezing and bottom melt. (See also [Ocean models](@ref) and
+naturally into a tendency, here top melt, freezing and bottom melt. (See also [Ocean models](@ref) and
 [Land surface model](@ref) for the respective `filter!` methods.)
 
 ### Usage

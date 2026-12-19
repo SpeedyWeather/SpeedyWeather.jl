@@ -99,7 +99,7 @@ variables(::SurfaceOceanHeatFlux) = (
     if has_ice_surface
         # sea ice with a surface temperature of its own (ThermodynamicSeaIce): open water and ice tiled,
         # each from its own surface temperature and drag (IFS CY50R1 Part IV Sec. 8.2.3)
-        d_ice = vars.parameterizations.ocean.sea_ice_drag_heat[ij]
+        d_ice = vars.parameterizations.ocean.sea_ice_drag[ij]
         conductance_ice = ρ * ifelse(heat_flux.use_boundary_layer_drag, d_ice, heat_flux.drag) * V₀
         T_ice = vars.prognostic.ocean.sea_ice_surface_temperature[ij]
         flux_ocean, conductance = tiled_flux(sea_ice_concentration, conductance, SST[ij], conductance_ice, T_ice, T)

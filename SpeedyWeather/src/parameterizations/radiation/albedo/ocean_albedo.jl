@@ -15,18 +15,22 @@ Adapt.@adapt_structure OceanSeaIceAlbedo
 OceanSeaIceAlbedo(SG::SpectralGrid; kwargs...) = OceanSeaIceAlbedo{SG.NF}(; kwargs...)
 initialize!(::OceanSeaIceAlbedo, ::PrimitiveEquation) = nothing
 
-# the albedo of the sea ice part of the ocean, tiled as in IFS CY50R1 Part IV Sec. 2.4.5, for the ice surface energy
-# balance (ThermodynamicSeaIce), kept as a variable so that it could later change with e.g. snow on ice or melt ponds
-sea_ice_albedo_variable() = ParameterizationVariable(:sea_ice_albedo, Grid2D(), namespace = :ocean, desc = "Albedo of the sea ice part of the ocean", units = "1")
-variables(albedo::OceanSeaIceAlbedo) = (invoke(variables, Tuple{AbstractAlbedo}, albedo)..., sea_ice_albedo_variable())
+"""$(TYPEDSIGNATURES)
+Albedo [1] of the sea ice part of the ocean (the ice tile, IFS CY50R1 Part IV Sec. 2.4.5) of the albedo scheme
+`albedo`, for the ice surface energy balance of `ThermodynamicSeaIce`: the constant `albedo_ice` of
+`OceanSeaIceAlbedo` and `JinOceanAlbedo`, read from the scheme rather than stored per grid point, as the IFS takes
+its sea ice albedo from a climatology. `nothing` for schemes without an ice albedo (the ice then uses the ocean
+albedo)."""
+sea_ice_albedo(albedo::OceanLandAlbedo) = sea_ice_albedo(albedo.ocean)
+sea_ice_albedo(albedo::OceanSeaIceAlbedo) = albedo.albedo_ice
+sea_ice_albedo(albedo) = nothing
 
 @propagate_inbounds function albedo!(ij, albedo, vars, scheme::OceanSeaIceAlbedo, model)
     (; albedo_ocean, albedo_ice) = scheme
     NF = eltype(albedo)
     ℵ = haskey(vars.prognostic.ocean, :sea_ice_concentration) ? vars.prognostic.ocean.sea_ice_concentration[ij] : zero(NF)
 
-    # the ice part (tile) and the mean of open water and ice, linear in the sea ice concentration
-    vars.parameterizations.ocean.sea_ice_albedo[ij] = albedo_ice
+    # the mean of open water and ice (tile albedo `albedo_ice`), linear in the sea ice concentration
     return albedo[ij] = albedo_ocean + ℵ * (albedo_ice - albedo_ocean)
 end
 
@@ -162,11 +166,12 @@ check_ocean_volume_supported(::SpectralOceanVolumeScattering) = throw(
     )
 )
 
+sea_ice_albedo(albedo::JinOceanAlbedo) = albedo.albedo_ice
+
 function variables(::JinOceanAlbedo)
     return (
         ParameterizationVariable(:black_sky_albedo, GridXY(), desc = "Black-sky ocean albedo", units = "1", namespace = :ocean),
         ParameterizationVariable(:white_sky_albedo, GridXY(), desc = "White-sky ocean albedo", units = "1", namespace = :ocean),
-        sea_ice_albedo_variable(),
     )
 end
 
@@ -208,7 +213,6 @@ end
     black_sky, white_sky = foam_albedos(scheme.foam, black_sky, white_sky, w)
 
     ℵ = haskey(vars.prognostic.ocean, :sea_ice_concentration) ? vars.prognostic.ocean.sea_ice_concentration[ij] : zero(NF)
-    ocean.sea_ice_albedo[ij] = scheme.albedo_ice     # the ice part (tile), for the ice surface energy balance
     black_sky += ℵ * (scheme.albedo_ice - black_sky)
     white_sky += ℵ * (scheme.albedo_ice - white_sky)
 
