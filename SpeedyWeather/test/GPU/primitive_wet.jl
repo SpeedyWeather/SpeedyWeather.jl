@@ -83,8 +83,7 @@ end
             p = vars.parameterizations
             p.surface_shortwave_down .= 100.0f0
             vars.grid.humidity .= 3.0f-4
-            p.ocean.sea_ice_heat_conductance .= 0.01f0
-            p.ocean.sea_ice_humidity_conductance .= 0.01f0
+            # the exchange with the air over the ice is recomputed from this step's drag, density and wind
             SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
             balance = Array.((vars.prognostic.ocean.sea_ice_surface_temperature.data, p.ocean.sea_ice_top_melt.data))
         end
@@ -147,7 +146,7 @@ end
         return ice, Array.(
                 (
                     p.surface_bulk_richardson.data, po.sea_ice_drag.data, po.sensible_heat_flux.data,
-                    po.surface_humidity_flux.data, po.sea_ice_heat_conductance.data, po.sea_ice_humidity_conductance.data,
+                    po.surface_humidity_flux.data,
                 )
             )
     end

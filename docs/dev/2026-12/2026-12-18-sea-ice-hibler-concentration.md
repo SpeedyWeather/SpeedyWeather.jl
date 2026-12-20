@@ -1,6 +1,6 @@
 # Sea ice review round 4: Hibler (1979) concentration and fewer sea ice variables
 
-> Status: **completed** (not committed). Implemented, tested and the climate runs rerun (2026-12-19); awaiting Todd for commit and replies.
+> Status: **completed**. Committed locally (7b0940a7, review fixes of 2026-12-19 in the next commit); not pushed, awaiting Todd for push and replies.
 
 Date of initial draft: 2026-12-18
 
@@ -31,13 +31,41 @@ Follows: `2026-12-15-sea-ice-review-round-3.md`.
   climatology (Ebert and Curry, 1993) and is not a persistent field, the ice surface balance takes the ice albedo
   from the albedo scheme itself. This reverses the round-3 choice to keep a stored ice albedo for later snow and
   melt ponds; an array can be added back if such a scheme is written.
-- Result: 12 → 7 grid-sized sea ice arrays.
+- Result: 12 → 7 grid-sized sea ice arrays (5 after the 2026-12-19 review).
 - 2026-12-18 (Todd): h₀ = 0.5 m everywhere; minimum thickness a parameter (0.1 m); initial thickness 1.5 m (IFS), also the cap for freezing over a prescribed SST.
 - 2026-12-18 (implementation): the trim alone was checked bit-identical against the base revision (20-day T32 L8 run,
   all 8 fields). The ice surface balance reads the lowermost layer of the grid humidity (the step the humidity flux
   used) instead of a stored copy. The top melt in `filter!` is applied at every ocean point, also without an ocean SST
   (as the volume tendency was). Ice given only a volume (e.g. by `set!`) gets the concentration of ice of
   `initial_thickness`.
+- 2026-12-19 (Todd, "Fix must-fix items" after five reviews):
+  - Only open-water growth closes leads, as in Hibler (1979). The ice the conduction through the ice pays for,
+    `ℵ k (T_f - T_i)/h Δt/(ρ_i L_f)` at this step's `T_i`, thickens the ice at constant ℵ. It is computed in `filter!`
+    from the prognostic `T_i`, so no array is added.
+  - Leapfrog ocean: `filter!` used the ocean step 2Δt on both time levels, so the ice lost twice the top melt the
+    ocean paid. It now uses the step per time level (`time_step / nlevels`). An error for this setup was tried
+    first, but the default model (slab ocean, thermodynamic sea ice) with `Leapfrog(ocean = nothing)` is tested
+    upstream, so it is supported.
+  - A concentration without volume (set or restarted after `initialize!`) gets ice of `initial_thickness` in
+    `filter!` instead of being deleted.
+  - Docs: the broken `sea_ice_volume` restart recipe replaced; the albedo no longer said to be "as the IFS" (the IFS
+    uses a monthly climatology, Ebert and Curry 1993); u* = 0.005 m/s cited to observations (McPhee et al. 2008,
+    Peterson et al. 2017) instead of "Icepack's minimum" (Icepack computes u* and only bounds it, `ustar_min`);
+    c_h = 0.006 credited to Maykut and McPhee (1995); "Part IV" → "Part 4"; prescribed SST stated not to conserve
+    energy.
+- 2026-12-19 (Todd, "please complete 6, 7 & 8"):
+  - `filter!` kernel indexed by grid point and time level (no `mod1`), its constant factors (`Δt/ρL`, `C/ρL`,
+    `ρL/C`, `γΔt/ρL`, `kΔt/ρL`) computed once per call. The water frozen back to freezing is set to exactly
+    `T_f`, and the concentration follows the bottom melt, not the Float32 correction of the volume after it (both
+    surfaced as rounding changes in the full-cover test).
+  - `sea_ice_heat_conductance` and `sea_ice_humidity_conductance` removed: the ice surface balance recomputes the
+    damped exchange from the drag, air density and wind with the same operations as the fluxes
+    (`sea_ice_conductance`). 7 → 5 grid-sized sea ice arrays.
+  - Speed (T33 L8, 1 CPU thread, quiet machine): `filter!` 120-129 → 78-81 µs (−35 %); the sea ice time step
+    and the full model time step unchanged within noise.
+  - Docs: snow and penetrating shortwave left out of Semtner's zero-layer model; evaporation with L_v and no ice
+    loss called a simplification; 0.1 m minimum thickness, 50 m prescribed mixed layer and the 150 K guard stated as
+    choices of this model.
 
 ## Problem description
 
@@ -174,9 +202,11 @@ section: the ice albedo comes from the ocean albedo scheme (no stored field), ci
 
 ## Known limitations
 
-No thickness categories, lateral melt or ice dynamics (as before). Freezing is all treated as open-water growth since
-the slab ocean has a single temperature under water and ice. With a leapfrog ocean (not the default, which is EulerForward with one prognostic
-level) `filter!` applies the top melt to each stored time level, as it does freezing and bottom melt. Melting keeps
+No thickness categories, lateral melt or ice dynamics (as before). The slab ocean has a single temperature under water
+and ice, so the open-water growth is the freezing beyond the conductive growth at the base, not a separate open-water
+budget. With a leapfrog ocean (not the default, which is EulerForward with one prognostic level) every stored time level
+is adjusted by one time step of melt and freezing; energy is then conserved only as well as the leapfrog conserves it
+(a ledger of the level mean gave -0.007 W/m² with ice, -0.001 W/m² without). Melting keeps
 `V/ℵ²`, so a nearly melted point can keep a thin (mm) layer at a small concentration until it is gone; it carries
 little energy and conducts with at least `minimum_thickness`.
 

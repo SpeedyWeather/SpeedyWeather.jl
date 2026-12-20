@@ -51,8 +51,9 @@ timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 export ThermodynamicSeaIce
 
 """Thermodynamic sea ice model with the sea ice volume per unit ocean area `V` [m] and the sea ice concentration ℵ
-as prognostic variables, as in the two-level model of Hibler (1979): freezing closes open water first, making new ice
-of the `lead_closing_thickness` h₀, `Δℵ = ΔV/h₀` (at most the open water), and melting removes area as
+as prognostic variables, as in the two-level model of Hibler (1979): ice frozen in open water closes it, making new ice of the
+`lead_closing_thickness` h₀, `Δℵ = ΔV_open/h₀` (at most the open water), ice grown at the base by the heat conducted
+through the ice thickens it at constant concentration, and melting removes area as
 `dℵ/dV = ℵ/(2V)` (ice thicknesses spread evenly between zero and twice the mean), integrated exactly over a time
 step, `ℵ_new = ℵ sqrt(V_new/V_old)`. The ice thickness is `h = V/ℵ`. Heat is conducted through the ice (zero-layer
 model of Semtner, 1976), `F_c = k (T_f - T_i) / h`. The ice surface temperature `T_i` is a prognostic variable solved
@@ -89,13 +90,13 @@ Fields are $(TYPEDFIELDS)"""
     "[OPTION] Latent heat of fusion of sea ice [J/kg]"
     @param latent_heat_fusion::NF = 3.34e5 (bounds = Positive,)
 
-    "[OPTION] Heat transfer coefficient of the ocean boundary layer under the ice for bottom melt [1], McPhee (1992), Icepack"
+    "[OPTION] Heat transfer coefficient of the ocean boundary layer under the ice for bottom melt [1], Maykut and McPhee (1995), as Icepack"
     @param basal_heat_transfer_coefficient::NF = 0.006 (bounds = Nonnegative,)
 
-    "[OPTION] Friction velocity of the ocean under the ice for bottom melt [m/s], Icepack's minimum (no ocean currents)"
+    "[OPTION] Friction velocity of the ocean under the ice for bottom melt [m/s], fixed (no ocean currents), at the low end of those observed under Arctic sea ice (McPhee et al., 2008; Peterson et al., 2017)"
     @param ocean_friction_velocity::NF = 0.005 (bounds = Nonnegative,)
 
-    "[OPTION] Roughness length of the ice surface for heat and humidity [m], IFS CY50R1 Part IV Sec. 3.2.4"
+    "[OPTION] Roughness length of the ice surface for heat and humidity [m], IFS CY50R1 Part 4 Sec. 3.2.4"
     @param roughness_length::NF = 1.0e-3 (bounds = Positive,)
 
     "[OPTION] Number of Newton steps solving for the ice surface temperature"
@@ -108,6 +109,7 @@ end
 # immutable and adapted: a core component of the model, so the radiation can dispatch on it inside (GPU) kernels
 Adapt.@adapt_structure ThermodynamicSeaIce
 ThermodynamicSeaIce(SG::SpectralGrid; kwargs...) = ThermodynamicSeaIce{SG.NF}(; kwargs...)
+
 initialize!(::ThermodynamicSeaIce, model::AbstractModel) = nothing   # emits at its own surface temperature
 
 function variables(::ThermodynamicSeaIce, model::AbstractModel)
@@ -120,11 +122,9 @@ function variables(::ThermodynamicSeaIce, model::AbstractModel)
         PrognosticVariable(:sea_ice_concentration, OceanXYT(pg), namespace = :ocean, desc = "Sea ice concentration", units = "1"),
         # solved in the sea ice time step, read by the next step's radiation, drag and surface fluxes (no tendency)
         PrognosticVariable(:sea_ice_surface_temperature, GridXY(), namespace = :ocean, desc = "Sea ice surface temperature", units = "K"),
-        # exchange with the air over the ice part: the drag (the same for heat and humidity) from the drag for the
-        # surface fluxes, and the damped exchange the surface fluxes used, for the ice surface balance
+        # the drag over the ice part (the same for heat and humidity) from the drag for the surface fluxes; the ice
+        # surface balance recomputes the damped exchange with the air from it (see `sea_ice_conductance`)
         ParameterizationVariable(:sea_ice_drag, Grid2D(), namespace = :ocean, desc = "Boundary layer drag coefficient for heat and humidity over sea ice", units = "1"),
-        ParameterizationVariable(:sea_ice_heat_conductance, Grid2D(), namespace = :ocean, desc = "Sensible heat exchange over sea ice, ρ C_H V damped", units = "kg/m^2/s"),
-        ParameterizationVariable(:sea_ice_humidity_conductance, Grid2D(), namespace = :ocean, desc = "Humidity exchange over sea ice, ρ C_Q V damped", units = "kg/m^2/s"),
         # written by the ice surface balance, used by the slab ocean and the ice volume in the same time step
         ParameterizationVariable(:sea_ice_top_melt, Grid2D(), namespace = :ocean, desc = "Heat flux melting sea ice at its surface, per ocean area", units = "W/m^2"),
     )
@@ -159,7 +159,7 @@ concentration (e.g. a volume set alone) that of ice of thickness `h_init` (`init
 """$(TYPEDSIGNATURES)
 Ice surface temperature `T_i` [K] from the surface energy balance of zero-layer sea ice (Semtner, 1976), with the
 sensible and latent heat exchange with the air from the ice surface temperature (as each surface tile in the IFS,
-CY50R1 Part IV eq. 8.25)
+CY50R1 Part 4 eq. 8.25)
 
     ϵσT_i⁴ + G (T_i - T_f) + cₚC_H (T_i - T_a) + Lᵥ C_Q (q_sat(T_i) - q_a) = absorbed_radiation
 
@@ -239,8 +239,8 @@ function sea_ice_surface_temperature!(vars::Variables, sea_ice::ThermodynamicSea
     parameterizations = vars.parameterizations
     NF = eltype(T_ice)
 
-    # the ice albedo of ocean albedos with sea ice (OceanSeaIceAlbedo, JinOceanAlbedo, a constant of the scheme as the
-    # IFS's sea ice albedo), else the ocean albedo the shortwave radiation used over the ice; without radiation or
+    # the ice albedo of ocean albedos with sea ice (OceanSeaIceAlbedo, JinOceanAlbedo, a constant of the scheme, not
+    # stored per grid point), else the ocean albedo the shortwave radiation used over the ice; without radiation or
     # surface fluxes these terms are zero
     albedo_ice = hasproperty(model, :albedo) ? sea_ice_albedo(model.albedo) : nothing
     albedo = isnothing(albedo_ice) ? (haskey(ocean, :albedo) ? ocean.albedo : nothing) : convert(NF, albedo_ice)
@@ -251,6 +251,18 @@ function sea_ice_surface_temperature!(vars::Variables, sea_ice::ThermodynamicSea
     has_humidity_flux = hasproperty(model, :surface_humidity_flux) && !isnothing(model.surface_humidity_flux)
     air_humidity = haskey(vars.grid, :humidity) && has_humidity_flux ?
         get_prognostic_step(vars.grid.humidity, model.time_stepping, model.surface_humidity_flux) : nothing
+
+    # the exchange with the air over the ice as the ocean heat and humidity fluxes used it in this time step,
+    # recomputed from their drag, density and wind (zero without such a flux)
+    heat_flux = ocean_surface_flux(model, :surface_heat_flux)
+    humidity_flux = ocean_surface_flux(model, :surface_humidity_flux)
+    drag_heat = haskey(ocean, :boundary_layer_drag_heat) ? ocean.boundary_layer_drag_heat : nothing
+    drag_humidity = haskey(ocean, :boundary_layer_drag_humidity) ? ocean.boundary_layer_drag_humidity : nothing
+    drag_ice = haskey(ocean, :sea_ice_drag) ? ocean.sea_ice_drag : nothing
+    air_density = haskey(parameterizations, :surface_air_density) ? parameterizations.surface_air_density : nothing
+    wind_speed = haskey(parameterizations, :surface_wind_speed) ? parameterizations.surface_wind_speed : nothing
+    # the concentration the fluxes used (each indexed by ij, the first time level)
+    flux_concentration = vars.prognostic.ocean.sea_ice_concentration
 
     params = (;
         ϵσ = convert(NF, ocean_emissivity(model) * model.atmosphere.stefan_boltzmann),
@@ -268,16 +280,18 @@ function sea_ice_surface_temperature!(vars::Variables, sea_ice::ThermodynamicSea
     launch!(
         architecture(T_ice), LinearWorkOrder, size(T_ice), sea_ice_surface_kernel!,
         T_ice, ocean.sea_ice_top_melt, ℵ, V, model.land_sea_mask.land_fraction,
-        albedo, shortwave_down, longwave_down, air_temperature, air_humidity,
-        ocean.sea_ice_heat_conductance, ocean.sea_ice_humidity_conductance, parameterizations.surface_pressure,
-        model.atmosphere, params,
+        albedo, shortwave_down, longwave_down, air_temperature, air_humidity, parameterizations.surface_pressure,
+        heat_flux, humidity_flux, flux_concentration, drag_heat, drag_humidity, drag_ice, air_density, wind_speed,
+        model, params,
     )
     return nothing
 end
 
 @kernel inbounds = true function sea_ice_surface_kernel!(
         T_ice, top_melt, ℵ, V, land_fraction, albedo, shortwave_down, longwave_down,
-        air_temperature, air_humidity, heat_conductance, humidity_conductance, surface_pressure, atmosphere, params,
+        air_temperature, air_humidity, surface_pressure,
+        heat_flux, humidity_flux, flux_concentration, drag_heat, drag_humidity, drag_ice, air_density, wind_speed,
+        model, params,
     )
     ij = @index(Global, Linear)     # every grid point ij
     (; ϵσ, cₚ, Lᵥ, conductivity, h_min, T_f, T_min, T_m, nsteps, surface) = params
@@ -286,9 +300,16 @@ end
     if land_fraction[ij] < 1 && concentration > 0      # sea ice
         absorbed_radiation = (1 - value_or_zero(albedo, ij)) * value_or_zero(shortwave_down, ij) + value_or_zero(longwave_down, ij)
         conductance = conductivity / sea_ice_thickness(V[ij], concentration, h_min)
+        pₛ = surface_pressure[ij]
+        heat_conductance = sea_ice_conductance(
+            heat_flux, flux_concentration[ij], drag_heat, drag_ice, air_density, wind_speed, land_fraction[ij], pₛ, ij, model
+        )
+        humidity_conductance = sea_ice_conductance(
+            humidity_flux, flux_concentration[ij], drag_humidity, drag_ice, air_density, wind_speed, land_fraction[ij], pₛ, ij, model
+        )
         T, F_c, surplus = sea_ice_surface_balance(
-            absorbed_radiation, conductance, ϵσ, cₚ * heat_conductance[ij], Lᵥ * humidity_conductance[ij],
-            value_or_zero(air_temperature, ij), value_or_zero(air_humidity, ij, surface), surface_pressure[ij], atmosphere, T_f, T_min,
+            absorbed_radiation, conductance, ϵσ, cₚ * heat_conductance, Lᵥ * humidity_conductance,
+            value_or_zero(air_temperature, ij), value_or_zero(air_humidity, ij, surface), pₛ, model.atmosphere, T_f, T_min,
             T_m, T_ice[ij], nsteps,
         )
         T_ice[ij] = T
@@ -298,6 +319,33 @@ end
         top_melt[ij] = 0
     end
 end
+
+# the ocean part of the surface flux `name` of model (e.g. `SurfaceOceanHeatFlux`), nothing without one
+function ocean_surface_flux(model, name::Symbol)
+    hasproperty(model, name) || return nothing
+    flux = getproperty(model, name)
+    return hasproperty(flux, :ocean) ? flux.ocean : nothing
+end
+
+"""$(TYPEDSIGNATURES)
+Damped exchange [kg/m²/s] with the air over the sea ice part of grid point `ij`, `ρ C V₀` times the damping of the
+surface flux, as the ocean heat or humidity flux `flux` (`SurfaceOceanHeatFlux`, `SurfaceOceanHumidityFlux`) used it in
+this time step for the tiled flux (open water with drag `drag_ocean`, ice with `drag_ice`, concentration `ℵ`), for the
+ice surface balance. Recomputed rather than stored, it is the same as the flux's. Zero for other fluxes."""
+@propagate_inbounds function sea_ice_conductance(
+        flux::Union{SurfaceOceanHeatFlux, SurfaceOceanHumidityFlux}, ℵ, drag_ocean, drag_ice, air_density, wind_speed,
+        land_fraction, pₛ, ij, model
+    )
+    ρ = air_density[ij]
+    V₀ = wind_speed[ij]
+    # as in surface_heat_flux! and surface_humidity_flux! of the ocean, same operations (bitwise the same exchange)
+    conductance_ocean = ρ * ifelse(flux.use_boundary_layer_drag, drag_ocean[ij], flux.drag) * V₀
+    conductance_ice = ρ * ifelse(flux.use_boundary_layer_drag, drag_ice[ij], flux.drag) * V₀
+    conductance = (1 - ℵ) * conductance_ocean + ℵ * conductance_ice
+    damping = surface_flux_damping(flux.time_integration, (1 - land_fraction) * conductance, pₛ, model)
+    return conductance_ice * damping
+end
+sea_ice_conductance(flux, args...) = false      # strong zero: no such flux, no exchange
 
 # value of an optional field at ij, zero (strong) without that field, a number (e.g. the ice albedo) everywhere
 @inline value_or_zero(field, ij) = field[ij]
@@ -313,6 +361,7 @@ function Base.filter!(vars::Variables, sea_ice::ThermodynamicSeaIce, model::Prim
     ℵ = vars.prognostic.ocean.sea_ice_concentration.data
     NF = eltype(V)
     land_fraction = model.land_sea_mask.land_fraction.data
+    nlevels = length(V) ÷ length(land_fraction)     # time levels of the ocean (1 with EulerForward, the default)
 
     # only an interactive ocean (with an SST tendency) pays and receives the latent heat; a prescribed ocean has no
     # ocean tendencies at all
@@ -321,75 +370,98 @@ function Base.filter!(vars::Variables, sea_ice::ThermodynamicSeaIce, model::Prim
     sst = has_sst ? vars.prognostic.ocean.sea_surface_temperature.data : V    # V as a placeholder, not used without SST
     heat_capacity = interactive ? ocean_heat_capacity(model.ocean, sea_ice) : sea_ice.prescribed_ocean_heat_capacity
 
+    # per time level: a leapfrogged ocean steps each of its two levels over 2Δt every other step, so every level
+    # (all adjusted here, every step) changes by Δt per step, which the ocean pays for on average
+    Δt = time_step(model.time_stepping, :ocean, vars.prognostic.clock) / nlevels
+    ρL = sea_ice.density * sea_ice.latent_heat_fusion           # [J/m³] latent heat stored per ice volume
+    # constant factors computed once, not divided by at every grid point
     params = (;
         has_sst,
         interactive,
-        heat_capacity = convert(NF, heat_capacity),
-        Δt = convert(NF, time_step(model.time_stepping, :ocean, vars.prognostic.clock)),
-        ρL = convert(NF, sea_ice.density * sea_ice.latent_heat_fusion),     # [J/m³] latent heat stored per ice volume
+        Δt_ρL = convert(NF, Δt / ρL),                           # [m³/J] ice volume per heat over a time step
+        C_ρL = convert(NF, heat_capacity / ρL),                 # [m/K] ice volume per Kelvin of ocean heat
+        ρL_C = convert(NF, ρL / heat_capacity),                 # [K/m] ocean Kelvin per ice volume
         T_f = convert(NF, sea_ice.freezing_temperature),
-        γ = convert(NF, basal_melt_coefficient(model.ocean, sea_ice)),
+        γΔt_ρL = convert(NF, basal_melt_coefficient(model.ocean, sea_ice) * Δt / ρL),
+        kΔt_ρL = convert(NF, sea_ice.conductivity * Δt / ρL),
         h₀ = convert(NF, sea_ice.lead_closing_thickness),
         h_init = convert(NF, sea_ice.initial_thickness),
+        h_min = convert(NF, sea_ice.minimum_thickness),
     )
     top_melt = vars.parameterizations.ocean.sea_ice_top_melt
+    T_ice = vars.prognostic.ocean.sea_ice_surface_temperature
 
     # one kernel over all grid points and time levels (the .data arrays include the leapfrog's steps)
-    launch!(architecture(V), LinearWorkOrder, (length(V),), sea_ice_filter_kernel!, V, ℵ, sst, top_melt, land_fraction, length(land_fraction), params)
+    launch!(architecture(V), ArrayWorkOrder, size(V), sea_ice_filter_kernel!, V, ℵ, sst, top_melt, T_ice, land_fraction, params)
     return nothing
 end
 
-@kernel inbounds = true function sea_ice_filter_kernel!(V, ℵ, sst, top_melt, land_fraction, npoints, params)
-    k = @index(Global, Linear)
-    (; has_sst, interactive, heat_capacity, Δt, ρL, T_f, γ, h₀, h_init) = params
-    v = V[k]
-    a = ℵ[k]
+@kernel inbounds = true function sea_ice_filter_kernel!(V, ℵ, sst, top_melt, T_ice, land_fraction, params)
+    ij, l = @index(Global, NTuple)      # grid point ij, time level l
+    (; has_sst, interactive, Δt_ρL, C_ρL, ρL_C, T_f, γΔt_ρL, kΔt_ρL, h₀, h_init, h_min) = params
+    v = V[ij, l]
+    a = ℵ[ij, l]
     z = zero(v)
-    ij = mod1(k, npoints)       # the grid point of k (V and ℵ may have several time steps)
 
     ocean = land_fraction[ij] < 1           # at least partially ocean
+
+    # ice given by a concentration only (set or restarted after initialization) gets the volume of ice of
+    # initial_thickness, as in the initial conditions (that latent heat is part of the initial state, not paid by the
+    # ocean); never reached otherwise, as the concentration below is zero without ice
+    a = ifelse(ocean, clamp(a, z, one(a)), z)
+    v = ifelse(ocean & (v == z) & (a > z), a * h_init, v)
+
+    # the ice volume grown at the base in this time step by the heat conducted through the ice (Semtner, 1976), at the
+    # ice surface temperature of this time step, which the ocean pays as part of the fluxes from the ice
+    conductive_growth = a * kΔt_ρL * max(T_f - T_ice[ij], z) / sea_ice_thickness(v, a, h_min)
 
     # 0. top melt from the ice surface balance of this time step (paid by the ocean in it), the area shrinking by
     # Hibler's melt law
     if ocean
         v_old = v
-        v -= top_melt[ij] * Δt / ρL
+        v -= top_melt[ij] * Δt_ρL
         a = melt_concentration(a, max(v, z), v_old)
     end
 
     if has_sst && ocean
-        T₀ = sst[k]
+        T₀ = sst[ij, l]
         T = T₀
         ΔT = z      # the SST change [K] summed separately, its small terms would round away in T
 
         # 1. top melt beyond the ice present (v < 0): that heat warms an interactive ocean instead
         if interactive
-            warming = ρL * max(-v, z) / heat_capacity
+            warming = max(-v, z) * ρL_C
             T += warming
             ΔT += warming
         end
         v = max(v, z)
 
-        # 2. freezing: the ocean's heat deficit below freezing becomes ice, closing open water first (Hibler, 1979)
-        heat_deficit = heat_capacity * max(T_f - T, z)     # [J/m²]
+        # 2. freezing: the ocean's heat deficit below freezing becomes ice. As in Hibler (1979) only the ice frozen in
+        # open water closes it (with h₀); the part the conduction through the ice paid for grows at the base and
+        # thickens the ice at constant concentration
+        undercooling = max(T_f - T, z)     # [K]
         v_old = v
         if interactive
             # the ocean pays for the ice and returns to freezing, no upper bound (the ice thickens)
-            v += heat_deficit / ρL
-            T += heat_deficit / heat_capacity
-            ΔT += ρL * (v - v_old) / heat_capacity    # for the ice as stored, also rounded (Float32)
+            v += undercooling * C_ρL
+            T = max(T, T_f)          # = T + undercooling, exactly freezing (no rounding above it)
+            ΔT += (v - v_old) * ρL_C    # for the ice as stored, also rounded (Float32)
+            open_water_growth = max(v - v_old - conductive_growth, z)
         else
             # a prescribed SST stays below freezing: the deficit sets a minimum volume, it does not accumulate
-            # every time step (which would make the growth rate depend on the time step), at most initial_thickness
-            v = max(v, min(heat_deficit / ρL, h_init))
+            # every time step (which would make the growth rate depend on the time step), at most initial_thickness.
+            # Nothing is conducted into a prescribed ocean, so all of it closes open water
+            v = max(v, min(undercooling * C_ρL, h_init))
+            open_water_growth = v - v_old
         end
-        a = lead_closing(a, v - v_old, h₀)
+        a = lead_closing(a, open_water_growth, h₀)
 
         # 3. bottom melt: a basal flux γ (T - T_f) per ice area above freezing (Maykut and McPhee, 1995, as in
         # Icepack) melts ice, limited to the ice present, the ocean pays for it
-        ΔV = min(γ * a * max(T - T_f, z) * Δt / ρL, v)
+        ΔV = min(γΔt_ρL * a * max(T - T_f, z), v)
         v_old = v
         v -= ΔV
+        v_melted = max(v, z)    # the concentration follows the melt, not the rounding correction below
 
         if interactive
             # the ocean pays for the ice as melted (also rounded, Float32). Near freezing that payment can be below
@@ -397,17 +469,17 @@ end
             # that actually happened: the ice melts (or freezes) only as much as the SST pays for, and the energy
             # C·SST - ρL·V is kept up to the far finer rounding of V. Without ice left the SST keeps its rounding
             # (at most half a step of the SST), no ice is made from it
-            ΔT -= ρL * (v_old - v) / heat_capacity
+            ΔT -= (v_old - v) * ρL_C
             T_new = T₀ + ΔT
-            v = ifelse(v > z, max(v + heat_capacity * ((T_new - T₀) - ΔT) / ρL, z), v)
-            sst[k] = T_new
+            v = ifelse(v > z, max(v + ((T_new - T₀) - ΔT) * C_ρL, z), v)
+            sst[ij, l] = T_new
         end
-        a = melt_concentration(a, max(v, z), v_old)
+        a = melt_concentration(a, v_melted, v_old)
     end
 
     v = max(v, z)
-    V[k] = v
-    ℵ[k] = consistent_concentration(a, v, h_init)
+    V[ij, l] = v
+    ℵ[ij, l] = consistent_concentration(a, v, h_init)
 end
 
 """$(TYPEDSIGNATURES)
@@ -418,8 +490,10 @@ ocean_heat_capacity(ocean, sea_ice::ThermodynamicSeaIce) =
 
 """$(TYPEDSIGNATURES)
 Bottom melt coefficient `γ = ρ_w c_w c_h u*` [W/m²/K] of `sea_ice`, the ice-ocean heat flux per ice area and Kelvin
-above freezing (McPhee, 1992; Maykut and McPhee, 1995), as in Icepack (`icepack_therm_vertical.F90`), with the
-`basal_heat_transfer_coefficient` c_h, the `ocean_friction_velocity` u* (fixed, SpeedyWeather has no ocean currents)
+above freezing (Maykut and McPhee, 1995), as in Icepack (`icepack_therm_vertical.F90`), with the
+`basal_heat_transfer_coefficient` c_h, the `ocean_friction_velocity` u* (fixed, SpeedyWeather has no ocean currents;
+a typical observed value, McPhee et al., 2008; Peterson et al., 2017, where Icepack computes u* from the ice-ocean
+stress and bounds it below by `ustar_min`)
 and the density and specific heat capacity of sea water ρ_w c_w of a `SlabOcean` (otherwise 1000 kg/m³ and
 4184 J/kg/K). About 125 W/m²/K with the defaults."""
 function basal_melt_coefficient(ocean, sea_ice::ThermodynamicSeaIce)
@@ -514,7 +588,7 @@ end
 """$(TYPEDSIGNATURES)
 Turbulent flux over the ocean part of a grid point with `ThermodynamicSeaIce`, tiled into open water (1 - ℵ) and
 ice (ℵ), each from its own surface value (`water_surface`, `ice_surface`) and conductance (`ρ C V` of open water and
-ice), towards the air value `air`, as in the IFS (CY50R1 Part IV Sec. 8.2.3 and eq. 8.25). Returns the flux and the
+ice), towards the air value `air`, as in the IFS (CY50R1 Part 4 Sec. 8.2.3 and eq. 8.25). Returns the flux and the
 conductance of the ocean part, both the mean over open water and ice."""
 @inline function tiled_flux(ℵ, water_conductance, water_surface, ice_conductance, ice_surface, air)
     flux = (1 - ℵ) * water_conductance * (water_surface - air) + ℵ * ice_conductance * (ice_surface - air)

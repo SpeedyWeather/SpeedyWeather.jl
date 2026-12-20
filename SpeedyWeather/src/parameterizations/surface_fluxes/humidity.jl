@@ -101,15 +101,15 @@ variables(::SurfaceOceanHumidityFlux) = (
     has_ice_surface = haskey(vars.prognostic.ocean, :sea_ice_surface_temperature)
     if has_ice_surface
         # sea ice with a surface temperature of its own (ThermodynamicSeaIce): open water and ice tiled, each
-        # saturated at its own surface temperature, with its own drag (IFS CY50R1 Part IV Sec. 8.2.3)
+        # saturated at its own surface temperature, with its own drag (IFS CY50R1 Part 4 Sec. 8.2.3)
         d_ice = vars.parameterizations.ocean.sea_ice_drag[ij]
         conductance_ice = ρ * ifelse(humidity_flux.use_boundary_layer_drag, d_ice, humidity_flux.drag) * V₀
         T_ice = vars.prognostic.ocean.sea_ice_surface_temperature[ij]
         sat_humid_ice = saturation_humidity(T_ice, pₛ, model.atmosphere)
+        # (the ice surface balance recomputes this damped exchange, see `sea_ice_conductance`)
         flux_ocean, conductance = tiled_flux(
             sea_ice_concentration, conductance, sat_humid_ocean, conductance_ice, sat_humid_ice, surface_humid
         )
-        vars.parameterizations.ocean.sea_ice_humidity_conductance[ij] = conductance_ice     # damped below
     else
         flux_ocean = conductance * (sat_humid_ocean - surface_humid)
 
@@ -123,9 +123,6 @@ variables(::SurfaceOceanHumidityFlux) = (
     # before storing so that coupled ocean/land receive the flux the atmosphere receives
     damping = surface_flux_damping(humidity_flux.time_integration, (1 - land_fraction) * conductance, pₛ, model)
     flux_ocean *= damping
-    if has_ice_surface      # the ice surface balance uses the damped exchange, as the atmosphere receives it
-        vars.parameterizations.ocean.sea_ice_humidity_conductance[ij] *= damping
-    end
 
     # store without weighting by land fraction for coupling
     vars.parameterizations.ocean.surface_humidity_flux[ij] = flux_ocean

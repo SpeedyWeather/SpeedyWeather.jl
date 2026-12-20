@@ -16,11 +16,11 @@ OceanSeaIceAlbedo(SG::SpectralGrid; kwargs...) = OceanSeaIceAlbedo{SG.NF}(; kwar
 initialize!(::OceanSeaIceAlbedo, ::PrimitiveEquation) = nothing
 
 """$(TYPEDSIGNATURES)
-Albedo [1] of the sea ice part of the ocean (the ice tile, IFS CY50R1 Part IV Sec. 2.4.5) of the albedo scheme
+Albedo [1] of the sea ice part of the ocean (the ice tile, IFS CY50R1 Part 4 Sec. 2.4.5) of the albedo scheme
 `albedo`, for the ice surface energy balance of `ThermodynamicSeaIce`: the constant `albedo_ice` of
-`OceanSeaIceAlbedo` and `JinOceanAlbedo`, read from the scheme rather than stored per grid point, as the IFS takes
-its sea ice albedo from a climatology. `nothing` for schemes without an ice albedo (the ice then uses the ocean
-albedo)."""
+`OceanSeaIceAlbedo` and `JinOceanAlbedo`, read from the scheme rather than stored per grid point (the IFS instead
+prescribes a monthly climatology of the sea ice albedo after Ebert and Curry, 1993). `nothing` for schemes without an
+ice albedo (the ice then uses the ocean albedo)."""
 sea_ice_albedo(albedo::OceanLandAlbedo) = sea_ice_albedo(albedo.ocean)
 sea_ice_albedo(albedo::OceanSeaIceAlbedo) = albedo.albedo_ice
 sea_ice_albedo(albedo) = nothing
