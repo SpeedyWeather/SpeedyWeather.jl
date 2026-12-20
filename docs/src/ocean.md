@@ -127,6 +127,34 @@ terms have units of ``W/m^2``.
 the ocean, computed with `ThermodynamicSeaIce` (zero otherwise). Under sea ice the ocean is charged the ice part's net
 surface flux, which at balance equals the heat conducted through the ice, see [Thermodynamic sea ice model](@ref).
 
+### Ocean heat transport
+
+By default the slab ocean has no horizontal heat transport. Optionally the mixed layer
+temperature is diffused horizontally, a simple parameterization of the heat transport by
+eddies and currents that moves heat from the tropics towards the poles
+
+```julia
+ocean = SlabOcean(spectral_grid, heat_transport = OceanHeatDiffusion(spectral_grid))
+```
+
+`OceanHeatDiffusion` is a conservative finite-volume discretization on ring grids that is
+precomputed at `initialize!` (with `RingGrids.diffusion_stencil`, which takes the ocean fraction as weight, on the CPU, and then moves the
+stencil to the architecture of the model, so it runs on GPUs too) and rebuilt by `set!(model; land_sea_mask)` or `set!(model; Δt)`. Heat, not temperature, is conserved,
+and there is no flux through coastlines: every face between two cells is weighted by the smaller of their
+ocean fractions. The transport continues under sea ice: with [`ThermodynamicSeaIce`](@ref) heat converging under the ice
+melts it and heat diverging grows it while the sea surface temperature is held at freezing, the latent heat taken
+from or given to the mixed layer, so heat is conserved also there. The cells are ring-boxes whose latitude edges follow the quadrature
+weights, so their areas equal `RingGrids.get_solid_angles` (times the squared radius): heat is conserved in the same
+integral that the model's global means use. Between rings the temperature
+is interpolated in longitude to the segments of the shared face, which keeps the discretization of the Laplacian
+accurate for fields that vary with longitude. The flux is ``\rho c\, K \nabla T`` with the depth-integrated
+diffusivity `diffusivity_depth` ``K = D H`` [m³/s] (default 1.25e6, which is the 25000 m²/s for a 50 m layer of [Codron2012](@citet))
+so that the transport does not depend on the mixed-layer depth ``H`` and the diffusivity is ``D = K/H``. Alternatively
+set `diffusivity` [m²/s] directly. The scheme is explicit in time, `initialize!` chooses the number of substeps per ocean time step
+such that the stability number is below 0.5 (`substeps`), which matters for shallow oceans where ``D`` is large.
+With one substep a single kernel writes the tendency, with several substeps one kernel is launched per substep
+as each needs the neighbours' values of the previous one.
+
 With `ThermodynamicSeaIce` the sensible and latent heat fluxes over the ice part come from the ice surface
 temperature, with `PrescribedSeaIce` they are reduced by an insulation factor instead, see
 [Thermodynamic sea ice model](@ref). The slab ocean is then passed on to the model constructor

@@ -247,7 +247,7 @@ end
 # Adjoint derivation (transform is linear; see docs/src/spectral_transform.md and legendre.jl):
 #   synthesis (spec→grid) = inverse Legendre ∘ inverse FFT
 #   analysis  (grid→spec) = forward FFT ∘ forward Legendre (the latter carries the solid-angle
-#                           quadrature weight ΔΩ = sinθ Δθ Δϕ that the synthesis lacks).
+#                           solid angle ΔΩ_j = 2π w_j / N_j that the synthesis lacks).
 #   The FFT adjoint reuses `adjoint_scale` exactly as the `_fourier!` reverse rules do; the
 #   Legendre adjoint is the opposite-direction Legendre with the ΔΩ weight removed/added.
 # Both pullbacks are FD-validated in the unit tests with EnzymeTestUtils: rel err ~1e-6, batched and chunked.

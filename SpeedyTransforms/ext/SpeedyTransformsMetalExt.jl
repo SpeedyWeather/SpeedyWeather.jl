@@ -17,6 +17,19 @@ import SpeedyWeatherInternals.Architectures: architecture
 import SpeedyTransforms: SpectralTransform, _fourier_batched!, default_gpu_graphs
 default_gpu_graphs(::Metal.MetalBackend) = false
 
+# Legendre transform in bands of orders (batched products of MPSGraph via NNlib) from the same truncation
+# on as on CUDA: on an Apple M3 its Legendre stage is 1.1 to 5.5 times faster than the kernels without bands
+# from T128 to T512, see `default_legendre_bands`
+import SpeedyTransforms: default_legendre_bands, default_bands, GPU_BANDS_MIN_TRUNCATION
+default_legendre_bands(::Metal.MetalBackend, spectrum::AbstractSpectrum) =
+    spectrum.mmax < GPU_BANDS_MIN_TRUNCATION ? 0 : default_bands(spectrum)
+
+# Fourier transform as truncated DFT in bands of latitude rings (batched products of MPSGraph via NNlib,
+# fourier_bands.jl) by default, with the same number of bands as with CUDA, in place of the FFTs below (which
+# remain with `dft_bands = 0`). The number of bands was measured with CUDA on an Nvidia H100, not with Metal.
+import SpeedyTransforms: default_dft_bands, gpu_dft_bands
+default_dft_bands(::Metal.MetalBackend, spectrum::AbstractSpectrum, grid::AbstractGrid) = gpu_dft_bands(spectrum, grid)
+
 # =====================================================================================
 # Single-graph Fourier, north+south combined per ring: north ring j and its mirrored
 # south ring's data are combined into ONE tensor (`2*nlayers` columns: north in

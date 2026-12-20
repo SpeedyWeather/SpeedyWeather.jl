@@ -13,7 +13,8 @@ contain any dynamic code) or not (default: `true`). On GPU, only static function
 efficiently.
 
 The input may be:
-* A function or callable object `f(lond, latd, σ) -> value` (multilevel variables) 
+* A function or callable object `f(lond, latd, σ) -> value` (multilevel variables), for variables
+  with a different number of layers than the atmosphere (e.g. soil) the layer index `k` is passed instead of `σ`
 * A function or callable object `f(lond, latd) -> value` (surface level variables)
 * An instance of `AbstractField` 
 * An instance of `LowerTriangularArray` 
@@ -223,6 +224,13 @@ function set!(
         kwargs...
     )
     (; londs, latds, σ_levels_full) = geometry
+
+    # fields with a different number of layers than the atmosphere (soil, ocean, ...)
+    # get the layer index k = 1, ..., nlayers as vertical coordinate instead of σ
+    nlayers = size(var, 2)
+    if nlayers != length(σ_levels_full)
+        σ_levels_full = on_architecture(architecture(var), collect(eltype(σ_levels_full), 1:nlayers))
+    end
 
     # Reactant: use broadcasting (no KA kernel, no scalar indexing)
     if typeof(architecture(var)) <: ReactantDevice
