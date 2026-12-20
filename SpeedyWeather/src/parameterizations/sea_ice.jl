@@ -51,7 +51,7 @@ timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 export ThermodynamicSeaIce
 
 """Thermodynamic sea ice model with the sea ice volume per unit ocean area `V` [m] and the sea ice concentration ℵ
-as prognostic variables, as in the two-level model of Hibler (1979): ice frozen in open water closes it, making new ice of the
+as prognostic variables, as in the two-level model of Hibler (1979): ice frozen in open water (approximated as the freezing beyond the growth at the base) closes it, making new ice of the
 `lead_closing_thickness` h₀, `Δℵ = ΔV_open/h₀` (at most the open water), ice grown at the base by the heat conducted
 through the ice thickens it at constant concentration, and melting removes area as
 `dℵ/dV = ℵ/(2V)` (ice thicknesses spread evenly between zero and twice the mean), integrated exactly over a time
@@ -78,7 +78,7 @@ Fields are $(TYPEDFIELDS)"""
     "[OPTION] Thickness of new ice closing open water [m], the lead closing parameter h₀ of Hibler (1979)"
     @param lead_closing_thickness::NF = 0.5 (bounds = Positive,)
 
-    "[OPTION] Lower bound of the ice thickness `V/ℵ` for the conduction through the ice [m]"
+    "[OPTION] Lower bound of the ice thickness `V/ℵ` for the conduction through the ice [m], the minimum ice thickness of SI3 (Vancoppenolle et al., 2023)"
     @param minimum_thickness::NF = 0.1 (bounds = Positive,)
 
     "[OPTION] Thickness of ice given by a concentration only (initial conditions) and the most a prescribed SST freezes [m], the fixed sea ice thickness of the IFS"
@@ -93,7 +93,7 @@ Fields are $(TYPEDFIELDS)"""
     "[OPTION] Heat transfer coefficient of the ocean boundary layer under the ice for bottom melt [1], Maykut and McPhee (1995), as Icepack"
     @param basal_heat_transfer_coefficient::NF = 0.006 (bounds = Nonnegative,)
 
-    "[OPTION] Friction velocity of the ocean under the ice for bottom melt [m/s], fixed (no ocean currents), at the low end of those observed under Arctic sea ice (McPhee et al., 2008; Peterson et al., 2017)"
+    "[OPTION] Friction velocity of the ocean under the ice for bottom melt [m/s], fixed (no ocean currents), typical of those observed under Arctic sea ice (McPhee et al., 2008; Peterson et al., 2017)"
     @param ocean_friction_velocity::NF = 0.005 (bounds = Nonnegative,)
 
     "[OPTION] Roughness length of the ice surface for heat and humidity [m], IFS CY50R1 Part 4 Sec. 3.2.4"
@@ -247,15 +247,14 @@ function sea_ice_surface_temperature!(vars::Variables, sea_ice::ThermodynamicSea
     shortwave_down = haskey(parameterizations, :surface_shortwave_down) ? parameterizations.surface_shortwave_down : nothing
     longwave_down = haskey(parameterizations, :surface_longwave_down) ? parameterizations.surface_longwave_down : nothing
     air_temperature = haskey(parameterizations, :surface_air_temperature) ? parameterizations.surface_air_temperature : nothing
-    # the lowermost layer's humidity that the humidity flux used in this time step (the same step), zero without humidity
-    has_humidity_flux = hasproperty(model, :surface_humidity_flux) && !isnothing(model.surface_humidity_flux)
-    air_humidity = haskey(vars.grid, :humidity) && has_humidity_flux ?
-        get_prognostic_step(vars.grid.humidity, model.time_stepping, model.surface_humidity_flux) : nothing
-
     # the exchange with the air over the ice as the ocean heat and humidity fluxes used it in this time step,
     # recomputed from their drag, density and wind (zero without such a flux)
     heat_flux = ocean_surface_flux(model, :surface_heat_flux)
     humidity_flux = ocean_surface_flux(model, :surface_humidity_flux)
+    # the lowermost layer's humidity that the ocean humidity flux used in this time step (the same step, chosen by
+    # that flux as in surface_humidity_flux!), zero without humidity
+    air_humidity = haskey(vars.grid, :humidity) && !isnothing(humidity_flux) ?
+        get_prognostic_step(vars.grid.humidity, model.time_stepping, humidity_flux) : nothing
     drag_heat = haskey(ocean, :boundary_layer_drag_heat) ? ocean.boundary_layer_drag_heat : nothing
     drag_humidity = haskey(ocean, :boundary_layer_drag_humidity) ? ocean.boundary_layer_drag_humidity : nothing
     drag_ice = haskey(ocean, :sea_ice_drag) ? ocean.sea_ice_drag : nothing
@@ -405,11 +404,12 @@ end
 
     ocean = land_fraction[ij] < 1           # at least partially ocean
 
-    # ice given by a concentration only (set or restarted after initialization) gets the volume of ice of
+    # ice given by a concentration only or by a volume only (set or restarted after initialization) is made ice of
     # initial_thickness, as in the initial conditions (that latent heat is part of the initial state, not paid by the
-    # ocean); never reached otherwise, as the concentration below is zero without ice
+    # ocean); never reached otherwise, as volume and concentration below are zero or nonzero together
     a = ifelse(ocean, clamp(a, z, one(a)), z)
     v = ifelse(ocean & (v == z) & (a > z), a * h_init, v)
+    a = ifelse(ocean & (a == z) & (v > z), min(v / h_init, one(a)), a)
 
     # the ice volume grown at the base in this time step by the heat conducted through the ice (Semtner, 1976), at the
     # ice surface temperature of this time step, which the ocean pays as part of the fluxes from the ice
@@ -423,8 +423,11 @@ end
         a = melt_concentration(a, max(v, z), v_old)
     end
 
+    # a prescribed SST has no time levels (only the ice has them under a leapfrogged ocean), so read its only one
+    l_sst = min(l, size(sst, 2))
+
     if has_sst && ocean
-        T₀ = sst[ij, l]
+        T₀ = sst[ij, l_sst]
         T = T₀
         ΔT = z      # the SST change [K] summed separately, its small terms would round away in T
 
@@ -472,7 +475,7 @@ end
             ΔT -= (v_old - v) * ρL_C
             T_new = T₀ + ΔT
             v = ifelse(v > z, max(v + ((T_new - T₀) - ΔT) * C_ρL, z), v)
-            sst[ij, l] = T_new
+            sst[ij, l_sst] = T_new
         end
         a = melt_concentration(a, v_melted, v_old)
     end

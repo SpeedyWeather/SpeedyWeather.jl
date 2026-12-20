@@ -1,6 +1,6 @@
 # Sea ice review round 4: Hibler (1979) concentration and fewer sea ice variables
 
-> Status: **completed**. Committed locally (7b0940a7, review fixes of 2026-12-19 in the next commit); not pushed, awaiting Todd for push and replies.
+> Status: **completed**. Committed locally (7b0940a7, review fixes of 2026-12-19 in e367afe6, main merged in af507712, second review fixes in the commit after it); not pushed, awaiting Todd for push and replies.
 
 Date of initial draft: 2026-12-18
 
@@ -66,6 +66,19 @@ Follows: `2026-12-15-sea-ice-review-round-3.md`.
   - Docs: snow and penetrating shortwave left out of Semtner's zero-layer model; evaporation with L_v and no ice
     loss called a simplification; 0.1 m minimum thickness, 50 m prescribed mixed layer and the 150 K guard stated as
     choices of this model.
+- 2026-12-19, second review (6 sub-agents, with the Icepack, CICE, SI3 and MITgcm manuals and Peterson et al. 2017;
+  Todd: "Fix must + should"):
+  - `filter!` read `sst[ij, 2]` past the end of a prescribed SST (no time levels) under
+    `Leapfrog(ocean = nothing)` (already so at 8d41cbfc): the SST is read at level `min(l, size(sst, 2))`; new test.
+  - A volume set without concentration first gets the concentration of ice of `initial_thickness` (just below freezing
+    the open-water closing alone made ice ~100 m thick); new test.
+  - The ice surface step takes the humidity's time step from the ocean humidity flux, as `surface_humidity_flux!`.
+  - Tests: the recomputed exchange equals that of the fluxes exactly; volume and concentration survive a restart.
+  - Docs: only V and ℵ credited to Hibler; the open-water growth called an approximation of Hibler's (SI3 and Hibler
+    use an open-water heat budget); h_min = 0.1 m is SI3's minimum thickness (new citation Vancoppenolle2023); Semtner
+    without the unconfirmed penetrating-shortwave remark; absorbing all downward longwave called a simplification
+    (Kirchhoff, as Icepack absorbs ϵR_ld); u* "typical" of the observations (Peterson et al. 2017: 3-11 mm/s means);
+    the leapfrog residual traced to the Williams filter (α = 0.53; closes to 3e-13 W/m² with α = 0.5).
 
 ## Problem description
 
@@ -205,8 +218,10 @@ section: the ice albedo comes from the ocean albedo scheme (no stored field), ci
 No thickness categories, lateral melt or ice dynamics (as before). The slab ocean has a single temperature under water
 and ice, so the open-water growth is the freezing beyond the conductive growth at the base, not a separate open-water
 budget. With a leapfrog ocean (not the default, which is EulerForward with one prognostic level) every stored time level
-is adjusted by one time step of melt and freezing; energy is then conserved only as well as the leapfrog conserves it
-(a ledger of the level mean gave -0.007 W/m² with ice, -0.001 W/m² without). Melting keeps
+is adjusted by one time step of melt and freezing; energy is then conserved only up to the leapfrog's time filter
+(a ledger of the level mean gave -0.007 W/m² with ice, -0.001 W/m² without). The ice holds the SST at freezing on both
+levels, so every leapfrog step has a kink that the Williams filter with α = 0.53 shifts out of the level mean; with
+α = 0.5 the same ledger closes to 3e-13 W/m² (review of 2026-12-19). Melting keeps
 `V/ℵ²`, so a nearly melted point can keep a thin (mm) layer at a small concentration until it is gone; it carries
 little energy and conducts with at least `minimum_thickness`.
 

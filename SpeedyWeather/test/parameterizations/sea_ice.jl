@@ -344,6 +344,17 @@ end
     @test all(ℵ.data[ocean, :] .≈ 0.4)
     @test all(V.data[.!ocean, :] .== 0) && all(ℵ.data[.!ocean, :] .== 0)
 
+    # and a volume without concentration is ice of initial_thickness too, also when the water is just below freezing
+    # (which closes open water: without the concentration first, that tiny closing would make the ice ~100 m thick)
+    for T in (T_f, T_f - 0.01f0)
+        sst.data .= T
+        V.data .= 0.4 * sea_ice.initial_thickness
+        ℵ.data .= 0
+        filter!(vars, sea_ice, model)
+        @test all(0.4 .<= ℵ.data[ocean, :] .< 0.42)     # + the ice frozen in open water (0.0068 m) closing it
+        @test all(0.95 * sea_ice.initial_thickness .< V.data[ocean, :] ./ ℵ.data[ocean, :] .<= 1.01 * sea_ice.initial_thickness)
+    end
+
     # over a prescribed ocean the ice grows with a nominal 50 m mixed layer, the SST is unchanged
     model = PrimitiveWetModel(spectral_grid; ocean = SeasonalOceanClimatology(spectral_grid))
     vars = initialize!(model).variables
@@ -500,6 +511,12 @@ end
             @test pp.surface_humidity_flux[ij] ≈
                 D * (c_water * (q_sat(271.35f0) - 1.0f-3) + c_ice * (q_sat(250.0f0) - 1.0f-3)) / 2 rtol = 1.0e-5
             @test c_humidity ≈ D * c_ice rtol = 1.0e-5
+            # the recomputed exchange is exactly the ice part of the fluxes just computed: rebuild them from it
+            T_w, T_i, T_a = 271.35f0, 250.0f0, 260.0f0
+            D_heat = damping((c_water + c_ice) / 2, heat)
+            @test c_heat == D_heat * c_ice
+            @test pp.sensible_heat_flux[ij] ≈ cₚ * ((D_heat * c_water) * (T_w - T_a) + c_heat * (T_i - T_a)) / 2 rtol = 1.0e-6
+            @test c_humidity == D * c_ice
             @test !haskey(pp, :sea_ice_heat_conductance) && !haskey(pp, :sea_ice_humidity_conductance)
             @test !haskey(pp, :sea_ice_air_humidity)  # the ice surface reads the grid humidity
         else                                    # no ice surface temperature: the insulation factor as before
@@ -563,6 +580,11 @@ end
     run!(simulation, steps = 4)
     T_ice = simulation.variables.prognostic.ocean.sea_ice_surface_temperature
     T_ice .= 240 .+ 30 .* rand(spectral_grid.npoints)
+    # and the volume and concentration (prognostic, so restarted with the other prognostic variables)
+    po = simulation.variables.prognostic.ocean
+    po.sea_ice_concentration.data .= rand(size(po.sea_ice_concentration.data)...)
+    po.sea_ice_volume.data .= 2 .* po.sea_ice_concentration.data
+    concentration, volume = copy(po.sea_ice_concentration.data), copy(po.sea_ice_volume.data)
 
     path = mktempdir()
     restart = WriteVariablesRestartFile(path = joinpath(path, "run_0001"), write_only_with_output = false)
@@ -571,6 +593,8 @@ end
     model2 = PrimitiveWetModel(spectral_grid, initial_conditions = StartFromFile(; path))
     simulation2 = initialize!(model2)
     @test simulation2.variables.prognostic.ocean.sea_ice_surface_temperature == T_ice
+    @test simulation2.variables.prognostic.ocean.sea_ice_concentration.data == concentration
+    @test simulation2.variables.prognostic.ocean.sea_ice_volume.data == volume
 end
 
 @testset "Sea ice surface balance converges as Icepack requires" begin
@@ -881,5 +905,32 @@ end
         ρL = model.sea_ice.density * model.sea_ice.latent_heat_fusion
         @test 1 .- V.data[ocean, :] ≈ fill(100 * Δt_ocean / nlevels / ρL, count(ocean), nlevels) rtol = 1.0e-3
         @test 100 * Δt_ocean / nlevels ≈ 100 * model.time_stepping.Δt rtol = 1.0e-5
+    end
+end
+
+@testset "Sea ice over a prescribed ocean with a leapfrogged ocean" begin
+    # a prescribed SST has no time levels, while the ice has two under a leapfrogged ocean: both levels read the one SST
+    spectral_grid = SpectralGrid(truncation = 21, nlayers = 4)
+    for Ocean in (SeasonalOceanClimatology, ConstantOceanClimatology)
+        model = PrimitiveWetModel(
+            spectral_grid; ocean = Ocean(spectral_grid),
+            time_stepping = Leapfrog(spectral_grid, ocean = nothing)
+        )
+        simulation = initialize!(model)
+        run!(simulation, steps = 3)
+        @test simulation.model.feedback.nans_detected == false
+        vars = simulation.variables
+        sst = vars.prognostic.ocean.sea_surface_temperature
+        V = vars.prognostic.ocean.sea_ice_volume
+        ℵ = vars.prognostic.ocean.sea_ice_concentration
+        @test size(V.data, 2) == 2 && ndims(sst.data) == 1
+        ocean = model.land_sea_mask.land_fraction.data .< 1
+        sst.data .= model.sea_ice.freezing_temperature - 1
+        V.data .= 0
+        ℵ.data .= 0
+        vars.parameterizations.ocean.sea_ice_top_melt .= 0
+        filter!(vars, model.sea_ice, model)
+        @test all(V.data[ocean, 1] .> 0) && V.data[:, 1] == V.data[:, 2] && ℵ.data[:, 1] == ℵ.data[:, 2]
+        @test all(sst.data .== model.sea_ice.freezing_temperature - 1)     # a prescribed SST is not changed
     end
 end

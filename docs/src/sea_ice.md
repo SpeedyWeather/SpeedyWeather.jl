@@ -38,7 +38,8 @@ but are only concerned with local freezing, ice growth and melt and the thermody
 `ThermodynamicSeaIce` has the sea ice volume per unit ocean area ``V`` [m]
 (`variables.prognostic.ocean.sea_ice_volume`), the sea ice concentration ``ℵ`` (the area fraction of the ocean covered
 by ice, `sea_ice_concentration`) and the ice surface temperature ``T_i`` (`sea_ice_surface_temperature`) as
-prognostic variables, as the two-level model of [Hibler1979](@citet). The ice thickness is ``h = V/ℵ``.
+prognostic variables: volume and concentration as in the two-level model of [Hibler1979](@citet), the ice surface
+temperature from the surface energy balance below. The ice thickness is ``h = V/ℵ``.
 
 ### Thickness and concentration
 
@@ -51,7 +52,9 @@ Ice frozen in open water closes it, as new ice of the lead closing thickness ``h
 ```
 for a gain of ice volume in open water ``ΔV_{open} > 0``. Ice grown at the base by the heat conducted through the
 ice, ``ℵ F_c Δt/(ρ_i L_f)`` (see below), thickens the ice at constant concentration, so ``ΔV_{open}`` is the ice frozen
-in a time step beyond that, as Hibler's open water growth. Melting removes area as
+in a time step beyond that. This approximates Hibler's open water growth, which Hibler and SI3
+[Vancoppenolle2023](@citep) compute from the heat budget of the open water alone: the slab ocean has a single
+temperature under water and ice. Melting removes area as
 ``\partial ℵ/\partial V = ℵ/(2V)``, i.e. for ice thicknesses spread evenly between zero and twice the mean, which is
 integrated exactly over a time step,
 
@@ -59,8 +62,9 @@ integrated exactly over a time step,
 ℵ \leftarrow ℵ \sqrt{V_{new}/V_{old}},
 ```
 keeping ``V/ℵ^2``; without ice left the concentration is zero. For the conduction through the ice the thickness is at
-least ``h_{min} = 0.1~\text{m}`` (`minimum_thickness`), a choice of this model (not from the literature) that keeps
-the conduction through thin ice finite. Ice given only by a concentration (initial conditions) has the
+least ``h_{min} = 0.1~\text{m}`` (`minimum_thickness`), the minimum ice thickness of SI3 [Vancoppenolle2023](@citep),
+which keeps the conduction through thin ice finite. SI3 thickens thinner ice to it at a lower concentration, here it
+only bounds the thickness used for the conduction. Ice given only by a concentration (initial conditions) has the
 thickness ``h_{init} = 1.5~\text{m}`` (`initial_thickness`), the fixed sea ice thickness of the IFS
 [IFSCycle50r1](@citep).
 
@@ -70,8 +74,7 @@ Each ocean grid point is split into open water ``1 - ℵ`` at the sea surface te
 surface temperature ``T_i``, which, as the surface tiles of the IFS [IFSCycle50r1](@citep), have their own albedo,
 heat and humidity drag and turbulent fluxes (the momentum drag is not tiled); the atmosphere receives their
 area-weighted mean. Heat is conducted through the ice
-(zero-layer model, [Semtner1976](@citet), but without the snow cover and the shortwave radiation penetrating into
-the ice that Semtner's model includes), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
+(zero-layer model, [Semtner1976](@citet), but without its snow cover), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
 ``T_f`` with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the
 surface energy balance
 
@@ -88,8 +91,10 @@ sublimation (condensation plus fusion) and remove ice, as in CICE and the IFS. T
 steps (`newton_steps`) from the previous ``T_i``, bounded below by 150 K (`minimum_temperature`, a numerical guard of this model, which in the tests only acts on
 unphysical inputs) and capped at the melting temperature ``T_m = 0˚C`` (`melting_temperature`); the surplus then melts
 ice at the top. The next time step's radiation, drag and fluxes use
-this ``T_i``. Like open water and land, the ice absorbs all of the downward longwave and emits ``ϵσT_i^4``;
-none of the longwave schemes reflects longwave radiation at the surface.
+this ``T_i``. Like open water and land, the ice absorbs all of the downward longwave and emits ``ϵσT_i^4``, as
+none of the longwave schemes reflects longwave radiation at the surface. This is a simplification: by Kirchhoff's law
+a surface of emissivity ``ϵ`` absorbs only ``ϵ R_{ld}``, as in Icepack [Icepack2026](@citep), so with ``ϵ < 1`` the
+ice absorbs ``(1 - ϵ) R_{ld}`` too much (a few W/m² with ``ϵ = 0.98``, more with smaller emissivities).
 
 ### Energy budget
 
@@ -106,8 +111,8 @@ The ocean under the ice is charged exactly the surface fluxes the atmosphere rec
    with ``γ = ρ_w c_w c_h u^*`` [MaykutMcPhee1995](@citep), ``c_h = 0.006`` (`basal_heat_transfer_coefficient`) and
    a fixed ``u^* = 0.005~\text{m/s}`` (`ocean_friction_velocity`), about ``125~\text{W/m}^2\text{/K}``, the
    concentration following the melt law above. As in Icepack [Icepack2026](@citep), but there ``u^*`` follows from
-   the ice-ocean stress, only bounded below (`ustar_min`); without ocean currents SpeedyWeather uses a fixed value at
-   the low end of those observed under Arctic sea ice [McPhee2008, Peterson2017](@citep).
+   the ice-ocean stress, only bounded below (`ustar_min`); without ocean currents SpeedyWeather uses a fixed value
+   typical of those observed under Arctic sea ice [McPhee2008, Peterson2017](@citep).
 
 Then ``C \cdot SST - ρ_i L_f V`` changes only by the surface fluxes. A change of the SST smaller than
 its precision rounds (Float32: about ``3 \cdot 10^{-5}`` K), so the ice melts or freezes only as much as the rounded SST
@@ -115,8 +120,9 @@ change pays for, and no latent heat is lost to rounding.
 Over a prescribed ocean the SST is not changed, so energy is not conserved there; its heat deficit below freezing
 with a nominal 50 m mixed layer (`prescribed_ocean_heat_capacity`, a choice of this model) sets a minimum ice volume, at most ``h_{init}``.
 With a leapfrogged ocean (`Leapfrog(spectral_grid, ocean = nothing)`) both of its time levels are adjusted every time
-step by one time step of melt and freezing, as the ocean pays for them on average; energy is then conserved only as
-far as the leapfrog conserves it (exactly with `EulerForward` for the ocean, the default).
+step by one time step of melt and freezing, as the ocean pays for them on average; energy is then conserved only up
+to the leapfrog's time filter, whose Williams parameter ``α ≠ 0.5`` does not conserve the mean of the two time levels
+(exactly with `EulerForward` for the ocean, the default).
 
 The albedo of the ocean part blends linearly with the concentration, ``α = α_o + ℵ(α_i - α_o)``, with ``α_i = 0.6``
 (`OceanSeaIceAlbedo` and `JinOceanAlbedo`), a constant of the albedo scheme that the ice surface balance also uses, not
