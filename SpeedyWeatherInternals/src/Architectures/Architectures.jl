@@ -3,7 +3,7 @@ module Architectures
 import KernelAbstractions
 
 export AbstractArchitecture, AbstractCPU
-export CPU, CPUStatic, GPU, ReactantDevice
+export CPU, GPU, ReactantDevice
 export CUDAGPU, MetalGPU, ROCGPU
 export array_type, on_architecture, architecture, device
 export convert_to_device, ismatching, compatible_array_types, nonparametric_type
@@ -27,16 +27,14 @@ abstract type AbstractCPU <: AbstractArchitecture end
 """
     CPU <: AbstractCPU
 
-Run SpeedyWeather on one CPU node.
+Run SpeedyWeather on one CPU node, with kernels launched on KernelAbstractions' CPU backend `device(CPU())`.
+Without the backend as a type parameter: the architecture is part of the type of every grid and spectrum,
+and the backend's type name, `KernelAbstractions.POCL.POCLKernels.POCLBackend` with KernelAbstractions 0.10,
+would make type names too long for nested Enzyme AD (see SpeedyTransforms/test/type_name_length.jl).
 """
-struct CPU{D} <: AbstractCPU
-    device::D
-end
+struct CPU <: AbstractCPU end
 
 Base.show(io::IO, a::CPU) = print(io, "CPU")
-
-CPU() = CPU(KernelAbstractions.CPU())
-CPUStatic() = CPU(KernelAbstractions.CPU(; static = true))
 
 """
     GPU(device)
@@ -74,7 +72,7 @@ function ReactantDevice end
 ##### These methods are extended in SpeedyWeatherCUDAExt
 #####
 
-device(a::CPU) = a.device
+device(::CPU) = KernelAbstractions.CPU()
 device(a::GPU) = a.device
 
 """
@@ -164,7 +162,7 @@ on_architecture(::CPU, a::StepRangeLen) = a
 @inline convert_to_device(arch, args) = args
 @inline convert_to_device(::CPU, args) = args
 
-KernelAbstractions.synchronize(arch::AbstractArchitecture) = KernelAbstractions.synchronize(arch.device)
+KernelAbstractions.synchronize(arch::AbstractArchitecture) = KernelAbstractions.synchronize(device(arch))
 """
     device_bytes(x) -> Int
 

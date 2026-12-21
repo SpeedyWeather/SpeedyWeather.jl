@@ -6,11 +6,9 @@ const JLGPU = GPU{JLArrays.JLBackend}
 
 @testset "CPU architecture" begin
     arch = CPU()
-    arch_static = CPUStatic()
 
     @test arch isa AbstractCPU
     @test arch isa AbstractArchitecture
-    @test arch_static isa AbstractCPU
 
     @test array_type(arch) == Array
     @test array_type(CPU) == Array
@@ -32,7 +30,8 @@ end
     @test array_type(arch, Float32, 2) == JLArray{Float32, 2}
 
     @test JLArray in compatible_array_types(arch)
-    @test JLArrays.JLDeviceArray in compatible_array_types(arch)
+    # JLArrays 0.5 (KernelAbstractions 0.10) has no device array type of its own
+    isdefined(JLArrays, :JLDeviceArray) && @test JLArrays.JLDeviceArray in compatible_array_types(arch)
 end
 
 @testset "architecture() inference" begin
