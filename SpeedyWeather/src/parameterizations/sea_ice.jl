@@ -28,6 +28,117 @@ PrescribedSeaIce(::SpectralGrid) = PrescribedSeaIce() # added constructor, just 
 initialize!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 
+export SeasonalSeaIceClimatology
+
+"""
+Seasonal sea ice climatology that reads monthly sea ice concentration fields from file,
+interpolates them in time on every time step and writes them to the prognostic variables,
+the sea ice counterpart of `SeasonalOceanClimatology`. To be created like
+
+    sea_ice = SeasonalSeaIceClimatology(spectral_grid)
+
+The concentration is prescribed only: freezing and melting do not exchange heat with the ocean,
+and the sea surface temperature under the ice is not constrained. With a prescribed sea surface
+temperature (e.g. `SeasonalOceanClimatology`) this makes no difference. With a `SlabOcean` the seasonal
+latent heat of freezing and melting is not exchanged, and its sea surface temperature can drop
+below freezing under the ice. Points without data in the file (land, and ocean without any data
+nearby) have no ice. Fields and options are
+$(TYPEDFIELDS)"""
+@kwdef struct SeasonalSeaIceClimatology{Grid, GridVariable3D} <: AbstractPrescribedSeaIce
+    "Grid used for the model"
+    grid::Grid
+
+    "[OPTION] Filename of the sea ice concentration"
+    file::String = "sea_ice.nc"
+
+    "[OPTION] Path to the sea ice concentration file"
+    path::String = joinpath("data", "boundary_conditions", file)
+
+    "[OPTION] Flag to load the file from SpeedyWeatherAssets (true) or locally (false)"
+    from_assets::Bool = true
+
+    "[OPTION] SpeedyWeatherAssets version number"
+    version::VersionNumber = DEFAULT_ASSETS_VERSION
+
+    "[OPTION] Variable name in netcdf file"
+    varname::String = "sic"
+
+    "[OPTION] Grid the sea ice concentration file comes on"
+    FieldType::Type{<:AbstractField} = FullGaussianField
+
+    # to be filled from file
+    "[DERIVED] Monthly sea ice concentration [1], interpolated onto Grid"
+    monthly_concentration::GridVariable3D = zeros(GridVariable3D, grid, 12)
+end
+
+# generator function
+function SeasonalSeaIceClimatology(SG::SpectralGrid; kwargs...)
+    (; GridVariable3D, grid) = SG
+    return SeasonalSeaIceClimatology{typeof(grid), GridVariable3D}(; grid, kwargs...)
+end
+
+function initialize!(sea_ice::SeasonalSeaIceClimatology, model::PrimitiveEquation)
+    (; monthly_concentration) = sea_ice
+
+    concentration = get_asset(
+        sea_ice.path;
+        from_assets = sea_ice.from_assets,
+        name = sea_ice.varname,
+        ArrayType = sea_ice.FieldType,
+        FileFormat = NCDataset,
+        version = sea_ice.version
+    )
+
+    # transfer to architecture of model if needed, in the model's precision to interpolate in it,
+    # as for the SeasonalOceanClimatology
+    NF = eltype(monthly_concentration)
+    concentration = on_architecture(
+        model.architecture,
+        Field(convert.(NF, concentration.data), concentration.grid, concentration.dims)
+    )
+
+    @boundscheck fields_match(monthly_concentration, concentration, vertical_only = true) ||
+        throw(DimensionMismatch(monthly_concentration, concentration))
+
+    # create interpolator from grid in file to grid used in model, NaNs (no data) are not used
+    interp = RingGrids.interpolator(monthly_concentration, concentration, NF = Float32)
+    @maybe_jit model.architecture RingGrids.interpolate_ignoring_nan!(monthly_concentration, concentration, interp)
+
+    # no ice where there's no data nearby (NaN), over land, and clamp to [0, 1] as the
+    # interpolation can overshoot slightly, broadcast instead of logical indexing (Reactant)
+    mc = monthly_concentration.data
+    mc .= ifelse.(isnan.(mc), zero(NF), mc)
+    mask!(monthly_concentration, model.land_sea_mask, :land; masked_value = 0)
+    mc .= max.(min.(mc, one(NF)), zero(NF))
+
+    return nothing
+end
+
+# initial conditions for the sea ice are just a "timestep" of the climatology
+initialize!(vars::Variables, sea_ice::SeasonalSeaIceClimatology, model) = timestep!(vars, sea_ice, model)
+
+function timestep!(
+        vars::Variables,
+        sea_ice::SeasonalSeaIceClimatology,
+        model::PrimitiveEquation,
+    )
+    (; monthly_concentration) = sea_ice
+    (; sea_ice_concentration) = vars.prognostic.ocean
+    NF = eltype(sea_ice_concentration)
+    this_month, next_month, weight = monthly_interpolation(vars.prognostic.clock.time, NF)
+
+    launch!(
+        architecture(sea_ice_concentration), ArrayWorkOrder, size(sea_ice_concentration),
+        interpolate_monthly_climatology_kernel!,
+        sea_ice_concentration, monthly_concentration, weight, this_month, next_month
+    )
+
+    # the linear interpolation in time can round to just above 1
+    ℵ = sea_ice_concentration.data
+    ℵ .= max.(min.(ℵ, one(NF)), zero(NF))
+    return nothing
+end
+
 export ThermodynamicSeaIce
 
 """Thermodynamic sea ice model using sea ice concentration as
