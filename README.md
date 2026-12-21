@@ -11,7 +11,7 @@
 [![CI](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_LowerTriangularArrays.yml/badge.svg)](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_LowerTriangularArrays.yml)
 [![CI](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_SpeedyWeatherInternals.yml/badge.svg)](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_SpeedyWeatherInternals.yml)
 [![CI](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Enzyme.yml/badge.svg)](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Enzyme.yml)
-[![CI](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Reactant_Correctness.yml/badge.svg)](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Reactant_Correctness.yml)
+[![CI](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Reactant.yml/badge.svg)](https://github.com/SpeedyWeather/SpeedyWeather.jl/actions/workflows/CI_Reactant.yml)
 
 SpeedyWeather.jl is a global atmospheric model developed as a research playground
 with an everything-flexible attitude as long as it is speedy. Technically it is a climate model with simple,
@@ -36,7 +36,7 @@ With little code redundancies, it supports
 - Fast on single CPUs (x86, arm) for laptop prototyping, live demos and education
 - GPU acceleration (typically 5-50x faster) on Nvidia and AMD GPUs, with Metal support for Apple Silicon
 - Automatic differentiation via Enzyme.jl for sensitivity analysis, parameter calibration and ML-physics hybrid modelling (limited to Julia 1.10 and 1.11 currently) 
-- MLIR/OpenXLA compilation with Reactant for GPU and TPU support and more efficient AD
+- MLIR/OpenXLA compilation with Reactant for GPU and TPU support, multithreading on CPU, and more efficient AD
 - A very fast and flexible spherical harmonics transform library SpeedyTransforms.jl for CPU and GPU
 
 **User interface**

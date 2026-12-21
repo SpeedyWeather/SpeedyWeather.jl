@@ -44,14 +44,35 @@ end
 # Build the shadow as a `deepcopy` (which preserves the view→fused-parent aliasing and all types),
 # then zero the differentiable data through the fuse parents / non-view leaves — the aliasing views
 # are zeroed automatically and keep their `SubArray` type, matching the primal.
+#
+# Any other leaf (e.g. the `Clock`, or a coupled component's own state such as Terrarium's
+# `StateVariables`) is not view-backed and is replaced by Enzyme's own out-of-place `make_zero`.
+# Unlike zeroing in place, that also handles immutable containers holding nonzero floats (e.g. the
+# grid inside an Oceananigans `Field`) and reference cycles. All such leaves share one `IdDict`, so
+# aliasing between them is preserved.
 function Enzyme.make_zero(prev::SpeedyWeather.Variables)
     z = deepcopy(prev)
-    for group in SpeedyWeather.ALL_VARIABLE_GROUPS
-        _make_zero_view!(getfield(z, group))
-    end
-    return z
+    seen = IdDict()
+    groups = map(group -> _make_zero_view(getfield(z, group), seen), SpeedyWeather.ALL_VARIABLE_GROUPS)
+    return SpeedyWeather.Variables(; NamedTuple{SpeedyWeather.ALL_VARIABLE_GROUPS}(groups)...)
 end
-_make_zero_view!(x::NamedTuple) = foreach(k -> _make_zero_view!(getfield(x, k)), keys(x))
+
+# Not every `AbstractArray`: e.g. an Oceananigans `Field` is one, but only zeroing its data would
+# leave it computed from the primal rather than from the shadow
+const SpeedyLeaf = Union{
+    DenseArray,
+    SubArray,
+    LowerTriangularArray,
+    SpeedyWeather.RingGrids.AbstractField,
+    SpeedyWeather.FusedParent,
+    SpeedyWeather.SpeedyTransforms.ScratchMemory,
+    SpeedyWeather.SpeedyTransforms.ColumnScratchMemory,
+    Base.RefValue,
+}
+_make_zero_view(x::NamedTuple, seen) = map(xᵢ -> _make_zero_view(xᵢ, seen), x)
+_make_zero_view(x::SpeedyLeaf, seen) = (_make_zero_view!(x); x)
+_make_zero_view(x, seen) = Enzyme.make_zero(Core.Typeof(x), seen, x)
+
 _make_zero_view!(x::SpeedyWeather.FusedParent) = _make_zero_view!(x.parent)   # the fuse buffer
 _make_zero_view!(x::LowerTriangularArray) = SpeedyWeather.is_view_entry(x) || fill!(x.data, 0)
 _make_zero_view!(x::SpeedyWeather.RingGrids.AbstractField) = SpeedyWeather.is_view_entry(x) || fill!(x.data, 0)
@@ -63,10 +84,6 @@ _make_zero_view!(x::SpeedyWeather.SpeedyTransforms.ScratchMemory) =
 _make_zero_view!(x::SpeedyWeather.SpeedyTransforms.ColumnScratchMemory) =
     (_make_zero_view!(x.north); _make_zero_view!(x.south); nothing)
 _make_zero_view!(x::Base.RefValue) = (x[] isa Number && (x[] = zero(x[])); nothing)
-# Anything else (e.g. a coupled component's own state, such as Terrarium's `StateVariables`) is not
-# view-backed, so let Enzyme zero it in place; silently skipping it would leave the shadow as a copy
-# of the primal.
-_make_zero_view!(x) = (Enzyme.make_zero!(x); nothing)
 
 ###
 # `reinitialize!` (called by every `time_step!`) recomputes the implicit solver whenever the

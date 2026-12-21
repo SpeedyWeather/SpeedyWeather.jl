@@ -66,7 +66,9 @@ function initialize!(land::SeasonalLandTemperature, model::PrimitiveEquation)
         version = land.version
     )
 
-    lst = on_architecture(model.architecture, lst)
+    # in the model's precision to interpolate in it, not in that of the file (Float32), see EarthOrography
+    NF = eltype(monthly_temperature)
+    lst = on_architecture(model.architecture, Field(convert.(NF, lst.data), lst.grid, lst.dims))
 
     @boundscheck fields_match(monthly_temperature, lst, vertical_only = true) ||
         throw(DimensionMismatch(monthly_temperature, lst))
@@ -125,8 +127,11 @@ export ConstantLandTemperature
     "[OPTION] Globally constant temperature"
     @param temperature::NF = 285 (bounds = Positive,)
 
-    "[OPTION] Apply land-sea mask to NaN ocean-only points?"
+    "[OPTION] Apply land-sea mask to use fallback ocean temperature for ocean-only points?"
     mask::Bool = true
+
+    "[OPTION] Fallback ocean temperature when mask=true [K]"
+    ocean_temperature::NF = 285
 end
 
 # generator function
@@ -139,7 +144,7 @@ function initialize!(
         model::PrimitiveEquation,
     )
     set!(vars.prognostic.land.soil_temperature, land.temperature)
-    land.mask && mask!(vars.prognostic.land.soil_temperature, model.land_sea_mask, :ocean)
+    land.mask && mask!(vars.prognostic.land.soil_temperature, model.land_sea_mask, :ocean; masked_value = land.ocean_temperature)
     return nothing
 end
 

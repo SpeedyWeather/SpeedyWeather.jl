@@ -51,7 +51,7 @@ const RUN_LENGTH = 2        # `--length` of manual_benchmarking.jl: timed runs t
 const RESULTS_JSON = "SpeedyWeather/benchmark/assets/benchmark_results.json"
 const AMDGPU_UUID = "21141c5a-9bdb-4563-92ae-f87d6854732e"     # not a dependency of the benchmark project
 const GROUPS = ("all", "default", "matrix")
-const GROUP_LABELS = Dict("all" => "all", "default" => "LT+FFT", "matrix" => "MT")
+const GROUP_LABELS = Dict("all" => "all", "default" => "LT+FT", "matrix" => "MT")
 const REFERENCES = ("benchmarked", "release", "main")
 
 default_workdir() = get(ENV, "SPEEDY_BENCH_WORKDIR", joinpath(tempdir(), "speedyweather-benchmark-regression"))
@@ -224,7 +224,7 @@ function groups(measurements...)
     return [group for group in GROUPS if group == "all" || (length(transforms) > 1 && group in transforms)]
 end
 
-"""The configurations of `m`, e.g. "LT+FFT at L8: T32, T64; L16: T32"."""
+"""The configurations of `m`, e.g. "LT+FT at L8: T32, T64; L16: T32"."""
 function configurations_summary(m::Measurement)
     configurations = sort!(collect(keys(m.sypd)), by = configuration_order)
     parts = map(unique(key[3] for key in configurations)) do transform

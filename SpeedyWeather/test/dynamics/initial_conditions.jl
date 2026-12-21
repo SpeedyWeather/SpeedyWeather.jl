@@ -302,6 +302,12 @@ end
     # Check pressure is initialized to constant value
     @test !any(isnan.(pres))
 
+    # only the l = m = 0 coefficient is non-zero: the log of the reference pressure (normalized)
+    pres_step = get_step(pres, 1)
+    lnp₀ = log(model.atmosphere.reference_pressure) * model.spectral_transform.norm_sphere
+    @test pres_step.data[1] ≈ lnp₀
+    @test all(iszero, pres_step.data[2:end])
+
     # Test with ShallowWater model (should do nothing)
     spectral_grid_sw = SpectralGrid(nlayers = 1)
     ic_sw = ConstantPressure(spectral_grid_sw)

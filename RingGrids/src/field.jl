@@ -120,14 +120,18 @@ matrix_size(field::AbstractField) = (matrix_size(field.grid)..., size(field)[2:e
 # needed for unalias
 @inline Base.dataids(field::AbstractField) = Base.dataids(field.data)
 
+# compare the data directly so that Base's finer checks apply, e.g. views of the same parent with
+# disjoint indices (such as two time steps) don't alias and broadcasting between them doesn't copy
+@inline Base.mightalias(A::AbstractField, B::AbstractField) = Base.mightalias(A.data, B.data)
+
 # INDEXING
 # simply propagate all indices forward
 Base.@propagate_inbounds Base.getindex(field::AbstractField, ijk...) = getindex(field.data, ijk...)
 Base.@propagate_inbounds Base.setindex!(field::AbstractField, x, ijk...) = setindex!(field.data, x, ijk...)
-function Base.fill!(field::AbstractField, x) 
+function Base.fill!(field::AbstractField, x)
     fill!(field.data, x)
     return field
-end 
+end
 
 # defined explicitly as the generic AbstractArray fallback uses scalar indexing, which errors on GPU
 function Base.clamp!(field::AbstractField, lo, hi)

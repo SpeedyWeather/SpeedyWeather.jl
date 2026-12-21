@@ -120,27 +120,42 @@ end
 end
 
 export SpeedLimitDrag
-@parameterized @kwdef struct SpeedLimitDrag{NF} <: AbstractDrag
+
+"""Drag on the horizontal wind above a speed limit, quadratic in the excess speed and
+antiparallel to the flow, see `drag!(::Variables, ::SpeedLimitDrag, ::AbstractModel)`.
+$(TYPEDFIELDS)"""
+@parameterized @kwdef struct SpeedLimitDrag{NF, FI <: AbstractRelaxationIntegration} <: AbstractDrag
     "[OPTION] drag coefficient [1/m]"
-    @param drag::NF = 3.0e-6 (bounds = Nonnegative,)
+    @param drag::NF = 1.0e-4 (bounds = Nonnegative,)
 
     "[OPTION] Speed limit above which drag kicks in [m/s]"
     @param speed_limit::NF = 80 (bounds = Nonnegative,)
+
+    "[OPTION] Time integration, damping the drag for large `Δt*drag*excess`. `ImplicitRelaxation()` is exact for this drag"
+    time_integration::FI = ImplicitRelaxation()
 end
 
-SpeedLimitDrag(SG::SpectralGrid; kwargs...) = SpeedLimitDrag{SG.NF}(; kwargs...)
+SpeedLimitDrag(SG::SpectralGrid; time_integration = ImplicitRelaxation(), kwargs...) =
+    SpeedLimitDrag{SG.NF, typeof(time_integration)}(; time_integration, kwargs...)
 initialize!(::SpeedLimitDrag, ::AbstractModel) = nothing
 
 """
 $(TYPEDSIGNATURES)
 Speed limit drag for the momentum equations.
 
-    (Fu, Fv) = -c*max(0, |(u, v)| - speed_limit)^2 * (u, v)/|(u, v)|
+    (Fu, Fv) = -c*max(0, |(u, v)| - speed_limit)^2 * (u, v)/|(u, v)| * φ(z)
 
-with `c` the drag coefficient [1/m] as defined in `drag::SpeedLimitDrag` and
-kicking in only above a certain speed limit. The drag is quadratic in the excess
-speed above the limit and antiparallel to the flow, so it only decelerates and
-never rotates it."""
+with `c` the drag coefficient [1/m] (`drag`), kicking in only above a certain speed limit.
+The drag is quadratic in the excess speed above the limit and antiparallel to the flow,
+so it only decelerates and never rotates it. Without other tendencies the excess speed
+`e` decays as `de/dt = -c*e^2`, a relaxation of the speed towards the speed limit on the
+time scale `τ = 1/(c*e)`. As for the surface fluxes, the explicit drag is multiplied by a
+damping factor `φ(z)` of `scheme.time_integration` with `z = Δt/τ = Δt*c*e` and `Δt`
+the time step (2Δt for leapfrog), so that the drag does not decelerate the wind beyond
+the speed limit for large `c`, `e` or `Δt`. With `ImplicitRelaxation()`, `φ = 1/(1 + z)`, this
+is the exact solution `e(Δt) = e/(1 + c*e*Δt)` of the quadratic drag. With leapfrog the
+drag is evaluated at the previous time step as the other drags, a forward step over 2Δt
+for which φ is derived."""
 function drag!(
         vars::Variables,
         scheme::SpeedLimitDrag,
@@ -152,19 +167,18 @@ function drag!(
     Fu = get_tendency_step(vars.tendencies.grid.u, model.time_stepping, scheme)
     Fv = get_tendency_step(vars.tendencies.grid.v, model.time_stepping, scheme)
 
-    # total drag coefficient
-    c = scheme.drag
-    (; speed_limit) = scheme
+    (; drag, speed_limit, time_integration) = scheme
+    Δt = default_time_step(model.time_stepping)     # 2Δt for leapfrog
 
     launch!(
         architecture(Fu), RingGridWorkOrder, size(Fu), speed_limit_drag_kernel!,
-        Fu, Fv, u, v, c, speed_limit
+        Fu, Fv, u, v, drag, speed_limit, time_integration, Δt
     )
     return nothing
 end
 
 @kernel inbounds = true function speed_limit_drag_kernel!(
-        Fu, Fv, u, v, c, speed_limit
+        Fu, Fv, u, v, c, speed_limit, time_integration, Δt
     )
     ij, k = @index(Global, NTuple)
 
@@ -173,15 +187,113 @@ end
     speed = sqrt(uij^2 + vij^2)
     excess = max(0, speed - speed_limit)    # zero below the limit
 
+    # damping factor for the relaxation of the excess speed towards zero on the time scale 1/(c*excess)
+    damping = relaxation(time_integration, Δt * c * excess)
+
     # -c*excess^2 * (u, v)/speed, i.e. antiparallel to the flow. Scaling the unit vector
     # (u, v)/speed rather than (sign(u), sign(v)) keeps the drag opposite to the velocity;
     # the latter points along the quadrant diagonal and is √2 too large for a 45° flow.
-    # excess > 0 implies speed > speed_limit >= 0, so the division is guarded.
-    scale = ifelse(excess > 0, c * excess^2 / speed, zero(speed))  # excess > 0 ? c * excess^2 / speed : zero(speed)
+    # The numerator is zero for excess = 0, so only the denominator is guarded (against zero wind)
+    scale = c * excess^2 * damping / ifelse(excess > 0, speed, one(speed))
 
     # -= as the tendencies already contain forcing
     Fu[ij, k] -= scale * uij
     Fv[ij, k] -= scale * vij
+end
+
+export SpongeDrag
+
+"""Rayleigh sponge layer at the model top damping the horizontal wind towards zero,
+optionally combined with another drag (by default `SpeedLimitDrag`, the default drag
+of the primitive equation models) as the model has only one drag component.
+The damping rate increases from zero at `σ_sponge` to `1/time_scale` at the model top `σ = 0`
+with a sin² ramp in σ, see `initialize!(::SpongeDrag, ::PrimitiveEquation)`. The sponge absorbs
+vertically propagating waves before they reflect off the model lid and damps spurious
+jets in the uppermost layers that otherwise can grow in long or high-resolution simulations.
+$(TYPEDFIELDS)"""
+@parameterized @kwdef struct SpongeDrag{NF, VectorType, D, FI <: AbstractRelaxationIntegration} <: AbstractDrag
+    "[OPTION] Sigma level above which (σ < σ_sponge) the sponge acts [1]"
+    @param σ_sponge::NF = 0.05 (bounds = 0 .. 1,)
+
+    "[OPTION] Damping time scale at the model top σ = 0"
+    time_scale::Second = Hour(6)
+
+    "[OPTION] Time integration of the damping. `ImplicitRelaxation()` is unconditionally stable"
+    time_integration::FI = ImplicitRelaxation()
+
+    "[OPTION] Drag applied in addition to the sponge, e.g. `SpeedLimitDrag`, or `nothing`"
+    @component drag::D
+
+    "[DERIVED] Damping rate [1/s] per layer"
+    drag_coefs::VectorType
+end
+
+"""
+$(TYPEDSIGNATURES)
+Generator function using `nlayers` from `SG::SpectralGrid`, combined with `drag`
+(default `SpeedLimitDrag`, `nothing` for the sponge only)."""
+function SpongeDrag(
+        SG::SpectralGrid;
+        drag = SpeedLimitDrag(SG),
+        time_integration = ImplicitRelaxation(),
+        kwargs...
+    )
+    drag_coefs = zeros(SG.NF, SG.nlayers)
+    return SpongeDrag{SG.NF, SG.VectorType, typeof(drag), typeof(time_integration)}(;
+        drag, time_integration, drag_coefs, kwargs...
+    )
+end
+
+"""
+$(TYPEDSIGNATURES)
+Precomputes the damping rates `r = sin²(π/2 * (σ_sponge - σ)/σ_sponge)/time_scale` for
+layers with σ < σ_sponge (zero below) of the `SpongeDrag` and initializes the additional drag."""
+function initialize!(drag::SpongeDrag, model::PrimitiveEquation)
+    initialize!(drag.drag, model)
+    (; σ_sponge, time_scale, drag_coefs) = drag
+    (; nlayers) = model.geometry
+    coord = model.geometry.vertical_coordinates
+    r = 1 / Second(time_scale).value
+    σ = sigma.(1:nlayers, coord)
+    drag_coefs .= r .* sinpi.(max.(0, (σ_sponge .- σ) ./ σ_sponge) ./ 2) .^ 2
+    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+Sponge drag `(Fu, Fv) = -r*φ(Δt*r)*(u, v)` with damping rate `r` per layer and the factor `φ`
+of `drag.time_integration` (`φ = 1/(1 + Δt*r)` for `ImplicitRelaxation`) with `Δt` the time step
+(2Δt for leapfrog, the drag being evaluated at the previous time step), plus the additional drag."""
+function drag!(
+        vars::Variables,
+        drag::SpongeDrag,
+        model::AbstractModel,
+    )
+    drag!(vars, drag.drag, model)
+
+    u = get_prognostic_step(vars.grid.u, model.time_stepping, drag)
+    v = get_prognostic_step(vars.grid.v, model.time_stepping, drag)
+    Fu = get_tendency_step(vars.tendencies.grid.u, model.time_stepping, drag)
+    Fv = get_tendency_step(vars.tendencies.grid.v, model.time_stepping, drag)
+
+    Δt = default_time_step(model.time_stepping)     # 2Δt for leapfrog
+    launch!(
+        architecture(Fu), RingGridWorkOrder, size(Fu), sponge_drag_kernel!,
+        Fu, Fv, u, v, drag.drag_coefs, drag.time_integration, Δt
+    )
+    return nothing
+end
+
+@kernel inbounds = true function sponge_drag_kernel!(
+        Fu, Fv, u, v, drag_coefs, time_integration, Δt
+    )
+    ij, k = @index(Global, NTuple)
+    r = drag_coefs[k]
+    r_eff = r * relaxation(time_integration, Δt * r)
+
+    # -= as the tendencies already contain forcing
+    Fu[ij, k] -= r_eff * u[ij, k]
+    Fv[ij, k] -= r_eff * v[ij, k]
 end
 
 export LinearVorticityDrag

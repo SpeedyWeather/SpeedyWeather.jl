@@ -14,6 +14,7 @@ include("test_utils.jl")
 include("timestep_utils.jl")
 
 # TESTS
+include("reset_tendencies.jl")  # quick, so run first
 include("speedy_transforms.jl")
 include("parameters.jl")
 include("forward_mode.jl")

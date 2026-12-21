@@ -19,6 +19,14 @@ import SpeedyWeatherInternals.Architectures: GPU
 # runs on) — pass `gpu_graphs = true` explicitly to opt in.
 default_gpu_graphs(::AMDGPU.ROCBackend) = false
 
+# No transforms in bands by default (`default_legendre_bands` and `default_dft_bands` fall back to 0): the
+# Legendre transform without bands, the Fourier transform with the FFTs below, not in bands of orders
+# (legendre_bands.jl) or as truncated DFT in bands of latitude rings (fourier_bands.jl) as with CUDA and Metal.
+# NNlib's batched product on ROCArrays (`rocBLAS.gemm_batched!`) drops the offset of a view in AMDGPU.jl up to
+# at least v2.13.1, so the bands beyond the first, views into the scratch memory at an offset, would read and
+# write the operands of the first. Fixed upstream in JuliaGPU/AMDGPU.jl#1270. Passing `legendre_bands > 1` or
+# `dft_bands > 1` gives wrong results until then.
+
 # trim AMDGPU's memory pool, see `clear_fourier_graph_cache!`
 SpeedyTransforms.reclaim!(::GPU{<:AMDGPU.ROCBackend}) = (AMDGPU.reclaim(); nothing)
 

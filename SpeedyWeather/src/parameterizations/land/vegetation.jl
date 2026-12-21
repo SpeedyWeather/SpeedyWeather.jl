@@ -171,10 +171,10 @@ function initialize!(vegetation::VegetationClimatology, model::PrimitiveEquation
         version = vegetation.version
     )
 
-    vegh = on_architecture(model.architecture, vegh)
-    vegl = on_architecture(model.architecture, vegl)
-    lai_hv = on_architecture(model.architecture, lai_hv)
-    lai_lv = on_architecture(model.architecture, lai_lv)
+    # in the model's precision to interpolate in it, not in that of the file (Float32), see EarthOrography
+    NF = eltype(vegetation.high_vegetation_cover)
+    to_model(field) = on_architecture(model.architecture, Field(convert.(NF, field.data), field.grid, field.dims))
+    vegh, vegl, lai_hv, lai_lv = to_model(vegh), to_model(vegl), to_model(lai_hv), to_model(lai_lv)
     high_lai = vegetation.high_vegetation_leaf_area
     low_lai = vegetation.low_vegetation_leaf_area
 
@@ -194,7 +194,15 @@ function initialize!(
         veg::VegetationClimatology,
         model::PrimitiveEquation,
     )
-    # initialize land temperature by "running" the step at the current time
+    # The climatology is constant in time, so copy it into the variables only once here, not in every
+    # time step
+    (; high_vegetation_cover, low_vegetation_cover, high_vegetation_leaf_area, low_vegetation_leaf_area) = vars.parameterizations.land
+    high_vegetation_cover .= veg.high_vegetation_cover
+    low_vegetation_cover .= veg.low_vegetation_cover
+    high_vegetation_leaf_area .= veg.high_vegetation_leaf_area
+    low_vegetation_leaf_area .= veg.low_vegetation_leaf_area
+
+    # initialize the soil moisture availability by "running" the step at the current time
     return timestep!(vars, veg, model)
 end
 
@@ -225,15 +233,10 @@ function soil_moisture_availability!(
     # escape immediately if no soil moisture defined, then soil_moisture_availability stays 0
     haskey(vars.prognostic.land, :soil_moisture) || return nothing
 
-    (; high_vegetation_cover, low_vegetation_cover, high_vegetation_leaf_area, low_vegetation_leaf_area, soil_moisture_availability) = vars.parameterizations.land
+    # vegetation cover, copied from the climatology in initialize!
+    (; high_vegetation_cover, low_vegetation_cover, soil_moisture_availability) = vars.parameterizations.land
     soil_moisture = get_prognostic_step(vars.prognostic.land.soil_moisture, time_stepper(model.time_stepping, :land), vegetation)
     (; low_veg_factor) = vegetation
-
-    # copy over vegetation fields into diagnostic variables
-    high_vegetation_cover .= vegetation.high_vegetation_cover
-    low_vegetation_cover .= vegetation.low_vegetation_cover
-    high_vegetation_leaf_area .= vegetation.high_vegetation_leaf_area
-    low_vegetation_leaf_area .= vegetation.low_vegetation_leaf_area
 
     W_cap = model.land.thermodynamics.field_capacity
     W_wilt = model.land.thermodynamics.wilting_point

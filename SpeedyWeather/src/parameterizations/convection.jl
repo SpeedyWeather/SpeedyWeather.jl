@@ -5,15 +5,24 @@ export BettsMillerConvection
 """The simplified Betts-Miller convection scheme from Frierson, 2007,
 https://doi.org/10.1175/JAS3935.1. This implements the qref-formulation
 in their paper. Fields and options are $(TYPEDFIELDS)"""
-@parameterized @kwdef struct BettsMillerConvection{NF, Entrainment <: AbstractEntrainment} <: AbstractConvection
-    "[OPTION] Relaxation time for profile adjustment"
+@parameterized @kwdef struct BettsMillerConvection{NF, Entrainment <: AbstractEntrainment, Parcel <: AbstractParcelStart} <: AbstractConvection
+    "[OPTION] Relaxation time for profile adjustment (at T32 if `resolution_scaling`)"
     time_scale::Second = Hour(4)
+
+    "[OPTION] Shorten the relaxation time with resolution, `time_scale × 32/truncation`? Otherwise constant"
+    resolution_scaling::Bool = true
+
+    "Spectral truncation the relaxation time is scaled with, set from the SpectralGrid"
+    truncation::Int = 32
 
     "[OPTION] Relative humidity for reference profile [1]"
     @param relative_humidity::NF = 0.7
 
     "[OPTION] Entrainment profile mixing environmental air into the rising parcel"
     @component entrainment::Entrainment = LinearEntrainment(DEFAULT_NF)
+
+    "[OPTION] Level and properties of the lifted parcel: SurfaceParcel, MostUnstableParcel or MixedLayerParcel"
+    @component parcel::Parcel = SurfaceParcel()
 
     "[OPTION] Convert convective rain below freezing to snow?"
     snow::Bool = true
@@ -25,8 +34,17 @@ end
 Adapt.@adapt_structure BettsMillerConvection
 
 # generator function
-BettsMillerConvection(SG::SpectralGrid; entrainment = LinearEntrainment(SG), kwargs...) =
-    BettsMillerConvection{SG.NF, typeof(entrainment)}(; entrainment, kwargs...)
+BettsMillerConvection(SG::SpectralGrid; entrainment = LinearEntrainment(SG), parcel = SurfaceParcel(SG), kwargs...) =
+    BettsMillerConvection{SG.NF, typeof(entrainment), typeof(parcel)}(; entrainment, parcel, truncation = SG.truncation, kwargs...)
+
+"""$(TYPEDSIGNATURES)
+Relaxation time [s] of the Betts-Miller scheme, `time_scale × 32/truncation` with `resolution_scaling = true`
+(the default, following the resolution scaling of the horizontal diffusion), `time_scale` otherwise."""
+function relaxation_time(convection::BettsMillerConvection{NF}) where {NF}
+    (; time_scale, resolution_scaling, truncation) = convection
+    scaling = ifelse(resolution_scaling, NF(32) / truncation, one(NF))
+    return convert(NF, Second(time_scale).value) * scaling
+end
 initialize!(::BettsMillerConvection, ::PrimitiveEquation) = nothing
 
 # function barrier
@@ -72,12 +90,16 @@ and relaxes current vertical profiles to the adjusted references."""
     humid_ref_profile = vars.scratch.grid.b     # specific humidity [kg/kg] profile to adjust to
 
     # CONVECTIVE CRITERIA AND FIRST GUESS RELAXATION
+    # level k₀, temperature and humidity of the lifted parcel (k₀ = nlayers for SurfaceParcel)
+    parcel = parcel_start(ij, temp, humid, geopotential, σ, Δσ, convection.parcel, atmosphere)
+    k₀ = parcel[1]
+
     # pseudo_adiabat! also fills humid_ref_profile; above the level of zero buoyancy (LZB)
-    # both reference profiles equal the environment, so they contribute exact zero below
-    # without needing to mask the loop range to level_zero_buoyancy:nlayers
+    # and below the parcel start k₀ both reference profiles equal the environment, so they
+    # contribute exact zero below without needing to mask the loop range to level_zero_buoyancy:k₀
     level_zero_buoyancy = pseudo_adiabat!(
         ij, temp_ref_profile, humid_ref_profile, temp, humid,
-        geopotential, pₛ, σ, atmosphere, convection.relative_humidity, convection.entrainment,
+        geopotential, pₛ, σ, atmosphere, convection.relative_humidity, convection.entrainment, parcel,
     )
 
     Pq::NF = 0        # precipitation due to drying
@@ -100,7 +122,7 @@ and relaxes current vertical profiles to the adjusted references."""
         Pq += (humid[ij, k] - humid_ref_profile[ij, k]) * Δσ[k]
         PT -= (temp[ij, k] - temp_ref_profile[ij, k]) * Δσ[k]
 
-        in_column = k >= level_zero_buoyancy
+        in_column = (k >= level_zero_buoyancy) & (k <= k₀)
         Qref -= ifelse(in_column, humid_ref_profile[ij, k], zero(NF)) * Δσ[k]  # eq (11) but in σ coordinates
     end
 
@@ -112,8 +134,8 @@ and relaxes current vertical profiles to the adjusted references."""
     no_convection = !(deep_convection || shallow_convection)
     no_convection && return nothing
 
-    # height of zero buoyancy level in σ coordinates
-    Δσ_lzb = σ_half[nlayers + 1] - σ_half[level_zero_buoyancy]
+    # σ depth of the convecting column, from the bottom of the start layer k₀ to the zero buoyancy level
+    Δσ_lzb = σ_half[k₀ + 1] - σ_half[level_zero_buoyancy]
 
     # branchless selection between the deep (eq 5-6) and shallow "qref" (eq 11-15) corrections;
     # fq = 1 for deep convection, i.e. no humidity profile correction there
@@ -128,9 +150,9 @@ and relaxes current vertical profiles to the adjusted references."""
     # arrays) as temp_ref_profile/humid_ref_profile only hold the *uncorrected* adiabat; the
     # correction is masked to the in-column range so levels above LZB stay exactly at the
     # environment and contribute exact zero, full-range and branchless
-    τ⁻¹ = inv(convert(NF, Second(convection.time_scale).value))
+    τ⁻¹ = inv(relaxation_time(convection))
     for k in 1:nlayers
-        in_column = k >= level_zero_buoyancy
+        in_column = (k >= level_zero_buoyancy) & (k <= k₀)
         T_ref = temp_ref_profile[ij, k] - ifelse(in_column, ΔT, zero(NF))    # eq (6) / (15)
         q_ref = humid_ref_profile[ij, k] * ifelse(in_column, fq, one(NF))    # eq (13)
 
@@ -190,8 +212,10 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Calculates the moist pseudo adiabat given temperature and humidity of surface parcel, and the
-associated reference humidity profile ``q_{ref} = RH \\, q^\\star(T_{ref})``. Follows the dry
+Calculates the moist pseudo adiabat given the start level `k₀`, temperature and humidity of the
+parcel, `parcel = (k₀, T, q)` (default: the lowermost layer, see `parcel_start`), and the
+associated reference humidity profile ``q_{ref} = RH \\, q^\\star(T_{ref})``. Levels below `k₀`
+are set to the environment. Follows the dry
 adiabat till condensation and then continues on the pseudo moist-adiabat with immediate
 condensation to the level of zero buoyancy (LZB). Levels above the LZB are set to the
 *environmental* temperature/humidity (rather than left undefined), so that
@@ -209,6 +233,7 @@ column then need no branch to skip those levels, they contribute zero on their o
         atmosphere,
         relative_humidity,
         entrainment,
+        parcel = (length(σ), temp_environment[ij, length(σ)], humid_environment[ij, length(σ)]),
     )
     NF = eltype(temp_ref_profile)             # number format
     nlayers = length(σ)                       # number of vertical layers
@@ -218,11 +243,18 @@ column then need no branch to skip those levels, they contribute zero on their o
     Lᵥ = atmosphere.latent_heat_condensation    # latent heat of vaporization
     cₚ = atmosphere.heat_capacity               # heat capacity
 
-    temp_parcel::NF = temp_environment[ij, nlayers]     # start at surface with environment temperature [K]
-    humid_parcel::NF = humid_environment[ij, nlayers]   # and humidity [kg/kg]
-    temp_ref_profile[ij, nlayers] = temp_parcel     # start profile at surface with parcel temperature
-    sat_humid = saturation_humidity(temp_parcel, σ[nlayers] * pres, atmosphere)
-    humid_ref_profile[ij, nlayers] = relative_humidity * sat_humid
+    # start level k₀ (nlayers for a surface parcel), with parcel temperature [K] and humidity [kg/kg]
+    k₀::Int = parcel[1]
+    temp_parcel::NF = parcel[2]
+    humid_parcel::NF = parcel[3]
+
+    # below the start level the reference profiles are the environment (zero contribution);
+    # the lowermost layer is overwritten with the parcel when k₀ = nlayers
+    temp_ref_profile[ij, nlayers] = temp_environment[ij, nlayers]
+    humid_ref_profile[ij, nlayers] = humid_environment[ij, nlayers]
+    temp_ref_profile[ij, k₀] = temp_parcel      # start profile at k₀ with parcel temperature
+    sat_humid = saturation_humidity(temp_parcel, σ[k₀] * pres, atmosphere)
+    humid_ref_profile[ij, k₀] = relative_humidity * sat_humid
 
     saturated::Bool = false           # did the parcel reach saturation yet?
     buoyant::Bool = true              # is the parcel still buoyant?
@@ -235,6 +267,16 @@ column then need no branch to skip those levels, they contribute zero on their o
     for k in (nlayers - 1):-1:1             # one level up at a time, surface to top
         temp_env = temp_environment[ij, k]
         humid_env = humid_environment[ij, k]
+
+        # below the start level k₀: environment, zero contribution to the convective criteria
+        # (k₀ itself was written above, the ascent starts at k₀ - 1)
+        if k >= k₀
+            if k > k₀
+                temp_ref_profile[ij, k] = temp_env
+                humid_ref_profile[ij, k] = humid_env
+            end
+            continue
+        end
 
         if buoyant                          # calculate moist adiabat while buoyant till top
             # defined on all paths: the compiler can't prove that the `else` below is only reached
@@ -270,7 +312,7 @@ column then need no branch to skip those levels, they contribute zero on their o
                     # entrainment: mix the rising parcel with environmental air, diluting its
                     # buoyancy and moisture; sat_humid is recomputed at the mixed temperature so
                     # the reference humidity below stays consistent with the (now mixed) T_ref
-                    ε = entrainment(σ[k])
+                    ε = entrainment(σ[k], σ[k + 1] - σ[k])    # fraction mixed over Δσ from k+1 to k
                     temp_parcel = (1 - ε) * temp_parcel + ε * temp_env
                     humid_parcel = (1 - ε) * humid_parcel + ε * humid_env
                     sat_humid = saturation_humidity(temp_parcel, σ[k] * pres, atmosphere)
@@ -433,7 +475,7 @@ exactly: downstream loops over the full column then need no branch to skip those
 
             if entraining(entrainment)      # compiled away entirely for NoEntrainment
                 # entrainment: mix the rising parcel with environmental air, diluting its buoyancy
-                ε = entrainment(σ[k])
+                ε = entrainment(σ[k], σ[k + 1] - σ[k])    # fraction mixed over Δσ from k+1 to k
                 temp_parcel = (1 - ε) * temp_parcel + ε * temp_env
             end
 

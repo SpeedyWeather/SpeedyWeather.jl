@@ -419,16 +419,20 @@ end
     j = whichring[ij]
     NF = eltype(cos_zenith)
 
+    # π in the number format: comparing a traced δ (Reactant) with the irrational π would
+    # convert π via BigFloat inside the kernel, which doesn't compile for the device
+    pi_NF = convert(NF, π)
+
     ϕ = lat[j]
     h₀ = NF(
         ifelse(
-            2 * (abs(δ) + abs(ϕ)) < π,     # polar day/night?
+            2 * (abs(δ) + abs(ϕ)) < pi_NF,     # polar day/night?
             acos(clamp(-tan(ϕ) * tan(δ), -one(NF), one(NF))),  # length of day
-            ifelse(ϕ * δ > 0, π, 0)
+            ifelse(ϕ * δ > 0, pi_NF, zero(NF))
         )
     )               # polar day if signs are equal, otherwise polar night
 
     sinϕ, cosϕ = sinlat[j], coslat[j]
     cos_zenith_j = h₀ * sinδ * sinϕ + cosδ * cosϕ * sin(h₀)
-    cos_zenith[ij] = cos_zenith_j / π
+    cos_zenith[ij] = cos_zenith_j / pi_NF
 end

@@ -662,6 +662,26 @@ end
     @test field_copy == field && field_copy.data !== field.data
 end
 
+@testset "Field mightalias" begin
+    field = rand(FullGaussianField, 4, 3, 2)
+    step1 = RingGrids.field_view(field, :, :, 1)
+    step2 = RingGrids.field_view(field, :, :, 2)
+
+    @test Base.mightalias(field, field)
+    @test Base.mightalias(step1, field)
+    @test Base.mightalias(step1, RingGrids.field_view(field, :, :, 1))
+    @test !Base.mightalias(step1, step2)            # views of disjoint indices of the same parent
+    @test !Base.mightalias(field, rand(FullGaussianField, 4, 3, 2))
+
+    # broadcasting between the two steps therefore doesn't make a defensive copy
+    copy_step!(a, b, move) = (a .= ifelse.(move, b, a); nothing)
+    allocations(a, b, move) = (copy_step!(a, b, move); @allocated copy_step!(a, b, move))
+    copy_step!(step1, step2, true)
+    @test step1 == step2
+    @test allocations(step1, step2, true) == 0
+    @test allocations(step1, step2, false) == 0
+end
+
 @testset "nonparametric types" begin
     @test RingGrids.nonparametric_type(Array) == Array
     @test RingGrids.nonparametric_type(Array{Float32}) == Array

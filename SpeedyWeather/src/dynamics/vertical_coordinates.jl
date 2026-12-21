@@ -129,6 +129,11 @@ Sigma coordinate (fraction of surface pressure) at full level `k` for sigma `coo
 @propagate_inbounds sigma(k::Integer, coordinate::SigmaCoordinates) = coordinate.σ_full[k]
 
 """$(TYPEDSIGNATURES)
+Sigma coordinate at half level `k` (the top interface of layer `k`, `k = nlayers + 1` is the surface)
+for sigma `coordinate`."""
+@propagate_inbounds sigma_half(k::Integer, coordinate::SigmaCoordinates) = coordinate.σ_half[k]
+
+"""$(TYPEDSIGNATURES)
 Sigma coordinates at all full levels as vector, `sigma(k, coordinate)` for all `k`."""
 sigma_full(coordinate::SigmaCoordinates) = coordinate.σ_full
 
@@ -292,6 +297,11 @@ Sigma coordinate (fraction of surface pressure) at full level `k` for hybrid sig
 `coordinate`. Returns `A[k] + B[k]`, which equals the nominal sigma level regardless of the
 pressure-sigma transition, and is independent of surface pressure."""
 @propagate_inbounds sigma(k::Integer, coordinate::SigmaPressureCoordinates) = coordinate.A_full[k] + coordinate.B_full[k]
+
+"""$(TYPEDSIGNATURES)
+Sigma coordinate at half level `k` (the top interface of layer `k`, `k = nlayers + 1` is the surface)
+for hybrid sigma-pressure `coordinate`, `A_half[k] + B_half[k]`, independent of surface pressure."""
+@propagate_inbounds sigma_half(k::Integer, coordinate::SigmaPressureCoordinates) = coordinate.A_half[k] + coordinate.B_half[k]
 
 """$(TYPEDSIGNATURES)
 Sigma coordinates at all full levels as vector, `sigma(k, coordinate)` for all `k`."""
