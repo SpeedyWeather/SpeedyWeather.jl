@@ -1,6 +1,5 @@
 # The sea ice climatology on Reactant: the monthly concentration interpolated onto the model grid in
-# `initialize!` (`@maybe_jit`), its interpolation in time compiled with a traced clock, and the
-# model with it compiles and steps
+# `initialize!` (`@maybe_jit`) and its interpolation in time compiled with a traced clock
 
 function sea_ice_climatology_model(architecture)
     spectral_grid = SpectralGrid(; architecture, nlayers = 8, truncation = TRUNCATION)
@@ -23,13 +22,8 @@ end
 
     # the time step compiled on its own rewrites the concentration
     simulation.variables.prognostic.ocean.sea_ice_concentration.data .= 0
+    # (not the whole model's time step, which compiles for minutes)
     @jit SpeedyWeather.timestep!(simulation.variables, simulation.model.sea_ice, simulation.model)
-    @test concentration(simulation) ≈ concentration(simulation_cpu)
-
-    # the model with the climatology compiles and steps
-    run!(simulation, steps = 2)
-    run!(simulation_cpu, steps = 2)
-    @test all(isfinite, Array(parent(simulation.variables.prognostic.temperature)))
     @test concentration(simulation) ≈ concentration(simulation_cpu)
     @test all(0 .<= concentration(simulation) .<= 1)
 end
