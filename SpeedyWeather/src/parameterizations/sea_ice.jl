@@ -249,8 +249,8 @@ function sea_ice_surface_temperature!(vars::Variables, sea_ice::ThermodynamicSea
     air_temperature = haskey(parameterizations, :surface_air_temperature) ? parameterizations.surface_air_temperature : nothing
     # the exchange with the air over the ice as the ocean heat and humidity fluxes used it in this time step,
     # recomputed from their drag, density and wind (zero without such a flux)
-    heat_flux = ocean_surface_flux(model, :surface_heat_flux)
-    humidity_flux = ocean_surface_flux(model, :surface_humidity_flux)
+    heat_flux = hasproperty(model, :surface_heat_flux) ? ocean_surface_flux(model.surface_heat_flux) : nothing
+    humidity_flux = hasproperty(model, :surface_humidity_flux) ? ocean_surface_flux(model.surface_humidity_flux) : nothing
     # the lowermost layer's humidity that the ocean humidity flux used in this time step (the same step, chosen by
     # that flux as in surface_humidity_flux!), zero without humidity
     air_humidity = haskey(vars.grid, :humidity) && !isnothing(humidity_flux) ?
@@ -319,12 +319,9 @@ end
     end
 end
 
-# the ocean part of the surface flux `name` of model (e.g. `SurfaceOceanHeatFlux`), nothing without one
-function ocean_surface_flux(model, name::Symbol)
-    hasproperty(model, name) || return nothing
-    flux = getproperty(model, name)
-    return hasproperty(flux, :ocean) ? flux.ocean : nothing
-end
+# the ocean part of a surface flux (e.g. `SurfaceOceanHeatFlux` of `SurfaceHeatFlux`), nothing without one;
+# the caller picks the flux with a literal property name so that its type is inferred (no runtime dispatch)
+ocean_surface_flux(flux) = hasproperty(flux, :ocean) ? flux.ocean : nothing
 
 """$(TYPEDSIGNATURES)
 Damped exchange [kg/m²/s] with the air over the sea ice part of grid point `ij`, `ρ C V₀` times the damping of the
