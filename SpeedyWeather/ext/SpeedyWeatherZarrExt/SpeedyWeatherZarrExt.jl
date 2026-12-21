@@ -2,7 +2,9 @@ module SpeedyWeatherZarrExt
 
 using SpeedyWeather
 using Zarr
-using SpeedyWeather: TYPEDSIGNATURES
+using SpeedyWeather: TYPEDSIGNATURES, ERA5InitialCondition, PrimitiveWet, pressure_to_sigma, check_era5_initial_condition
+using SpeedyWeather.RingGrids: FullClenshawField, FullClenshawGrid
+using SpeedyWeather.SpeedyTransforms: SpectralTransform, transform
 
 import SpeedyWeather: ZarrOutput, HEALPixOutput, AbstractZarrOutput,
     AbstractOutput, AbstractOutputVariable,
@@ -29,5 +31,11 @@ import SpeedyWeather.Dates: Dates, DateTime, Period, Second, Millisecond
 include("shared.jl")            # utilities shared by all Zarr-backed writers
 include("zarr_output.jl")       # ZarrOutput: rectangular lon/lat layout
 include("healpix_output.jl")    # HEALPixOutput: flat HEALPix (RING) layout
+
+include("era5_cache.jl")                # ERA5InitialCondition: local Zarr cache of the ARCO-ERA5 store
+include("era5_surface_pressure.jl")     # surface pressure consistent with the model orography
+include("era5_prepare.jl")              # pressure -> sigma layers, spectral truncation, SST and sea ice averaging
+include("era5_land.jl")                 # soil temperature, soil moisture, snow depth
+include("era5_initial_condition.jl")    # initialize!(vars, ::ERA5InitialCondition, model)
 
 end # module

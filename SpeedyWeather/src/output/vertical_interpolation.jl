@@ -158,3 +158,62 @@ pressure layer."""
     w = interpolation_weight(p, p₁, p₂, interpolation)
     return (1 - w) * in_field[ij, k - 1] + w * in_field[ij, k]
 end
+
+# INTERPOLATION FROM PRESSURE LAYERS ONTO MODEL LAYERS
+
+"""$(TYPEDSIGNATURES)
+The inverse direction of [`interpolate_pressure_layers!`](@ref): interpolate `F` of size
+`(nlon, nlat, nlev)` on the pressure levels `lev` [Pa, ascending], e.g. ERA5, onto the sigma layers
+`σ_half` (half levels, `σ_half[1] = 0`) of every column, at the pressure `p = σ·ps_target`, linear in `ln p`.
+`ps_target` [Pa] is the surface pressure that the model's layers sit on, `ps_valid` [Pa] is the
+surface pressure of `F`: levels with `lev > ps_valid` are below the ground of `F` and never used.
+Above the top level `F` is held constant. Below the lowest above-ground level temperature
+(`temperature = true`) is extrapolated with a constant `lapse_rate` [K/m] and everything
+else held constant. `nsub` sample points per layer are averaged, uniform in σ (`weighting = :sigma`, mass
+weighted) or in ln σ (`:lnp`, top layer always `:sigma`); `nsub = 1` samples the layer centre.
+Returns the array on the sigma layers and the fraction of samples that needed extrapolation.
+Not yet a kernel, threaded over latitudes, so CPU only and for pure sigma coordinates."""
+function pressure_to_sigma(
+        F, lev, ps_valid, ps_target, σ_half;
+        nsub = 1, weighting = :sigma, temperature = false, lapse_rate = 0.0065f0, R = 287.0f0, g = 9.81f0,
+    )
+    nlon, nlat, _ = size(F)
+    nσ = length(σ_half) - 1
+    out = zeros(Float32, nlon, nlat, nσ)
+    nextrap = zeros(Int, nlat)
+    κΓ = R * lapse_rate / g
+    Threads.@threads for j in 1:nlat
+        for i in 1:nlon
+            p_s = ps_target[i, j]
+            nv = max(searchsortedlast(lev, ps_valid[i, j]), 1)  # number of levels at or above the ground of F
+            for k in 1:nσ
+                acc = 0.0f0
+                for s in 1:nsub
+                    σ = if weighting == :lnp && k > 1           # uniform in ln σ: the layer-mean the hydrostatic integral sees
+                        exp(log(σ_half[k]) + (s - 0.5f0) / nsub * (log(σ_half[k + 1]) - log(σ_half[k])))
+                    else                                        # uniform in σ (= mass weighted); also the top layer (σ_half[1] = 0)
+                        σ_half[k] + (s - 0.5f0) / nsub * (σ_half[k + 1] - σ_half[k])
+                    end
+                    pt = σ * p_s
+                    if pt <= lev[1]
+                        val = F[i, j, 1]
+                    elseif pt <= lev[nv]
+                        l = searchsortedlast(lev, pt)
+                        if l >= nv
+                            val = F[i, j, nv]
+                        else
+                            w = log(pt / lev[l]) / log(lev[l + 1] / lev[l])
+                            val = (1 - w) * F[i, j, l] + w * F[i, j, l + 1]
+                        end
+                    else
+                        val = temperature ? F[i, j, nv] * (pt / lev[nv])^κΓ : F[i, j, nv]
+                        nextrap[j] += 1
+                    end
+                    acc += val
+                end
+                out[i, j, k] = acc / nsub
+            end
+        end
+    end
+    return out, sum(nextrap) / (nlon * nlat * nσ * nsub)
+end

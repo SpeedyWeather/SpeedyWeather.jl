@@ -5,9 +5,9 @@
 #                                     (truncating the smooth X rather than ln ps avoids Gibbs ringing at orography)
 
 """Temperature at the surface pressure `ps`: lowest above-ground ERA5 level extrapolated with the standard lapse rate."""
-function surface_temperature(T, lev, ps; R = 287.0f0, g = 9.81f0)
+function surface_temperature(T, lev, ps; lapse_rate = 0.0065f0, R = 287.0f0, g = 9.81f0)
     Ts = similar(ps)
-    κΓ = R * Γ_STD / g
+    κΓ = R * lapse_rate / g
     Threads.@threads for j in axes(ps, 2)
         for i in axes(ps, 1)
             nv = max(searchsortedlast(lev, ps[i, j]), 1)
@@ -24,9 +24,9 @@ raw_pressure(on_model, ps) = on_model(log.(ps))
 `ln ps` [Pa] on the model grid consistent with the MODEL's orography: reduce ERA5's `ps` with ERA5's orography `zs` (geopotential),
 truncate to the model resolution (`on_model`), and rebuild with `model.orography`. `Ts` is the surface temperature, the lowest
 above-ground ERA5 level extrapolated with the standard lapse rate (floored at 200 K after truncation)."""
-function orography_consistent_pressure(model, on_model, T, lev, ps, zs; R, g)
-    Ts = surface_temperature(T, lev, ps; R, g)
-    X = log.(ps) .+ g .* (zs ./ g) ./ (R .* Ts)                 # smooth: orography signal removed before truncating
-    X63, Ts63 = on_model(X), max.(on_model(Ts), 200.0f0)
-    return X63 .- g .* model.orography.orography ./ (R .* Ts63)
+function orography_consistent_pressure(model, on_model, T, lev, ps, zs; lapse_rate, R, g)
+    Ts = surface_temperature(T, lev, ps; lapse_rate, R, g)
+    X = log.(ps) .+ zs ./ (R .* Ts)                           # zs is the surface geopotential g·h_ERA5 [m²/s²]
+    X_model, Ts_model = on_model(X), max.(on_model(Ts), 200.0f0)
+    return X_model .- g .* model.orography.orography ./ (R .* Ts_model)
 end
