@@ -50,9 +50,12 @@ timestep!(vars::Variables, ::PrescribedSeaIce, model) = nothing
 
 export ThermodynamicSeaIce
 
-"""Thermodynamic sea ice model using sea ice concentration as
-prognostic variable, also modifies sea surface temperature as
-cooling below freezing grows sea ice. Fields are $(TYPEDFIELDS)"""
+"""Thermodynamic sea ice model using sea ice concentration as prognostic variable. Cooling of the
+ocean below freezing grows sea ice, warming above freezing melts it. With an interactive ocean
+(e.g. `SlabOcean`) the ocean pays and receives the latent heat, so that `SST - ℵ/freeze_rate`
+changes only by the surface fluxes: all ice has the thickness `h = C/(ρᵢ L_f freeze_rate)`
+(with `C` the heat capacity of the mixed layer, 1.37 m for a 50 m mixed layer), and
+`C SST - ρᵢ L_f h ℵ` is conserved. Fields are $(TYPEDFIELDS)"""
 @parameterized @kwdef struct ThermodynamicSeaIce{NF} <: AbstractDynamicSeaIce
     "[OPTION] Freezing temperature of sea water [K]"
     @param freezing_temperature::NF = 273.15 - 1.8 (bounds = Positive,)
@@ -60,8 +63,8 @@ cooling below freezing grows sea ice. Fields are $(TYPEDFIELDS)"""
     "[OPTION] Melting rate of sea ice [m²/m²/s/K]"
     @param melt_rate::NF = 1.0e-7 (bounds = Nonnegative,)
 
-    "[OPTION] Freezing rate of sea ice [m²/m²/K]"
-    @param freeze_rate::NF = 0.5 (bounds = Nonnegative,)
+    "[OPTION] Freezing rate of sea ice [m²/m²/K], also sets the latent heat of the ice: melting a concentration of 1 costs 1/freeze_rate [K] of sea surface temperature"
+    @param freeze_rate::NF = 0.5 (bounds = Positive,)
 end
 
 ThermodynamicSeaIce(SG::SpectralGrid; kwargs...) = ThermodynamicSeaIce{SG.NF}(; kwargs...)
@@ -76,65 +79,82 @@ function timestep!(vars::Variables, sea_ice_model::ThermodynamicSeaIce, model::P
     # escape immediately if there is no sea surface temperature
     haskey(vars.prognostic.ocean, :sea_surface_temperature) || return nothing
 
-    # if ocean does not have an SST tendency use scratch array to write into the void
-    dsst = haskey(vars.tendencies.ocean, :sea_surface_temperature) ?
-        get_tendency_step(vars.tendencies.ocean.sea_surface_temperature, time_stepper(model.time_stepping, :ocean), model.ocean) :
+    # an interactive ocean (with an SST tendency) pays the latent heat of the melting ice,
+    # a prescribed ocean does not: use scratch array to write into the void
+    interactive = haskey(vars.tendencies.ocean, :sea_surface_temperature)
+    ts = time_stepper(model.time_stepping, :ocean)
+    dsst = interactive ? get_tendency_step(vars.tendencies.ocean.sea_surface_temperature, ts, model.ocean) :
         vars.scratch.grid.a_2D
 
     # sea ice concentration written as \aleph yay!
-    dℵ = get_tendency_step(vars.tendencies.ocean.sea_ice_concentration, time_stepper(model.time_stepping, :ocean), sea_ice_model)
-    sst = get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature, time_stepper(model.time_stepping, :ocean), model.ocean)
-    
-    @boundscheck size(dsst) == size(dℵ) == size(sst) || throw(BoundsError())
+    dℵ = get_tendency_step(vars.tendencies.ocean.sea_ice_concentration, ts, sea_ice_model)
+    ℵ = get_prognostic_step(vars.prognostic.ocean.sea_ice_concentration, ts, sea_ice_model)
+    sst = get_prognostic_step(vars.prognostic.ocean.sea_surface_temperature, ts, model.ocean)
 
-    Δt = time_step(model.time_stepping, :ocean, vars.prognostic.clock)
+    @boundscheck size(dsst) == size(dℵ) == size(ℵ) == size(sst) || throw(BoundsError())
     (; land_fraction) = model.land_sea_mask
 
     m = sea_ice_model.melt_rate             # melt rate [m²/m²/s/K]
     f = sea_ice_model.freeze_rate           # freeze rate [m²/m²/K]
     T_freeze = sea_ice_model.freezing_temperature
-    parameters = (; m, f, T_freeze, Δt)
+    parameters = (; m, f, T_freeze, interactive)
 
     launch!(
         architecture(dℵ), LinearWorkOrder, size(dℵ), sea_ice_kernel!,
-        dℵ, dsst, sst, land_fraction, parameters
+        dℵ, dsst, ℵ, sst, land_fraction, parameters
     )
     return nothing
 end
 
-@kernel inbounds = true function sea_ice_kernel!(dℵ, dsst, sst, land_fraction, parameters)
+@kernel inbounds = true function sea_ice_kernel!(dℵ, dsst, ℵ, sst, land_fraction, parameters)
     ij = @index(Global, Linear)     # every grid point ij
 
     if land_fraction[ij] < 1        # at least partially ocean
-        (; m, f, T_freeze, Δt) = parameters
+        (; m, f, T_freeze, interactive) = parameters
 
-        # melt as a relaxation term wrt to freezing, freezing below is an adjustment in filter!
-        dT = sst[ij] - T_freeze                     # difference to freezing temperature
-        dℵ[ij] = -m * max(dT, 0)                    # sea ice tendency, melt if above freezing
+        # melt existing ice as a relaxation term wrt to freezing, freezing below is an adjustment in filter!
+        dT = sst[ij] - T_freeze                         # difference to freezing temperature
+        melt = ifelse(ℵ[ij] > 0, m * max(dT, 0), zero(dT))
+        dℵ[ij] = -melt                                  # sea ice tendency, melt if above freezing
+
+        # the ocean pays the latent heat: melting a concentration of 1 costs 1/f Kelvin of SST
+        if interactive
+            dsst[ij] -= melt / f
+        end
     end
 end
 
-# applied after the time stepping for any kind of "hacky" correction
+# applied after the time stepping for adjustments that don't fit into a tendency
 function Base.filter!(vars::Variables, sea_ice_model::ThermodynamicSeaIce, model::PrimitiveEquation)
     ℵ = vars.prognostic.ocean.sea_ice_concentration
+    NF = eltype(ℵ)
 
     # freezing is an adjustment after the time step (not a tendency) so that it is independent
-    # of the ocean time stepper: freeze sea ice below freezing and restore SST to freezing
+    # of the ocean time stepper
     if haskey(vars.prognostic.ocean, :sea_surface_temperature)
         sst = vars.prognostic.ocean.sea_surface_temperature
         (; freeze_rate, freezing_temperature) = sea_ice_model
         ocean = model.land_sea_mask.land_fraction.data .< 1     # at least partially ocean
 
-        ℵ.data .+= ocean .* freeze_rate .* max.(freezing_temperature .- sst.data, zero(freezing_temperature))
-
-        # only change SST if not prescribed (i.e. the ocean has an SST tendency)
         if haskey(vars.tendencies.ocean, :sea_surface_temperature)
-            sst.data .= ifelse.(ocean, max.(sst.data, freezing_temperature), sst.data)
+            # interactive ocean: conserve SST - ℵ/freeze_rate (the ocean heat minus the latent heat of the ice)
+            # 1. melt beyond the ice present (ℵ < 0) gives its latent heat back to the ocean
+            sst.data .+= ocean .* max.(-ℵ.data, zero(NF)) ./ freeze_rate
+            ℵ.data .= max.(ℵ.data, zero(NF))
+
+            # 2. freeze the heat deficit below freezing into open water only, at most up to full cover;
+            # the rest of the deficit stays in the ocean, it would thicken the ice
+            Δℵ = ocean .* min.(freeze_rate .* max.(freezing_temperature .- sst.data, zero(NF)), one(NF) .- ℵ.data)
+            ℵ.data .+= Δℵ
+            sst.data .+= Δℵ ./ freeze_rate
+        else
+            # prescribed ocean: the sea surface temperature below freezing sets a minimum concentration
+            # (independent of the time step as it does not accumulate), the SST is not changed
+            ℵ.data .= max.(ℵ.data, ocean .* min.(freeze_rate .* max.(freezing_temperature .- sst.data, zero(NF)), one(NF)))
         end
     end
 
     # clamp sea ice concentration in [0, 1], bounds of the same type as Reactant warns for mixed types
-    NF = eltype(ℵ)
     ℵ .= max.(min.(ℵ, one(NF)), zero(NF))
     return nothing
 end

@@ -58,40 +58,46 @@ a = a_o + c_{i-1}*(a_i - a_o)
 ```
 with ``a_o = 0.06`` the albedo of ocean, and ``a_i = 0.6`` the albedo of ice.
 
-Now determine a tendency in sea ice concentration ``\Delta c`` from the melting and freezing, both proportional to the
-difference of the sea surface temperature to freezing temperature with freeze rate ``f`` in ``[\text{m}^2/\text{m}^2/K]``
-and melt rate ``m`` in ``[\text{m}^2/\text{m}^2/s/K]``. The freeze rate misses a ``1/s`` in the units as it is applied with
-``1/\Delta t`` below because ``\min(SST_i^* - T_f, 0)`` estimates ``\Delta t rF`` from above not purely the
-(insulated) flux ``rF``
+Melting and freezing are both proportional to the difference of the sea surface temperature to the freezing
+temperature ``T_f``, with the melt rate ``m`` in ``[\text{m}^2/\text{m}^2/s/K]`` and the freeze rate ``f`` in
+``[\text{m}^2/\text{m}^2/K]``. Existing ice melts as a tendency
 
 ```math
-\begin{aligned}
-\Delta c &= -m \max(SST_i^* - T_f, 0) - \frac{f}{\Delta t} \min(SST_i^* - T_f, 0) \\
-c_i^* &= c_{i-1} + \Delta t \Delta c
-\end{aligned}
+\frac{\partial c}{\partial t} = -m \max(SST - T_f, 0) \quad \text{for } c > 0
 ```
 
-These corrections are not applied directly in place. The sea ice concentration bound is enforced
-exactly, after the full time step, via `filter!` (see [Filtering](@ref) below). The sea surface
-temperature correction, however, is only added as a tendency (alongside the other SST tendencies,
-e.g. from radiative and turbulent fluxes) for the time stepper to integrate; there is no
-equivalent post-hoc clamp for sea surface temperature. So while ``c_i`` is always exactly within
-``[0, 1]``, ``SST_i \geq T_f`` is only approximately enforced (exactly so for an isolated
-Euler-forward step, but not guaranteed once other sea surface temperature tendencies act within
-the same time step too):
+and freezing is an adjustment after the time step (see [Filtering](@ref) below): the deficit below freezing
+becomes ice in the open water,
 
 ```math
-\begin{aligned}
-SST_i &\approx \max(SST_i^*, T_f) \\
-c_i &= \max( \min( c_i^*, 1) , 0)
-\end{aligned}
+\Delta c = \min\left( f \max(T_f - SST^*, 0), 1 - c^* \right)
 ```
+
+with ``SST^*, c^*`` the values after the time step. Over a prescribed ocean the sea surface temperature is not
+changed and only sets a minimum concentration ``c \geq \min(f \max(T_f - SST, 0), 1)``.
+
+### Energy conservation
+
+With an interactive ocean (e.g. `SlabOcean`) the ocean pays and receives the latent heat of the ice.
+Freezing ``\Delta c`` warms the sea surface temperature by ``\Delta c / f``, melting cools it by
+the same amount, as a tendency ``-m \max(SST - T_f, 0)/f`` next to the surface fluxes. All ice therefore has the
+thickness ``h = C/(\rho_i L_f f)``, with ``C`` the heat capacity of the mixed layer, ``\rho_i`` the density of ice and
+``L_f`` its latent heat of fusion (``h \approx 1.37`` m for the default 50 m mixed layer and ``f = 0.5``/K),
+and the ocean heat content minus the latent heat stored in the ice
+
+```math
+C \, SST - \rho_i L_f h c = C \left( SST - \frac{c}{f} \right)
+```
+
+changes only by the surface fluxes. Melt beyond the ice present gives its heat back to the ocean. Under full
+cover, a deficit that cannot freeze into open water stays in the ocean, so that the sea surface temperature can
+fall below freezing: energetically this is ice thicker than ``h``, and it is paid back in spring before the ice
+melts.
 
 ### Filtering
 
-Sea ice concentration cannot always be kept in ``[0, 1]`` through a tendency alone (e.g. when
-combined with other tendencies that push it outside those bounds), so `ThermodynamicSeaIce`
-clamps it after the time step instead. SpeedyWeather calls `filter!(vars, model.sea_ice, model)`
+Freezing and keeping the sea ice concentration in ``[0, 1]`` don't fit into a tendency, so
+`ThermodynamicSeaIce` applies them after the time step. SpeedyWeather calls `filter!(vars, model.sea_ice, model)`
 (and similarly for `model.ocean`, `model.land`) once every time step, after all prognostic
 variables have been updated, so that components can apply such corrections that don't fit
 naturally into a tendency. (See also [Ocean models](@ref) and
