@@ -20,6 +20,13 @@ suggested option 1 is used (see below).
 - Cherry-picked the `get_step` change of #1406 (dc7ab0143). Without it, a sea ice without a step dimension
   (`PrescribedSeaIce`, the new climatology) does not compile on Metal in the surface roughness.
 
+> We don't want to test exact values. Just test that North summer < North winter; North summer < south summer;
+> South summer > South winter; ...
+
+- The ice areas are no longer compared with the file's table. Instead the tests check the seasonal cycle: in March
+  (north winter, south summer) vs September (north summer, south winter), summer < winter within each hemisphere,
+  and in the same month the summer hemisphere has less ice than the winter hemisphere.
+
 ## Problem description
 
 The only sea ice that gives realistic concentrations is `ThermodynamicSeaIce`, which is prognostic and depends on the
@@ -62,8 +69,8 @@ and the SST under ice can drop below freezing. This caveat is documented in the 
 
 - `test/parameterizations/ocean_sea_ice.jl`: the new type in the ocean × sea ice loop; a testset for the
   initialization (in [0, 1], 0 over land, finite, equal to the monthly field at weight 0 and between the two months
-  otherwise, Float32 and Float64); short runs with `SlabOcean` and `SeasonalOceanClimatology`; NH/SH ice areas
-  against the file's (loose tolerance).
+  otherwise, Float32 and Float64); short runs with `SlabOcean` and `SeasonalOceanClimatology`; the seasonal cycle
+  of the NH/SH ice areas (relations between March and September, no values).
 - `test/dynamics/get_step.jl` from #1406.
 - `test/GPU/sea_ice.jl`: after initialization and after one time step the concentration matches the CPU's.
 - `test/reactant/test_sea_ice.jl`: the climatology on Reactant (initialization and compiled time steps) against
