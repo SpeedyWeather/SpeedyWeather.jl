@@ -1,6 +1,6 @@
 # Prescribed sea-ice concentration from a monthly climatology: `SeasonalSeaIceClimatology`
 
-> Status: **in progress**. Implemented with the concentration prescribed only (option 1), tests and docs added.
+> Status: **completed**. Implemented with the concentration prescribed only (option 1) in PR #1495, tests pass on the CPU, Metal and Reactant (CPU backend).
 
 Date of initial draft: 2026-12-21
 
@@ -26,6 +26,8 @@ suggested option 1 is used (see below).
 - The ice areas are no longer compared with the file's table. Instead the tests check the seasonal cycle: in March
   (north winter, south summer) vs September (north summer, south winter), summer < winter within each hemisphere,
   and in the same month the summer hemisphere has less ice than the winter hemisphere.
+- The Reactant test compiles only the sea ice time step. Compiling `run!` of the whole PrimitiveDry model with the
+  climatology passed locally but took 5.4 min, too long for the unit group.
 
 ## Problem description
 
@@ -73,8 +75,17 @@ and the SST under ice can drop below freezing. This caveat is documented in the 
   of the NH/SH ice areas (relations between March and September, no values).
 - `test/dynamics/get_step.jl` from #1406.
 - `test/GPU/sea_ice.jl`: after initialization and after one time step the concentration matches the CPU's.
-- `test/reactant/test_sea_ice.jl`: the climatology on Reactant (initialization and compiled time steps) against
-  the CPU.
+- `test/reactant/test_sea_ice.jl`: on Reactant, the monthly fields interpolated in `initialize!` and the time
+  interpolation compiled with a traced clock (`@jit timestep!`) both match the CPU's.
+
+Results on 2026-12-21 (Apple M3):
+
+- `get_step.jl` 3/3; `ocean_sea_ice.jl` passes with `--check-bounds=yes`. The ocean × sea ice loop is 150/150 in
+  10.4 min (5 more combinations than before). The climatology testset is 34/34 in 3.3 min.
+- The GPU test on Metal is 5/5, without `--check-bounds` because the disk is nearly full.
+- The Reactant test is 4/4 in 2.4 min with Julia 1.11 on Reactant's CPU backend. The full model, compiled with
+  `run!(simulation, steps = 2)`, matched the CPU and stayed finite (6/6), but is not part of the test.
+- On the T32 model grid, the ice areas per hemisphere are within 5 % of those of the file's grid for every month.
 
 ## Documentation changes
 
