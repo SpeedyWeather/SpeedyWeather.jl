@@ -167,6 +167,48 @@ model = PrimitiveWetModel(spectral_grid; sea_ice, albedo)
 nothing # hide
 ```
 
+Note that the insulating factor (``r`` above) of sea ice on air-sea fluxes is controlled
+in `SlabOcean` which takes as keyword argument `sea_ice_insulation = (x) -> x` a function
+of one argument (the sea ice concentration) yielding the reduction of air-sea fluxes,
+see [Slab ocean](@ref). So you likely want to map 0 to 0 with that function to have
+no insulation (i.e. no impact) in the case of no ice.
+
+## Sea ice climatology
+
+The `SeasonalSeaIceClimatology` is the sea ice counterpart of the
+[Seasonal ocean climatology](@ref): it reads monthly sea ice concentration
+fields from file, interpolates them in time on every time step and writes them to
+`variables.prognostic.ocean.sea_ice_concentration`. Created like
+
+```@example sea_ice
+sea_ice = SeasonalSeaIceClimatology(spectral_grid)
+```
+
+and passed on to the model constructor like
+
+```@example sea_ice
+model = PrimitiveWetModel(spectral_grid; sea_ice)
+nothing # hide
+```
+
+By default the climatology is the file `sea_ice.nc` from
+[SpeedyWeatherAssets](https://github.com/SpeedyWeather/SpeedyWeatherAssets),
+a monthly sea ice concentration on a 96x48 full Gaussian grid with the same months and land mask
+as the sea surface temperature climatology. Use the options `file`, `path`, `from_assets` and `version` to load
+another file, see `?SeasonalSeaIceClimatology`. The sea ice concentration is interpolated onto the model grid
+in `initialize!` and is zero over land and at ocean points without data nearby. As for the ocean
+climatology, the time of the year comes from the clock in `variables.prognostic.clock`, so
+`initialize!(model, time=DateTime(2000, 3, 1))` starts with the climatology of March.
+
+Only the concentration is prescribed: freezing and melting do not exchange heat with the ocean,
+and the sea surface temperature under the ice is not constrained. With a prescribed sea surface
+temperature, e.g. `ocean = SeasonalOceanClimatology(spectral_grid)`, this makes no difference.
+With a [Slab ocean](@ref), which is the default, the ice cover follows the climatology regardless of
+the sea surface temperature. The seasonal latent heat of freezing and melting is not exchanged
+with the ocean (over a year this balances, as the climatology is periodic), and the sea surface
+temperature under the ice can drop below freezing. The sea ice still insulates the ocean from the
+surface heat and humidity fluxes, and it changes the albedo with `OceanSeaIceAlbedo` as described above.
+
 ## Output
 
 And output is added like

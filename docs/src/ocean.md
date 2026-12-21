@@ -85,6 +85,8 @@ nothing # hide
 The time of the year is determined by the clock in `variables.prognostic.clock`
 such that `initialize!(model, time=DateTime(2000, 1, 1))` would interpolate
 the seasonal climatology onto the first of January.
+For a monthly sea ice concentration from a climatology in the same way, see
+[Sea ice climatology](@ref).
 
 ## Slab ocean
 

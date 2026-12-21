@@ -19,6 +19,7 @@ using Dates
         @testset for SeaIceModel in (
                 ThermodynamicSeaIce,
                 PrescribedSeaIce,
+                SeasonalSeaIceClimatology,
                 Nothing,
             )
 
@@ -54,6 +55,62 @@ using Dates
                 @test all(0 .<= sic .<= 1)
             end
         end
+    end
+end
+
+@testset "Seasonal sea ice climatology" begin
+    @testset for NF in (Float32, Float64)
+        spectral_grid = SpectralGrid(; NF, truncation = 32, nlayers = 8)
+        sea_ice = SeasonalSeaIceClimatology(spectral_grid)
+        model = PrimitiveWetModel(spectral_grid; sea_ice)     # with the default SlabOcean
+        model.feedback.verbose = false
+        simulation = initialize!(model, time = DateTime(2000, 3, 1))
+        (; variables) = simulation
+        sic = variables.prognostic.ocean.sea_ice_concentration.data
+        monthly = sea_ice.monthly_concentration.data
+        land = model.land_sea_mask.land_fraction.data .== 1
+
+        @test eltype(sic) == NF
+        @test all(isfinite, monthly)
+        @test all(0 .<= monthly .<= 1)
+        @test all(iszero, monthly[land, :])
+
+        # on the first of a month (interpolation weight 0) that month's climatology
+        @test sic == monthly[:, 3]
+
+        # seasonal cycle of the sea ice area per hemisphere, March (north winter, south summer)
+        # vs September (north summer, south winter)
+        grid = spectral_grid.grid
+        solid_angles = RingGrids.get_solid_angles(grid)
+        cell_solid_angle = zeros(RingGrids.get_npoints(grid))
+        for (j, ring) in enumerate(RingGrids.eachring(grid))
+            cell_solid_angle[ring] .= solid_angles[j]
+        end
+        _, latds = RingGrids.get_londlatds(grid)
+        north, south = latds .> 0, latds .< 0
+        area(month, hemisphere) = sum(monthly[hemisphere, month] .* cell_solid_angle[hemisphere])
+        march, september = 3, 9
+        @test area(september, north) < area(march, north)       # north summer < north winter
+        @test area(march, south) < area(september, south)       # south summer < south winter
+        @test area(september, north) < area(september, south)   # north summer < south winter
+        @test area(march, south) < area(march, north)           # south summer < north winter
+
+        # a short run stays finite and the concentration in [0, 1]
+        run!(simulation, period = Day(1))
+        @test simulation.model.feedback.nans_detected == false
+        @test all(0 .<= sic .<= 1)
+
+        # mid-month between the two months' climatologies
+        time = DateTime(2000, 3, 16)
+        variables.prognostic.clock.time = time
+        SpeedyWeather.timestep!(variables, sea_ice, model)
+        this_month, next_month, weight = SpeedyWeather.monthly_interpolation(time, NF)
+        @test (this_month, next_month) == (3, 4)
+        @test 0 < weight < 1
+        @test sic ≈ (1 - weight) .* monthly[:, 3] .+ weight .* monthly[:, 4]
+        @test all(min.(monthly[:, 3], monthly[:, 4]) .- eps(NF) .<= sic .<= max.(monthly[:, 3], monthly[:, 4]) .+ eps(NF))
+        @test all(0 .<= sic .<= 1)
+        @test all(iszero, sic[land])
     end
 end
 

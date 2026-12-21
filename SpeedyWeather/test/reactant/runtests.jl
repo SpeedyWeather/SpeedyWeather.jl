@@ -82,6 +82,7 @@ if "unit" in GROUPS
     include("test_drag.jl")
     include("test_thermodynamics.jl")
     include("test_initial_conditions.jl")
+    include("test_sea_ice.jl")
     include("differentation.jl")
 end
 
