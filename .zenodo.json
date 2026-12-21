@@ -1,0 +1,131 @@
+{
+  "title": "SpeedyWeather.jl",
+  "upload_type": "software",
+  "license": "eupl-1.2",
+  "creators": [
+    {
+      "name": "Milan Klöwer"
+    },
+    {
+      "name": "Maximilian Gelbrecht"
+    },
+    {
+      "name": "Navid C. Constantinou"
+    },
+    {
+      "name": "Tom Kimpson"
+    },
+    {
+      "name": "Brian Groenke"
+    },
+    {
+      "name": "Milan's L3-37"
+    },
+    {
+      "name": "David Meyer"
+    },
+    {
+      "name": "Gregor Decristoforo"
+    },
+    {
+      "name": "Simone Silvestri"
+    },
+    {
+      "name": "Pietro Monticone"
+    },
+    {
+      "name": "Greg Munday"
+    },
+    {
+      "name": "Niklas Viebig"
+    },
+    {
+      "name": "Daisuke Hotta"
+    },
+    {
+      "name": "Pier Luigi Vidale"
+    },
+    {
+      "name": "Alistair White"
+    },
+    {
+      "name": "Lazaro Alonso"
+    },
+    {
+      "name": "karinakowalczyk"
+    },
+    {
+      "name": "Yu-Kun Qian"
+    },
+    {
+      "name": "Valentin Churavy"
+    },
+    {
+      "name": "Zhou Shiyang"
+    },
+    {
+      "name": "SieglStefan"
+    },
+    {
+      "name": "Jack Leland"
+    },
+    {
+      "name": "Joe BZ's Claude"
+    },
+    {
+      "name": "Tim Besard"
+    },
+    {
+      "name": "Antonio"
+    },
+    {
+      "name": "Anshul Singhvi"
+    },
+    {
+      "name": "ExpandingMan"
+    },
+    {
+      "name": "Mosè Giordano"
+    },
+    {
+      "name": "Hannah-Jane Wood"
+    },
+    {
+      "name": "Henrik Auestad"
+    },
+    {
+      "name": "James Quinlan"
+    },
+    {
+      "name": "Joe Boomgard-Zagrodnik"
+    },
+    {
+      "name": "Julia Mikhailova"
+    },
+    {
+      "name": "Jackson Veigel"
+    },
+    {
+      "name": "Marcelo Villa"
+    },
+    {
+      "name": "minqi6"
+    },
+    {
+      "name": "Nathanael Wong"
+    },
+    {
+      "name": "rivwgk"
+    },
+    {
+      "name": "rocroc2017"
+    },
+    {
+      "name": "Shpherd_from_China"
+    },
+    {
+      "name": "Tim Reichelt"
+    }
+  ],
+  "description": "An atmospheric model for research: friendly, interactive, extensible, and built for speed"
+}

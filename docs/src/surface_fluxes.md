@@ -204,9 +204,20 @@ A quick overview of the units
 
 | Quantity | Variable | Unit | Flux unit |
 | -------- | -------- | ---- | --------- |
-| Momentum | Velocity ``u, v`` | ``m/s``  | ``Pa = kg/m/s^2`` |
-| Heat | Temperature ``T`` | ``m/s`` | ``W/m^2 = kg/s^3`` |
-| Moisture | Specific humidity ``q`` | ``kg/kg`` | ``kg/m^2/s`` |
+| Momentum | Velocity ``u, v`` | ``m/s``  | ``kg/m^2/s \cdot m/s = kg/m/s^2 = Pa`` |
+| Heat | Temperature ``T`` | ``K`` | ``kg/m^2/s \cdot J/kg/K \cdot K = W/m^2 = kg/s^3`` |
+| Moisture | Specific humidity ``q`` | ``kg/kg`` | ``kg/m^2/s \cdot kg/kg = kg/m^2/s`` |
+
+All these fluxes can be understood as a mass flux of air in ``kg/m^2/s``
+(the mass of air per square metre and second that is exchanged between two layers or
+with the surface) that carries the respective quantity per unit mass of air.
+For momentum that is the velocity in ``m/s`` (momentum per mass), so the flux is in
+``kg/m/s^2 = Pa``, i.e. a stress. For moisture it is the specific humidity in ``kg/kg``
+(mass of water vapour per mass of air), so the flux is a flux of water vapour in ``kg/m^2/s``.
+Heat is slightly different: the quantity carried is not the temperature itself
+but the heat content per unit mass ``c_p T`` in ``J/kg``, with the heat capacity of air at
+constant pressure ``c_p`` (in ``J/kg/K``). The heat flux is therefore the mass flux times ``c_p``
+times a temperature (difference), which gives ``W/m^2``.
 
 The time-stepping in SpeedyWeather.jl (see [Time integration](@ref leapfrog)) eventually requires
 tendencies which are calculated from the absorbed fluxes of momentum ``u`` or ``v`` and moisture ``q`` as
