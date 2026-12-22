@@ -26,20 +26,29 @@ end
 @testset "OceanHeatDiffusion" begin
     Random.seed!(1)
 
-    @testset "Default SlabOcean has no heat transport" begin
+    @testset "Default SlabOcean has the heat transport tuned for Earth" begin
         spectral_grid = SpectralGrid(truncation = 21, nlayers = 4)
-        @test SlabOcean(spectral_grid).heat_transport isa NoOceanHeatTransport
-        model = PrimitiveWetModel(spectral_grid, ocean = SlabOcean(spectral_grid))
-        simulation = initialize!(model)
-        run!(simulation, steps = 2)
-        sst_default = copy(simulation.variables.prognostic.ocean.sea_surface_temperature)
+        function sea_surface_temperature(; kwargs...)
+            model = PrimitiveWetModel(spectral_grid; kwargs...)
+            simulation = initialize!(model)
+            run!(simulation, steps = 2)
+            return simulation.variables.prognostic.ocean.sea_surface_temperature.data, model.ocean.heat_transport
+        end
+        sst_default, diffusion = sea_surface_temperature()
+        @test diffusion isa OceanHeatDiffusion
+        @test diffusion.diffusivity_used ≈ 6.0e6 / 50
+        @test diffusion.southern_ratio * diffusion.diffusivity_depth ≈ 1.75e6
+        @test all(isfinite, sst_default)
 
-        # same with an explicit no-op, and the default run is reproducible
-        model = PrimitiveWetModel(spectral_grid, ocean = SlabOcean(spectral_grid, heat_transport = NoOceanHeatTransport()))
-        simulation = initialize!(model)
-        run!(simulation, steps = 2)
-        @test sst_default == simulation.variables.prognostic.ocean.sea_surface_temperature
-        @test !any(isnan, sst_default)
+        # reproducible, and the same as with the default ocean set explicitly
+        @test sst_default == first(sea_surface_temperature(ocean = SlabOcean(spectral_grid)))
+
+        # without heat transport: another sea surface temperature
+        ocean = SlabOcean(spectral_grid, heat_transport = NoOceanHeatTransport())
+        sst_without, heat_transport = sea_surface_temperature(; ocean)
+        @test heat_transport isa NoOceanHeatTransport
+        @test all(isfinite, sst_without)
+        @test sst_without != sst_default
     end
 
     @testset "Uninitialized stencil throws, work arrays are scratch variables" begin
@@ -100,6 +109,41 @@ end
             @test abs(sum(weights[.!land] .* T[.!land]) - heat0) < 1.0e-12 * abs(heat0)
             @test extrema(T[.!land])[2] - extrema(T[.!land])[1] < 10    # diffused
         end
+    end
+
+    @testset "Different diffusivity in the south" begin
+        uniform = heat_diffusion_simulation().model.ocean.heat_transport
+        @test uniform.southern_ratio == 1                                   # default
+        southern_ratio = 0.35
+        simulation = heat_diffusion_simulation(; southern_ratio)
+        (; model) = simulation
+        diffusion = model.ocean.heat_transport
+        @test diffusion.diffusivity_used == uniform.diffusivity_used        # the northern diffusivity
+        @test diffusion.columns == uniform.columns
+
+        # diffusivity: constant poleward of 30˚, the mean of north and south at the equator
+        diffusivity(latd) = SpeedyWeather.diffusivity_at_latitude(diffusion, latd) / diffusion.diffusivity_used
+        @test all(diffusivity.((90, 30, 0, -30, -90)) .≈ (1, 1, (1 + southern_ratio) / 2, southern_ratio, southern_ratio))
+
+        # weights: unchanged in the north, scaled in the south (away from the transition, which cells up to 3˚ further see too)
+        latds = RingGrids.get_londlatds(model.spectral_grid.grid)[2]
+        north, south, tropics = latds .> 34, latds .< -34, abs.(latds) .< 20
+        @test diffusion.weights[north, :] ≈ uniform.weights[north, :]
+        @test diffusion.weights[south, :] ≈ southern_ratio .* uniform.weights[south, :]
+        @test !(diffusion.weights[tropics, :] ≈ uniform.weights[tropics, :])
+
+        # heat conserved to round-off, also across the equator
+        T = 280 .+ 10 .* rand(length(latds))
+        dT = heat_transport_tendency(simulation, T).data
+        heat_capacity = diffusion.area .* (1 .- model.land_sea_mask.land_fraction.data)
+        @test abs(sum(heat_capacity .* dT)) < 1.0e-12 * sum(heat_capacity .* abs.(dT))
+
+        # also relative to a diffusivity in m²/s
+        @test heat_diffusion_simulation(; southern_ratio, diffusivity = 25000).model.ocean.heat_transport.weights ≈ diffusion.weights
+
+        @test_throws ArgumentError heat_diffusion_simulation(southern_ratio = -0.1)
+        @test_throws ArgumentError heat_diffusion_simulation(southern_ratio = 0.5, transition_latitude = 0)
+        @test_throws ArgumentError heat_diffusion_simulation(southern_ratio = 0.5, transition_latitude = 91)
     end
 
     @testset "Laplacian accuracy" begin

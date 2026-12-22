@@ -279,8 +279,10 @@ export SlabOcean
 Tendencies are from net surface radiation and surface latent and sensible heat fluxes.
 The effective mixed-layer heat capacity is `specific_heat_capacity * mixed_layer_depth * density`.
 Initialised from seasonal SST climatology, with land points set to `land_temperature`.
-Optionally horizontal heat transport within the mixed layer can be added with the `heat_transport`
-component, e.g. [`OceanHeatDiffusion`](@ref), by default there is none ([`NoOceanHeatTransport`](@ref)).
+Heat is transported horizontally within the mixed layer by the `heat_transport` component. The default
+`SlabOcean(spectral_grid)` uses an [`OceanHeatDiffusion`](@ref) tuned for Earth, with a higher diffusivity in the northern
+(6e6 m³/s) than in the southern hemisphere (1.75e6 m³/s). For an aquaplanet or other continents set a uniform one,
+`heat_transport = OceanHeatDiffusion(spectral_grid)`, or none, `heat_transport = NoOceanHeatTransport()`.
 Fields are $(TYPEDFIELDS)"""
 @parameterized @kwdef mutable struct SlabOcean{NF, HeatTransport <: AbstractOceanHeatTransport} <: AbstractDynamicOcean
     "[OPTION] Specific heat capacity of water [J/kg/K]"
@@ -305,9 +307,13 @@ Fields are $(TYPEDFIELDS)"""
     heat_capacity_mixed_layer::NF = specific_heat_capacity * mixed_layer_depth * density
 end
 
-# generator function
-SlabOcean(SG::SpectralGrid; heat_transport = NoOceanHeatTransport(), kwargs...) =
+# generator function, with ocean heat transport by default
+SlabOcean(SG::SpectralGrid; heat_transport = earth_heat_diffusion(SG), kwargs...) =
     SlabOcean{SG.NF, typeof(heat_transport)}(; heat_transport, kwargs...)
+
+# diffusivities [m³/s] tuned with the sea ice at T32L8: a sea ice area close to the observed with ThermodynamicSeaIce, and
+# the same climate as with the SeasonalSeaIceClimatology
+earth_heat_diffusion(SG::SpectralGrid) = OceanHeatDiffusion(SG; diffusivity_depth = 6.0e6, southern_ratio = 1.75 / 6)
 
 function variables(ocean_model::SlabOcean, model::AbstractModel)
     nsteps = get_nsteps(model.time_stepping, :ocean)
@@ -380,21 +386,28 @@ function timestep!(vars::Variables, ocean_model::SlabOcean, model::PrimitiveEqua
     S = vars.parameterizations.ocean.sensible_heat_flux
     H = vars.parameterizations.ocean.surface_humidity_flux      # [kg/m²/s]
 
+    # the part of the surface energy budget that melts sea ice at its top instead (ThermodynamicSeaIce)
+    M = haskey(vars.parameterizations.ocean, :sea_ice_top_melt) ? vars.parameterizations.ocean.sea_ice_top_melt : nothing
+
     @boundscheck size(dsst) == size(Rsd) == size(Rsu) == size(Rld) == size(Rlu) || throw(BoundsError())
     @boundscheck size(dsst) == size(S) == size(H) || throw(BoundsError())
 
     launch!(
         architecture(dsst), LinearWorkOrder, size(dsst), slab_ocean_kernel!,
-        dsst, land_fraction, Rsd, Rsu, Rld, Rlu, H, S, params
+        dsst, land_fraction, Rsd, Rsu, Rld, Rlu, H, S, M, params
     )
-    heat_transport!(dsst, vars, ocean_model.heat_transport, ocean_model, model)     # no-op by default
+    heat_transport!(dsst, vars, ocean_model.heat_transport, ocean_model, model)     # no-op for NoOceanHeatTransport
     return nothing
 end
 
-@kernel inbounds = true function slab_ocean_kernel!(dsst, land_fraction, Rsd, Rsu, Rld, Rlu, H, S, params)
+@kernel inbounds = true function slab_ocean_kernel!(dsst, land_fraction, Rsd, Rsu, Rld, Rlu, H, S, M, params)
     ij = @index(Global, Linear)         # every grid point ij
     if land_fraction[ij] < 1            # at least partially ocean
         (; C₀⁻¹, Lᵥ) = params
-        dsst[ij] = C₀⁻¹ * (Rsd[ij] - Rsu[ij] - Rlu[ij] + Rld[ij] - Lᵥ * H[ij] - S[ij])
+        dsst[ij] = C₀⁻¹ * (Rsd[ij] - Rsu[ij] - Rlu[ij] + Rld[ij] - Lᵥ * H[ij] - S[ij] - sea_ice_top_melt(M, ij))
     end
 end
+
+# heat flux [W/m²] that melts sea ice at its top, zero without a sea ice model that computes it
+@inline sea_ice_top_melt(M, ij) = M[ij]
+@inline sea_ice_top_melt(::Nothing, ij) = false     # strong zero: x - false == x bitwise

@@ -663,6 +663,8 @@ without rings at the poles (e.g. Gaussian, HEALPix, octahedral grids, not Clensh
 It returns `columns`, `weights` and the cell `area`, such that the diffusion tendency of a field `T`
 (flattened to a vector) is `dT[i] = sum_m weights[i, m] * T[columns[i, m]]`. The optional keyword `weight`
 is the fraction of every cell that takes part (e.g. an ocean fraction), `diffusivity` [m²/s] and `radius` [m] scale the stencil.
+The `diffusivity` can also be a function of latitude [˚], e.g. `diffusivity = φ -> 1000 * (1 + cosd(φ))`, which scales the
+flux through every face so that the diffusion stays conservative.
 Faces are weighted by the smaller fraction of their two cells so that nothing flows through cells with weight zero.
 
 The control volumes are "ring-boxes", not the cells of `get_vertices`: every grid point owns its longitude interval within

@@ -70,6 +70,9 @@ end
         monthly = sea_ice.monthly_concentration.data
         land = model.land_sea_mask.land_fraction.data .== 1
 
+        # inside GPU kernels only prescribed sea ice without the climatology and file options
+        @test SpeedyWeather.Adapt.adapt(Array, sea_ice) === PrescribedSeaIce()
+
         @test eltype(sic) == NF
         @test all(isfinite, monthly)
         @test all(0 .<= monthly .<= 1)

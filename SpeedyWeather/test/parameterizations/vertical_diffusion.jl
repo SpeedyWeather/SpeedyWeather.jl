@@ -590,10 +590,12 @@ end
         orography = model.orography.orography.data
         foreach(ij -> SpeedyWeather.boundary_layer_drag!(ij, variables, drag, model), 1:npoints)
 
-        # as the diffusion would compute it without the stored one
+        # as the diffusion would compute it without the stored one, over sea ice the ocean part
+        # is the concentration-weighted mean of open water and ice
         recomputed = map(1:npoints) do ij
             ΔΦ₀ = Φ[ij, end] - g * orography[ij]
             Ri_land, Ri_ocean = SpeedyWeather.bulk_richardson_surface(ij, ΔΦ₀, variables, model.atmosphere, diffusion, model.time_stepping)
+            Ri_ocean = SpeedyWeather.sea_ice_drag!(ij, variables, model.sea_ice, Ri_ocean, ΔΦ₀ / g, ΔΦ₀, drag, model)
             land_fraction = model.land_sea_mask.land_fraction[ij]
             land_fraction * Ri_land + (1 - land_fraction) * Ri_ocean
         end

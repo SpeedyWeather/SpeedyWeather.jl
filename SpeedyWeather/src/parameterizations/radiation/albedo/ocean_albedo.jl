@@ -8,19 +8,29 @@ Fields are $(TYPEDFIELDS)"""
     @param albedo_ocean::NF = 0.06 (bounds = 0 .. 1,)
 
     "[OPTION] Albedo over sea ice at concentration=1 [1]"
-    @param albedo_ice::NF = 0.6 (bounds = 0 .. 1,)
+    @param albedo_ice::NF = 0.55 (bounds = 0 .. 1,)
 end
 
 Adapt.@adapt_structure OceanSeaIceAlbedo
 OceanSeaIceAlbedo(SG::SpectralGrid; kwargs...) = OceanSeaIceAlbedo{SG.NF}(; kwargs...)
 initialize!(::OceanSeaIceAlbedo, ::PrimitiveEquation) = nothing
 
+"""$(TYPEDSIGNATURES)
+Albedo [1] of the sea ice part of the ocean (the ice tile, IFS CY50R1 Part 4 Sec. 2.4.5) of the albedo scheme
+`albedo`, for the ice surface energy balance of `ThermodynamicSeaIce`: the constant `albedo_ice` of
+`OceanSeaIceAlbedo` and `JinOceanAlbedo`, read from the scheme rather than stored per grid point (the IFS instead
+prescribes a monthly climatology of the sea ice albedo after Ebert and Curry, 1993). `nothing` for schemes without an
+ice albedo (the ice then uses the ocean albedo)."""
+sea_ice_albedo(albedo::OceanLandAlbedo) = sea_ice_albedo(albedo.ocean)
+sea_ice_albedo(albedo::OceanSeaIceAlbedo) = albedo.albedo_ice
+sea_ice_albedo(albedo) = nothing
+
 @propagate_inbounds function albedo!(ij, albedo, vars, scheme::OceanSeaIceAlbedo, model)
     (; albedo_ocean, albedo_ice) = scheme
     NF = eltype(albedo)
     ℵ = haskey(vars.prognostic.ocean, :sea_ice_concentration) ? vars.prognostic.ocean.sea_ice_concentration[ij] : zero(NF)
 
-    # set ocean albedo linearly between ocean and ice depending on sea ice concentration
+    # the mean of open water and ice (tile albedo `albedo_ice`), linear in the sea ice concentration
     return albedo[ij] = albedo_ocean + ℵ * (albedo_ice - albedo_ocean)
 end
 
@@ -114,7 +124,7 @@ Fields are $(TYPEDFIELDS)"""
     @param μₑ::NF = 0.676
 
     "[OPTION] Albedo over sea ice at concentration=1 [1], same default as in `OceanSeaIceAlbedo`"
-    @param albedo_ice::NF = 0.6 (bounds = 0 .. 1,)
+    @param albedo_ice::NF = 0.55 (bounds = 0 .. 1,)
 
     "[OPTION] Direct-beam surface reflection"
     @component direct_reflection::SDIR
@@ -155,6 +165,8 @@ check_ocean_volume_supported(::SpectralOceanVolumeScattering) = throw(
             "shortwave radiation scheme with a surface albedo per band. Use ConstantOceanVolumeScattering instead."
     )
 )
+
+sea_ice_albedo(albedo::JinOceanAlbedo) = albedo.albedo_ice
 
 function variables(::JinOceanAlbedo)
     return (

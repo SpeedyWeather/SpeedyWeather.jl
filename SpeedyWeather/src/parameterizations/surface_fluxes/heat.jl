@@ -57,7 +57,7 @@ with drag coefficients. Fields are $(TYPEDFIELDS)"""
     "[OPTION] Or fixed drag coefficient for heat fluxes over ocean"
     @param drag::NF = 0.9e-3 (bounds = Nonnegative,)
 
-    "[OPTION] Sea ice insulating surface heat fluxes [1]"
+    "[OPTION] Sea ice insulating surface heat fluxes [1], only for sea ice without a surface temperature (PrescribedSeaIce)"
     @param sea_ice_insulation::NF = 0.01 (bounds = Positive,)
 
     "[OPTION] Time integration of the flux into the lowermost layer"
@@ -95,16 +95,28 @@ variables(::SurfaceOceanHeatFlux) = (
     # SPEEDY documentation Eq. 54/56, land/sea fraction included
     # leave out *cₚ here but include below to avoid division
     conductance = ρ * drag_ocean * V₀    # mass conductance [kg/m²/s], = -∂flux/∂T without cₚ
-    flux_ocean = conductance * (SST[ij] - T)
+    has_ice_surface = haskey(vars.prognostic.ocean, :sea_ice_surface_temperature)
+    if has_ice_surface
+        # sea ice with a surface temperature of its own (ThermodynamicSeaIce): open water and ice tiled,
+        # each from its own surface temperature and drag (IFS CY50R1 Part 4 Sec. 8.2.3)
+        d_ice = vars.parameterizations.ocean.sea_ice_drag[ij]
+        conductance_ice = ρ * ifelse(heat_flux.use_boundary_layer_drag, d_ice, heat_flux.drag) * V₀
+        T_ice = vars.prognostic.ocean.sea_ice_surface_temperature[ij]
+        # (the ice surface balance recomputes this damped exchange, see `sea_ice_conductance`)
+        flux_ocean, conductance = tiled_flux(sea_ice_concentration, conductance, SST[ij], conductance_ice, T_ice, T)
+    else
+        flux_ocean = conductance * (SST[ij] - T)
 
-    # sea ice insulation: more sea ice ⇒ smaller flux (ℵ / ℵ₀ scaling)
-    insulation = 1 + sea_ice_concentration / heat_flux.sea_ice_insulation
-    flux_ocean /= insulation
+        # sea ice without a surface temperature (PrescribedSeaIce): insulation, more sea ice ⇒ smaller flux (ℵ / ℵ₀)
+        insulation = 1 + sea_ice_concentration / heat_flux.sea_ice_insulation
+        flux_ocean /= insulation
+        conductance /= insulation
+    end
 
     # damp explicit flux for stable time integration with thin lowermost layers, applied
     # before storing so that coupled ocean/land receive the flux the atmosphere receives
-    conductance /= insulation
-    flux_ocean *= surface_flux_damping(heat_flux.time_integration, (1 - land_fraction) * conductance, pₛ, model)
+    damping = surface_flux_damping(heat_flux.time_integration, (1 - land_fraction) * conductance, pₛ, model)
+    flux_ocean *= damping
 
     # store without weighting by land fraction for coupling [W/m²]
     vars.parameterizations.ocean.sensible_heat_flux[ij] = flux_ocean * cₚ   # to store ocean flux separately too

@@ -156,10 +156,10 @@ $(TYPEDFIELDS)"""
     "[OPTION] Zenith correction exponent [1]"
     @param zenith_exponent::NF = 2 (bounds = Nonnegative,)
 
-    # Twice SPEEDY's 0.033: absorption by dry air instead of the humidity-proportional absorption
+    # 2.6 times SPEEDY's 0.033: absorption by dry air instead of the humidity-proportional absorption
     # (a strong positive feedback) brings the atmospheric absorption closer to the observed ≈79 W/m²
     "[OPTION] Absorptivity of dry air, visible band [per 10^5 Pa]"
-    @param absorptivity_dry_air::NF = 0.066 (bounds = Nonnegative,)
+    @param absorptivity_dry_air::NF = 0.085 (bounds = Nonnegative,)
 
     "[OPTION] Constant aerosol concentration?"
     aerosols::Bool = true
