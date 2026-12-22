@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bump GitHub Actions checkout from 4 to 7 [#1496](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1496)
 - `SeasonalSeaIceClimatology(spectral_grid)`: prescribed sea ice concentration from the monthly climatology `sea_ice.nc` of SpeedyWeatherAssets [#1495](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1495)
 - `BettsMillerConvection(spectral_grid; parcel = MostUnstableParcel(spectral_grid))` lifts the parcel from the layer of highest moist static energy within the lowest ~200 hPa (σ ≥ `σ_search = 0.8`), `MixedLayerParcel` from the top of a mixed layer; the layers below the start level are not adjusted. The default `SurfaceParcel()` is unchanged
 - `ConstantLandTemperature` masks ocean points with a new `ocean_temperature` option (default 285 K) instead of NaN, which blew up the model; `set!` with a function `(λ, φ, k)` on fields with another number of layers than the atmosphere (e.g. `soil_temperature`) passes the layer index `k` instead of throwing a `DimensionMismatch` [#1491](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1491)
