@@ -248,8 +248,10 @@ end
 
 """$(TYPEDSIGNATURES)
 Sea ice thickness [m] `h = V/ℵ` of the ice volume per unit ocean area `V` [m] at concentration `ℵ`, at least
-`h_min` (`minimum_thickness`), also without ice. Branch-free, no division by zero."""
-@inline sea_ice_thickness(V, ℵ, h_min) = max(ifelse(ℵ > 0, V, h_min) / ifelse(ℵ > 0, ℵ, one(ℵ)), h_min)
+`h_min` (`minimum_thickness`), also without ice. Branch-free, no division by zero.
+The denominator is bounded with `max`: a guard `ifelse(ℵ > 0, ℵ, 1)` can be removed by the compiler where the result is
+only used for `ℵ > 0`, and gave NaN gradients with Reactant at points without ice."""
+@inline sea_ice_thickness(V, ℵ, h_min) = max(ifelse(ℵ > 0, V, zero(V)) / max(ℵ, sqrt(floatmin(ℵ))), h_min)
 
 """$(TYPEDSIGNATURES)
 Sea ice concentration after freezing `ΔV` [m] of ice volume per unit ocean area, closing open water with new ice of
