@@ -116,14 +116,9 @@ humidity, their fluxes and surface pressure are 9L+1 columns of one fused array,
 call. Write-up: `docs/dev/2026-12/2026-12-04-transform-batching-verification.md`.
 
 ```bash
-julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl
-julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl
-
-# with the truncated DFT in bands, the model's default Fourier transform on the GPU
-julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl \
-    --dft --results-dir SpeedyWeather/verification/batching/results/dft
-julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl \
-    --results-dir SpeedyWeather/verification/batching/results/dft --figures-dir SpeedyWeather/verification/batching/figures/dft
+julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl          # FFTs
+julia --threads=1 --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/run_batching.jl --dft    # truncated DFT
+julia --project=SpeedyWeather/benchmark SpeedyWeather/verification/batching/report_batching.jl                   # both in one figure
 ```
 
 Two models per resolution, both with the `SpectralTransform` and FFTs as its Fourier transform
@@ -153,12 +148,15 @@ the 9L+1 columns of the tendencies, if the batched one chunked anything, or, wit
 transform has plans for any batch size other than 1 and `nlayers`.
 
 Defaults: T32, 43, 64, 86, 128, 171, 256, 342 and 512 with 8 layers (`--truncations`, `--nlayers`). One
-results file per resolution, `batching/results/T<truncation>L<nlayers>.json`: all timed runs, SYPD and
+results file per resolution, `batching/results/T<truncation>L<nlayers>.json`, with `--dft` in
+`batching/results/dft/`: all timed runs, SYPD and
 speedup, the batch sizes planned (FFTs only) and chunked, the number of CUDA graphs per size, the
 Fourier transform, the check, the device, the commit and the package versions. An existing file is skipped unless `--overwrite`, so a preempted job can
-be requeued. `report_batching.jl` writes `batching_summary.md`, `batching.csv` and `batching.{png,pdf}`
-into `batching/figures/`. The figure is formatted as the PrimitiveWet figure of the documentation's
-benchmarks page and reuses its helpers (`docs/benchmark_figures.jl`, the Nvidia GPU's colour there).
+be requeued. `report_batching.jl` reads both and writes `batching_summary.md` (a table per Fourier
+transform), `batching.csv` and `batching.{png,pdf}` into `batching/figures/`: SYPD of both arms and the
+speedup from batching against truncation, the FFTs in blue and the DFT in green (the colours of the
+figure of `fourier/`). The figure is formatted as the PrimitiveWet figure of the documentation's
+benchmarks page and reuses its helpers (`docs/benchmark_figures.jl`).
 
 Result (2026-12-04, one H100, L8; details in the write-up): batching the transforms makes the whole time
 step 3.5× faster at T32, 4.0–4.5× from T43 to T342, and 4.2× at T512. The speedup is the same in both
