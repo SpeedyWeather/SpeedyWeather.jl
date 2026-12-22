@@ -2,7 +2,7 @@ abstract type AbstractOceanHeatTransport <: AbstractModelComponent end
 
 export NoOceanHeatTransport, OceanHeatDiffusion
 
-"""No horizontal heat transport in the slab ocean mixed layer (default). The
+"""No horizontal heat transport in the slab ocean mixed layer. The
 sea surface temperature tendency of [`SlabOcean`](@ref) then only consists of the surface fluxes."""
 struct NoOceanHeatTransport <: AbstractOceanHeatTransport end
 NoOceanHeatTransport(::SpectralGrid) = NoOceanHeatTransport()
@@ -17,9 +17,9 @@ parameterization of ocean heat transport by eddies and currents. Conservative fi
 discretization on ring grids, precomputed at `initialize!` with `RingGrids.diffusion_stencil` and the ocean fraction
 `1 - land_fraction` as weight. Heat (not temperature) is conserved,
 there is no flux through coastlines (every face is weighted by the smaller ocean fraction
-of its two cells). The transport continues under sea ice, there the heat it conserves is not conserved by the
-coupled system though as [`ThermodynamicSeaIce`](@ref) has no energy budget: heat converging under
-the ice melts it, heat diverging grows it, with the sea surface temperature held at freezing.
+of its two cells). The transport continues under sea ice: with [`ThermodynamicSeaIce`](@ref) heat converging under
+the ice warms the mixed layer above freezing, which melts the ice from below, and heat diverging freezes new ice at the
+freezing temperature. The latent heat is taken from or given to the mixed layer, so heat is conserved there too.
 
 The control volumes are ring-boxes, not the `get_vertices` cells: each grid point owns its longitude interval within its
 ring and the latitudes between two edges that follow the quadrature weights, so that the cell areas equal
@@ -38,7 +38,16 @@ The transport is set by the depth-integrated diffusivity `diffusivity_depth` [m�
 `density * specific_heat_capacity * diffusivity_depth * ∇T`, so the transport does not depend on the mixed-layer
 depth `H` and the diffusivity is `D = diffusivity_depth / H`. The default 1.25e6 m³/s is Codron's (2012, Clim. Dyn.,
 doi:10.1007/s00382-011-1031-3) 25000 m²/s for a 50 m layer. Alternatively set `diffusivity` [m²/s] directly, independent
-of the depth. Both are independent of the planet's radius. The stencil is built from the land-sea mask at `initialize!`
+of the depth. Both are independent of the planet's radius.
+
+The diffusivity can be lower (or higher) in the southern than in the northern hemisphere: `southern_ratio` is the southern
+relative to the northern diffusivity, which is then the one set with `diffusivity_depth` or `diffusivity`. The diffusivity
+is constant poleward of `transition_latitude` in both hemispheres and linear in the sine of latitude between. On Earth, the
+Atlantic carries heat into the Arctic while the circumpolar current shields Antarctica, which a uniform diffusivity can't
+represent. The default ratio of 1 is a uniform diffusivity, as it should be for planets with other continents or none. The
+default [`SlabOcean`](@ref) sets a higher `diffusivity_depth` and a `southern_ratio` for Earth.
+
+The stencil is built from the land-sea mask at `initialize!`
 and rebuilt by `set!(model; land_sea_mask)` and `set!(model; Δt)`.
 Any grid with iso-latitude rings and equidistant longitudes per ring is supported, rings at the poles are not.
 The stencil is built on the CPU and then moved to the architecture of the model in its number format, so
@@ -55,10 +64,16 @@ Fields and options are $(TYPEDFIELDS)"""
     "[OPTION] Diffusivity [m²/s], overrides `diffusivity_depth` if not `NaN`"
     diffusivity::NF = NaN
 
+    "[OPTION] Diffusivity in the southern relative to the northern hemisphere, 1 for a uniform diffusivity"
+    southern_ratio::NF = 1
+
+    "[OPTION] Latitude [˚] poleward of which the diffusivity is constant in each hemisphere, if `southern_ratio` is not 1"
+    transition_latitude::NF = 30
+
     "[OPTION] Largest stability number (stable below 1) allowed per substep"
     max_stability::NF = 0.5
 
-    "[DERIVED] Diffusivity used [m²/s]"
+    "[DERIVED] Diffusivity used [m²/s], in the northern hemisphere if `southern_ratio` is not 1"
     diffusivity_used::NF = NaN
 
     "[DERIVED] Number of explicit substeps per ocean time step"
@@ -95,17 +110,30 @@ variables(::OceanHeatDiffusion, ::AbstractModel) = (
     ScratchVariable(:heat_transport_increment_next, Grid2D(), namespace = :ocean, desc = "Temperature increment of ocean heat transport", units = "K"),
 )
 
+"""$(TYPEDSIGNATURES) Diffusivity [m²/s] of `heat_transport` at latitude `latd` [˚]: `diffusivity_used` in the north,
+`southern_ratio` times that in the south, linear in the sine of latitude between -`transition_latitude` and `transition_latitude`."""
+function diffusivity_at_latitude(heat_transport::OceanHeatDiffusion, latd)
+    diffusivity_north = Float64(heat_transport.diffusivity_used)        # Float64 as the stencil is built with it
+    southern_ratio = Float64(heat_transport.southern_ratio)
+    northern_fraction = clamp((1 + sind(latd) / sind(Float64(heat_transport.transition_latitude))) / 2, 0, 1)
+    return diffusivity_north * (southern_ratio + (1 - southern_ratio) * northern_fraction)
+end
+
 function initialize!(heat_transport::OceanHeatDiffusion{NF}, ocean::AbstractOcean, model::AbstractModel) where {NF}
-    (; diffusivity, diffusivity_depth) = heat_transport
+    (; diffusivity, diffusivity_depth, southern_ratio, transition_latitude) = heat_transport
+    southern_ratio >= 0 || throw(ArgumentError("southern_ratio of OceanHeatDiffusion has to be ≥ 0, got $southern_ratio"))
+    0 < transition_latitude <= 90 ||
+        throw(ArgumentError("transition_latitude of OceanHeatDiffusion has to be in (0˚, 90˚], got $transition_latitude"))
     diffusivity_used = isnan(diffusivity) ? diffusivity_depth / ocean.mixed_layer_depth : diffusivity
     heat_transport.diffusivity_used = diffusivity_used
 
     # the stencil is built on the CPU (Float64) and then moved to the architecture of the model in its number format
     arch = architecture(model.land_sea_mask.land_fraction)
     ocean_fraction = 1 .- Array(model.land_sea_mask.land_fraction.data)
+    stencil_diffusivity = southern_ratio == 1 ? Float64(diffusivity_used) : latd -> diffusivity_at_latitude(heat_transport, latd)
     columns, weights, area = RingGrids.diffusion_stencil(
         model.spectral_grid.grid;
-        weight = ocean_fraction, diffusivity = Float64(diffusivity_used), radius = Float64(model.geometry.radius[])
+        weight = ocean_fraction, diffusivity = stencil_diffusivity, radius = Float64(model.geometry.radius[])
     )
 
     heat_transport.max_rate = NF(maximum(sum(abs, weights, dims = 2)))

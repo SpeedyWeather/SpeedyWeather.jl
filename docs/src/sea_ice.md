@@ -5,7 +5,7 @@ The following describes the currently implemented sea ice models, which are
 ```@example sea_ice
 using InteractiveUtils # hide
 using SpeedyWeather
-subtypes(SpeedyWeather.AbstractSeaIce)
+[subtypes(SpeedyWeather.AbstractPrescribedSeaIce); subtypes(SpeedyWeather.AbstractDynamicSeaIce)]
 ```
 
 ## No sea ice
@@ -75,7 +75,8 @@ surface temperature ``T_i``, which, as the surface tiles of the IFS [IFSCycle50r
 heat and humidity drag and turbulent fluxes (the momentum drag is not tiled); the atmosphere receives their
 area-weighted mean. Heat is conducted through the ice
 (zero-layer model, [Semtner1976](@citet), but without its snow cover), ``F_c = k (T_f - T_i)/h``, from the base at the freezing temperature
-``T_f`` with the conductivity ``k = 2~\text{W/m/K}`` (`conductivity`). The ice surface temperature follows from the
+``T_f`` with the conductivity ``k = 1~\text{W/m/K}`` (`conductivity`), about half of that of pure sea ice to account for the insulating
+snow cover. The ice surface temperature follows from the
 surface energy balance
 
 ```math
@@ -167,11 +168,19 @@ model = PrimitiveWetModel(spectral_grid; sea_ice, albedo)
 nothing # hide
 ```
 
-Note that the insulating factor (``r`` above) of sea ice on air-sea fluxes is controlled
-in `SlabOcean` which takes as keyword argument `sea_ice_insulation = (x) -> x` a function
-of one argument (the sea ice concentration) yielding the reduction of air-sea fluxes,
-see [Slab ocean](@ref). So you likely want to map 0 to 0 with that function to have
-no insulation (i.e. no impact) in the case of no ice.
+`ThermodynamicSeaIce` does not use the insulation factor ``1 + ℵ/c_s`` above. For sea ice without an ice surface
+temperature its ``c_s`` is the number `sea_ice_insulation` of the ocean heat and humidity fluxes, smaller values
+insulate more
+
+```@example sea_ice
+surface_heat_flux = SurfaceHeatFlux(spectral_grid,
+    ocean=SurfaceOceanHeatFlux(spectral_grid, sea_ice_insulation=0.02))
+surface_humidity_flux = SurfaceHumidityFlux(spectral_grid,
+    ocean=SurfaceOceanHumidityFlux(spectral_grid, sea_ice_insulation=0.02))
+model = PrimitiveWetModel(spectral_grid; sea_ice=PrescribedSeaIce(spectral_grid),
+    surface_heat_flux, surface_humidity_flux)
+nothing # hide
+```
 
 ## Sea ice climatology
 
@@ -224,7 +233,8 @@ ice surface temperature
 add!(model, OutputVariables.SeaIceVolume(), OutputVariables.SeaIceSurfaceTemperature())
 ```
 
-or as part of `OutputVariables.Ocean()`
+`OutputVariables.Ocean()` adds the sea ice concentration together with the sea surface temperature, but not
+the sea ice volume or the ice surface temperature
 
 ```@example sea_ice
 add!(model, OutputVariables.Ocean())

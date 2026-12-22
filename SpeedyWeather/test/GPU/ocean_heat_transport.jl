@@ -16,16 +16,17 @@
         return on_architecture(cpu, dsst.data)
     end
 
-    function build(architecture, mixed_layer_depth)
+    function build(architecture, mixed_layer_depth; kwargs...)
         spectral_grid = SpectralGrid(truncation = 31, nlayers = 4; architecture)
-        ocean = SlabOcean(spectral_grid; mixed_layer_depth, heat_transport = OceanHeatDiffusion(spectral_grid))
+        ocean = SlabOcean(spectral_grid; mixed_layer_depth, heat_transport = OceanHeatDiffusion(spectral_grid; kwargs...))
         return initialize!(PrimitiveWetModel(spectral_grid; ocean))
     end
 
     # one substep: single kernel; several substeps (set by hand, at this resolution one is enough): increment kernels
-    for substeps in (1, 3)
-        simulation_gpu = build(gpu, 50)
-        simulation_cpu = build(cpu, 50)
+    # and a lower diffusivity in the south
+    for (substeps, southern_ratio) in ((1, 1), (3, 1), (1, 0.35))
+        simulation_gpu = build(gpu, 50; southern_ratio)
+        simulation_cpu = build(cpu, 50; southern_ratio)
         diffusion_gpu = simulation_gpu.model.ocean.heat_transport
         diffusion_cpu = simulation_cpu.model.ocean.heat_transport
         diffusion_gpu.substeps = substeps

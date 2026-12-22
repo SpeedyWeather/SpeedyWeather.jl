@@ -167,12 +167,13 @@ end
     # the ice point: the surface balance with this step's radiation and the exchange of the surface fluxes,
     # starting from the previous ice surface temperature, emitting with the radiation's ocean emissivity, with the
     # ice albedo of the albedo scheme (no ice albedo array) and the thickness V/ℵ
-    @test SpeedyWeather.sea_ice_albedo(model.albedo) ≈ 0.6
+    albedo_ice = SpeedyWeather.sea_ice_albedo(model.albedo)
+    @test albedo_ice == model.albedo.ocean.albedo_ice
     @test SpeedyWeather.ocean_emissivity(model) == model.radiation.longwave.radiative_transfer.emissivity_ocean
     NF = eltype(T_ice)
     ϵσ = NF(SpeedyWeather.ocean_emissivity(model) * model.atmosphere.stefan_boltzmann)
     T, F_c, surplus = SpeedyWeather.sea_ice_surface_balance(
-        (1 - 0.6f0) * 100 + 200, sea_ice.conductivity / (1.0f0 / 0.8f0), ϵσ,
+        (1 - albedo_ice) * 100 + 200, sea_ice.conductivity / (1.0f0 / 0.8f0), ϵσ,
         NF(model.atmosphere.heat_capacity) * c_heat, NF(SpeedyWeather.latent_heat_condensation(model.atmosphere)) * c_humidity,
         250.0f0, 5.0f-4, 1.0f5, model.atmosphere, sea_ice.freezing_temperature, sea_ice.minimum_temperature,
         sea_ice.melting_temperature, 245.0f0,
@@ -808,7 +809,7 @@ end
         SpeedyWeather.sea_ice_surface_temperature!(vars, sea_ice, model)
         T = Float64(po.sea_ice_surface_temperature[ij])
         q_sat = SpeedyWeather.saturation_humidity(T, 1.0e5, atmosphere)
-        net = (1 - 0.6) * shortwave + longwave - ϵσ * T^4 - cₚ * c_heat * (T - T_air) -
+        net = (1 - SpeedyWeather.sea_ice_albedo(model.albedo)) * shortwave + longwave - ϵσ * T^4 - cₚ * c_heat * (T - T_air) -
             Lᵥ * c_humidity * (q_sat - q_air) + sea_ice.conductivity / h * (T_f - T)
         @test net ≈ pp.sea_ice_top_melt[ij] / ℵ atol = 0.05             # [W/m²] of ice
         @test T <= sea_ice.melting_temperature

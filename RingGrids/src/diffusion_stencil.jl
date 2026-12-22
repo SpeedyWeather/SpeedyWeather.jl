@@ -11,6 +11,10 @@ per area. Rows of `weights` sum to zero (a uniform field stays uniform) and
 `sum(area .* weight .* dT) = 0` (conservative) for any `T`. For cells with weight zero all weights are zero, and such cells
 do not enter the stencil of any other cell.
 
+The `diffusivity` can also be a function of latitude [˚] that returns the diffusivity [m²/s], for `∇⋅(diffusivity * ∇T)`. It is
+evaluated at the latitude of the ring for faces within a ring and at the latitude of the shared edge for faces between rings.
+It scales the flux through a face, so the diffusion stays conservative and a uniform field uniform for any function.
+
 The control volumes are "ring-boxes": every grid point owns the longitudes `λ ± Δλ/2` of its ring between two latitude
 edges, which follow the quadrature weights: starting at `sin(φ) = 1` at the north pole, `sin(φ_edge)` decreases by the solid
 angle of the ring over `2π` per ring (`±π/2` for the first and last edge). The `area` of every cell therefore equals
@@ -32,7 +36,7 @@ points.
 
 Any grid with iso-latitude rings and equidistant longitudes per ring is supported, grids with rings at the poles throw an
 `ArgumentError`. The stencil is built on the CPU, use `on_architecture` to move the results to another device."""
-function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Real = 1, radius::Real = 1)
+function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity = 1, radius::Real = 1)
     Grid = nonparametric_type(typeof(grid))
     nlat_half = grid.nlat_half
     nlat = get_nlat(Grid, nlat_half)
@@ -58,6 +62,10 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
     rates = [Dict{Int, Float64}() for _ in 1:npoints]                # rates[a][b]: coefficient of T_b in dQ_a/dt, in unit-sphere
     area = zeros(npoints)
 
+    # a number scales all weights at the end, a function of latitude [˚] scales the flux through every face
+    uniform_diffusivity = diffusivity isa Real ? diffusivity : 1
+    face_diffusivity = diffusivity isa Real ? Returns(1) : diffusivity
+
     # exchange of the quantity between cells a, b: rate_a += c (T_b - T_a), rate_b += c (T_a - T_b)
     add!(row, column, value) = rates[row][column] = get(rates[row], column, 0.0) + value
     function exchange!(a, b, c)
@@ -74,7 +82,7 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
         area[rings[j]] .= Δλ * (sin_edges[j] - sin_edges[j + 1]) * radius^2
 
         # zonal faces between neighbouring cells in the ring, face length Δφ, distance cos(φ) Δλ
-        c0 = (lat_edges[j] - lat_edges[j + 1]) / (cos(lats[j]) * Δλ)
+        c0 = face_diffusivity(latds[first(rings[j])]) * (lat_edges[j] - lat_edges[j + 1]) / (cos(lats[j]) * Δλ)
         for k in 1:nlons[j]
             a, b = first(rings[j]) + k - 1, first(rings[j]) + mod(k, nlons[j])
             exchange!(a, b, c0 * min(fraction[a], fraction[b]))
@@ -92,6 +100,7 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
         sort!(edges)
         push!(edges, edges[1] + 2π)
         distance = lats[j] - lats[j + 1]
+        edge_diffusivity = face_diffusivity(rad2deg(lat_edges[j + 1]))
         for s in 1:(length(edges) - 1)
             length_s = edges[s + 1] - edges[s]
             length_s < 1.0e-12 && continue
@@ -107,7 +116,7 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
                 (cells, interpolation_weights ./ ifelse(total > 0, total, 1.0), inside)
             end
             face_weight = min(fraction[stencils[1][3]], fraction[stencils[2][3]])
-            c = face_weight * cos(lat_edges[j + 1]) * length_s / distance
+            c = edge_diffusivity * face_weight * cos(lat_edges[j + 1]) * length_s / distance
             c == 0 && continue
             # flux F = c (T_south - T_north) of interpolated values, into the cell of the north ring and out of
             # the cell of the south ring that contain the segment
@@ -133,7 +142,7 @@ function diffusion_stencil(grid::AbstractGrid; weight = nothing, diffusivity::Re
         fraction[i] > 0 || continue
         for (m, (col, val)) in enumerate(sort!(collect(rates[i])))
             columns[i, m] = col
-            weights[i, m] = diffusivity * val / (fraction[i] * area[i])
+            weights[i, m] = uniform_diffusivity * val / (fraction[i] * area[i])
         end
     end
     return columns, weights, area

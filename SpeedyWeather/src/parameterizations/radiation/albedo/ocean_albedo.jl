@@ -8,7 +8,7 @@ Fields are $(TYPEDFIELDS)"""
     @param albedo_ocean::NF = 0.06 (bounds = 0 .. 1,)
 
     "[OPTION] Albedo over sea ice at concentration=1 [1]"
-    @param albedo_ice::NF = 0.6 (bounds = 0 .. 1,)
+    @param albedo_ice::NF = 0.55 (bounds = 0 .. 1,)
 end
 
 Adapt.@adapt_structure OceanSeaIceAlbedo
@@ -124,7 +124,7 @@ Fields are $(TYPEDFIELDS)"""
     @param μₑ::NF = 0.676
 
     "[OPTION] Albedo over sea ice at concentration=1 [1], same default as in `OceanSeaIceAlbedo`"
-    @param albedo_ice::NF = 0.6 (bounds = 0 .. 1,)
+    @param albedo_ice::NF = 0.55 (bounds = 0 .. 1,)
 
     "[OPTION] Direct-beam surface reflection"
     @component direct_reflection::SDIR

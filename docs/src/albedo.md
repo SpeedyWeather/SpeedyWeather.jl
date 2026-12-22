@@ -87,7 +87,7 @@ Albedo that scales linearly between ocean and ice albedo depending on sea ice co
 α = α_{ocean} + ℵ (α_{ice} - α_{ocean})
 ```
 
-with ``α_{ocean} = 0.06`` (`albedo_ocean`) and ``α_{ice} = 0.6`` (`albedo_ice`) by default,
+with ``α_{ocean} = 0.06`` (`albedo_ocean`) and ``α_{ice} = 0.55`` (`albedo_ice`) by default,
 see also [Sea ice models](@ref).
 
 ### LandSnowAlbedo
@@ -132,7 +132,7 @@ It is composed of the following components
 
 The black-sky albedo is then ``α_s^{dir} + α_w``, the white-sky albedo ``α_s^{dif} + α_w``,
 both corrected for whitecaps. Sea ice is blended in linearly with its concentration
-as in `OceanSeaIceAlbedo` with ``α_{ice} = 0.6`` (`albedo_ice`). Without a direct beam
+as in `OceanSeaIceAlbedo` with ``α_{ice} = 0.55`` (`albedo_ice`). Without a direct beam
 (the sun below the horizon) the black-sky albedo is set to the white-sky albedo.
 At low sun angles the Fresnel reflection makes the ocean much brighter than
 the ``α = 0.06`` of `OceanSeaIceAlbedo`.

@@ -97,6 +97,10 @@ function SeasonalSeaIceClimatology(SG::SpectralGrid; kwargs...)
     return SeasonalSeaIceClimatology{typeof(grid), GridVariable3D}(; grid, kwargs...)
 end
 
+# a core component of the model, passed on to (GPU) kernels, which only dispatch on the type of the sea ice:
+# leave the climatology and the file options (not isbits) behind
+Adapt.adapt_structure(to, ::SeasonalSeaIceClimatology) = PrescribedSeaIce()
+
 function initialize!(sea_ice::SeasonalSeaIceClimatology, model::PrimitiveEquation)
     (; monthly_concentration) = sea_ice
 
@@ -183,8 +187,9 @@ Fields are $(TYPEDFIELDS)"""
     "[OPTION] Lower bound of the ice surface temperature [K], guards the balance against unphysical inputs"
     @param minimum_temperature::NF = 150 (bounds = Positive,)
 
-    "[OPTION] Thermal conductivity of sea ice [W/m/K]"
-    @param conductivity::NF = 2 (bounds = Positive,)
+    # about half of that of pure sea ice (≈2 W/m/K): the snow on the ice, which isn't represented, insulates it
+    "[OPTION] Effective thermal conductivity of sea ice including its snow cover [W/m/K]"
+    @param conductivity::NF = 1 (bounds = Positive,)
 
     "[OPTION] Thickness of new ice closing open water [m], the lead closing parameter h₀ of Hibler (1979)"
     @param lead_closing_thickness::NF = 0.5 (bounds = Positive,)

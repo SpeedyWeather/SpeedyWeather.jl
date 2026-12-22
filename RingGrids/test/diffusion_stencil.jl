@@ -106,10 +106,39 @@ end
             T2[masked] .= NaN
             @test tendency(T2)[.!masked] ≈ dT[.!masked]
 
+            # diffusivity as a function of latitude [˚]: still conservative, uniform stays uniform, nothing from masked cells
+            columns_latitude, weights_latitude, _ = diffusion_stencil(grid; weight = fraction, diffusivity = φ -> diffusivity * (2 + sind(φ)), radius)
+            tendency_latitude(T) = vec(sum(weights_latitude .* T[columns_latitude], dims = 2))
+            dT_latitude = tendency_latitude(T)
+            @test !(dT_latitude ≈ dT)
+            @test abs(sum(weighted .* dT_latitude)) < 1.0e-12 * sum(weighted .* abs.(dT_latitude))
+            @test maximum(abs, tendency_latitude(fill(285.0, npoints))) < 1.0e-12 * 3scale * 285
+            @test all(weights_latitude[masked, :] .== 0)
+            @test tendency_latitude(T2)[.!masked] ≈ dT_latitude[.!masked]
+
+            # a constant function is the same as a number
+            columns_constant, weights_constant, _ = diffusion_stencil(grid; weight = fraction, diffusivity = φ -> diffusivity, radius)
+            @test columns_constant == columns
+            @test weights_constant ≈ weights
+
             # a Field as weight gives the same stencil
             field = Field(fraction, grid)
             @test diffusion_stencil(grid; weight = field, diffusivity, radius)[2] == weights
         end
+    end
+
+    @testset "Diffusivity as a function of latitude, $Grid" for Grid in (OctahedralGaussianGrid, HEALPixGrid)
+        # diffusivity κ = 1 + μ/2 and T = μ with μ = sin(φ) have ∇⋅(κ∇T) = 1/2 - 2μ - 3μ²/2 on the unit sphere
+        errors = map((12, 24)) do nlat_half
+            grid = Grid(nlat_half)
+            columns, weights, area = diffusion_stencil(grid, diffusivity = φ -> 1 + sind(φ) / 2)
+            μ = sind.(RingGrids.get_londlatds(grid)[2])
+            exact = @. 1 / 2 - 2μ - 3μ^2 / 2
+            dT = vec(sum(weights .* μ[columns], dims = 2))
+            sqrt(sum(area .* abs2.(dT .- exact)) / sum(area .* abs2.(exact)))
+        end
+        @test errors[1] < 0.03              # about 1.75 times the larger error of the two grids
+        @test errors[2] < 0.6 * errors[1]   # converges with resolution
     end
 
     @testset "Area equals the solid angles on all ring grids" begin
