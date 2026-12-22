@@ -235,8 +235,11 @@ end
     T_ice.data .= T_f - 20
     Δt = SpeedyWeather.time_step(model.time_stepping, :ocean, vars.prognostic.clock)
     conductive_growth = 0.5 * sea_ice.conductivity * 20 / 1 * Δt / ρL
-    for (factor, Δℵ) in ((0.5, 0), (3, 2 * conductive_growth / h₀))
+    for factor in (0.5, 3)
         sst.data .= T_f - factor * conductive_growth * ρL / C
+        ΔV = C * Float64(T_f - first(sst.data[ocean, :])) / ρL              # with the rounding of the temperature
+        Δℵ = max(ΔV - conductive_growth, 0) / h₀
+        @test (ΔV > conductive_growth) == (factor > 1)
         V.data .= 0.5
         ℵ.data .= 0.5
         E0 = energy()
@@ -650,9 +653,9 @@ end
     # ice, the Earth-run point that blew up: the balance has no solution above 0 K, Newton goes to negative
     # temperatures where the saturation humidity is Inf, and then NaN
     spectral_grid = SpectralGrid(truncation = 21, nlayers = 5)
-    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid))
+    sea_ice = ThermodynamicSeaIce(spectral_grid, conductivity = 2)      # as in that run
+    model = PrimitiveWetModel(spectral_grid; ocean = SlabOcean(spectral_grid), sea_ice)
     vars = initialize!(model).variables
-    sea_ice = model.sea_ice
     @test sea_ice.minimum_temperature == 150
     atmosphere = model.atmosphere
     G = sea_ice.conductivity / SpeedyWeather.sea_ice_thickness(2.86f0, 1.0f0, sea_ice.minimum_thickness)
