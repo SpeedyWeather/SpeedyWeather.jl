@@ -27,7 +27,8 @@ in every other round. Before timing, both arms and the CPU model run `--check-st
 initial state and their prognostic variables are compared to the batched arm: the split must only change
 rounding, i.e. differ from the batched arm no more than the CPU model does.
 
-One results file per resolution, `<results-dir>/T<truncation>L<nlayers>.json`. A resolution whose file
+One results file per resolution, `<results-dir>/T<truncation>L<nlayers>.json` (`--results-dir`, default
+`batching/results/`, with `--dft` `batching/results/dft/`). A resolution whose file
 exists is skipped (the job can be requeued), unless `--overwrite`. `run_batching.jl --help` lists the options.
 =#
 
@@ -59,8 +60,7 @@ const ARGUMENT_SETTINGS = ArgParseSettings(description = "Transform batching on 
     arg_type = Int
     default = 10
     "--results-dir"
-    help = "directory for the results files"
-    default = joinpath(@__DIR__, "results")
+    help = "directory for the results files, default: batching/results, with --dft batching/results/dft (where report_batching.jl reads them)"
     "--overwrite"
     help = "run resolutions whose results file exists again"
     action = :store_true
@@ -346,7 +346,7 @@ end
 function main()
     truncations = parse.(Int, split(ARGUMENTS["truncations"], ","))
     nlayers = ARGUMENTS["nlayers"]
-    results_dir = ARGUMENTS["results-dir"]
+    results_dir = something(ARGUMENTS["results-dir"], joinpath(@__DIR__, "results", ARGUMENTS["dft"] ? "dft" : ""))
     mkpath(results_dir)
     @info "Transform batching on $(cuda_device()), Julia $(VERSION) with $(Threads.nthreads()) thread(s)" truncations nlayers ARGUMENTS
     flush_timer = Timer(_ -> (flush(stdout); flush(stderr)), 60; interval = 60)     # logs of SLURM jobs are buffered

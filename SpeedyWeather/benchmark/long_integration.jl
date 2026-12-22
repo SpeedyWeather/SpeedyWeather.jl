@@ -1,6 +1,6 @@
 #=
 Long integrations of the PrimitiveWet model at T32L8 (default configuration) on Reactant with an NVIDIA GPU:
-10, 20, ..., 100 simulated years, each period timed NREPEATS times from the same initial state, plus a short
+100, 200, ..., 1000 simulated years, each period timed NREPEATS times from the same initial state, plus a short
 reference run as in the benchmark suite (the T32L8 row of the PrimitiveWet resolution sweep with `--length 2`,
 2402 steps ≈ 67 days). As the benchmark suite: no output and no feedback (they would synchronize the device),
 the time loop of every period compiled once into one program (`SpeedyWeather.time_steps!`) and only its
@@ -17,8 +17,8 @@ OUTDIR defaults to SpeedyWeather/benchmark/assets/long_integration. Takes about 
 using CUDA                  # before Reactant and SpeedyWeather: Reactant's kernel raising needs it
 using Reactant, SpeedyWeather, Dates, Printf, JSON3, InteractiveUtils
 
-const PERIODS_YEARS = 10:10:100     # simulated periods, a year is 365 days in SpeedyWeather
-const NREPEATS = 5                  # timed runs per period
+const PERIODS_YEARS = 100:100:1000     # simulated periods, a year is 365 days in SpeedyWeather
+const NREPEATS = 3                   # timed runs per period
 const TRUNCATION = 32
 const NLAYERS = 8
 const REFERENCE_TIMESTEPS = 2400    # the benchmark's T32L8 run with `--length 2` (n_timesteps(32, 8, 2))
