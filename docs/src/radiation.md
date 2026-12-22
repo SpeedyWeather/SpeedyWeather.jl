@@ -525,7 +525,7 @@ with a minimum cover $\mathrm{CLS}_{\min,L}$ (`stratocumulus_cover_min_land`):
 ```math
 \mathrm{CLS}_L = \max(\mathrm{CLS}, \mathrm{CLS}_{\min,L}) \cdot \mathrm{RH}_N
 ```
-where $\mathrm{RH}_N$ is the surface (lowest model layer) relative humidity.
+where $\mathrm{RH}_N$ is the surface (lowest model layer) relative humidity, bounded to be between 0 and 1.
 
 **Radiative transfer:**
 The incoming solar flux at the top of the atmosphere is computed from astronomical formulae. Shortwave radiation is propagated downward through each layer using a transmissivity $\tau_{k}^{SR}$, which depends on zenith angle, layer depth, humidity, and cloud properties:

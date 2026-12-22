@@ -98,6 +98,29 @@ end
     end
 end
 
+@testset "Stratocumulus cover over very cold land" begin
+    # saturation humidity is close to zero in very cold air, so that little humidity is a relative humidity >> 1
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 8)
+    @testset for SW in (OneBandShortwave, TwoBandShortwave)
+        model = PrimitiveWetModel(spectral_grid; radiation = Radiation(spectral_grid; shortwave = SW(spectral_grid)))
+        initialize!(model.radiation, model)
+        model.land_sea_mask.land_fraction .= 1
+
+        vars = Variables(model)
+        init_shortwave_state!(vars, model)
+        vars.grid.temperature .= 175
+        vars.parameterizations.cos_zenith .= 1
+
+        clouds = model.radiation.shortwave.clouds
+        stratocumulus_cover = map(1:spectral_grid.npoints) do ij
+            SpeedyWeather.parameterization!(ij, vars, model.radiation.shortwave, model)
+            SpeedyWeather.clouds!(ij, vars, clouds, model).stratocumulus_cover
+        end
+        @test all(0 .< stratocumulus_cover .<= clouds.stratocumulus_cover_max)
+        @test all(vars.parameterizations.surface_shortwave_down .>= 0)
+    end
+end
+
 @testset "Cloud cover with humidity smoothing" begin
     # relative humidity averaged over a fixed σ window: unchanged for uniform relative humidity,
     # a single thin saturated layer creates less cloud cover at high vertical resolution
