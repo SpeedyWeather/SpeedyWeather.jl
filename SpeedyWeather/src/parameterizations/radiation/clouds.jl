@@ -203,7 +203,9 @@ Returns (cloud_cover, cloud_top, cloud_base, stratocumulus_cover) tuple."""
     stratocumulus_cover_ocean = static_stability * max(cover_max - cloud_factor * cloud_cover, 0)
     pN = pressure(surface, pₛ, vertical_coordinates)
     qsat_surface = saturation_humidity(temp[ij, surface], pN, model.atmosphere)
-    rh_surface = humid[ij, surface] / ifelse(qsat_surface > 0, qsat_surface, one(NF))  # relative humidity at surface
+    # relative humidity at surface, bounded as very cold air can be highly supersaturated, which would
+    # otherwise give a stratocumulus cover > 1 and negative shortwave fluxes below
+    rh_surface = clamp(humid[ij, surface] / ifelse(qsat_surface > 0, qsat_surface, one(NF)), 0, 1)
     stratocumulus_cover_land = max(stratocumulus_cover_ocean, cover_min_land) * rh_surface
 
     stratocumulus_cover_land_sea =
