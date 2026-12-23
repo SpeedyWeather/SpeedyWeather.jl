@@ -500,7 +500,13 @@ C_{max} = \frac{\kappa^2}{\log(\frac{z_N}{z_{0M}}) \log(\frac{z_N}{z_{0X}})}
 
 with ``\kappa = 0.4`` the von Kármán constant, ``z_{0M}`` the momentum roughness length and ``z_{0X}`` 
 the roughness length of momentum, heat or humidity, so the three coefficients share the stability dependence 
-but differ in their roughness lengths. This simplifies the drag coefficient calculation to
+but differ in their roughness lengths. For heat and humidity over the ocean ``z_N`` in ``C_{max}`` is replaced by
+``\min(z_N, 10~m)`` (option `ocean_transfer_height`), the height of the surface wind ``V_0`` that the
+fluxes are computed with. Over a warm ocean convection mixes the layers above so that the logarithmic profile
+does not extend to a lowermost layer of a hundred metres or more. Evaluating ``C_{max}`` there yields about
+``0.7\cdot 10^{-3}`` instead of the ``1.2\cdot 10^{-3}`` typical at 10 m, and therefore too little evaporation
+and too cold air above the ocean. `ocean_transfer_height = Inf` uses ``z_N``. With clamping, the drag coefficient
+calculation simplifies to
 
 ```math
 C = \max\left(C_{min}, C_{max} \left[1 - \frac{Ri_N^*}{Ri_{cut}}\right]^2\right)

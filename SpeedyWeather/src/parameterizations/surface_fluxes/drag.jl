@@ -60,6 +60,9 @@ $(TYPEDFIELDS)"""
 
     "[OPTION] Drag minimum to avoid zero surface fluxes in stable conditions [1]"
     @param drag_min::NF = 1.0e-5 (bounds = Nonnegative,)
+
+    "[OPTION] Height [m] of the neutral transfer coefficients of heat and humidity over open ocean, that of the surface wind they are multiplied with. At most the height of the lowermost layer, which is used with `Inf`"
+    @param ocean_transfer_height::NF = 10 (bounds = Positive,)
 end
 
 Adapt.@adapt_structure BulkRichardsonDrag
@@ -107,9 +110,13 @@ variables(drag::BulkRichardsonDrag) = (
     C_H_land = neutral_transfer_coefficient(z, z₀M_land, z₀H_land, κ)
     C_Q_land = neutral_transfer_coefficient(z, z₀M_land, z₀Q_land, κ)
 
+    # Heat and humidity over ocean: the coefficient at the height of the surface wind (10m) that the fluxes
+    # are computed with. At the height of a thick lowermost layer (≈170m with 8 layers) it is about 40% smaller
+    # as the logarithmic profile assumes a gradient in between, which convection over the warm ocean mostly mixes away
+    z_ocean = min(z, drag.ocean_transfer_height)
     C_M_ocean = neutral_transfer_coefficient(z, z₀M_ocean, z₀M_ocean, κ)
-    C_H_ocean = neutral_transfer_coefficient(z, z₀M_ocean, z₀H_ocean, κ)
-    C_Q_ocean = neutral_transfer_coefficient(z, z₀M_ocean, z₀Q_ocean, κ)
+    C_H_ocean = neutral_transfer_coefficient(z_ocean, z₀M_ocean, z₀H_ocean, κ)
+    C_Q_ocean = neutral_transfer_coefficient(z_ocean, z₀M_ocean, z₀Q_ocean, κ)
 
     # bulk Richardson number at lowermost layer from Frierson, 2006, eq. (15)
     # they call it Ri_a = Ri_land/Ri_ocean here
