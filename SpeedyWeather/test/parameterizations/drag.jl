@@ -46,7 +46,9 @@ end
         air_temperature = SpeedyWeather.get_prognostic_step(vars.grid.temperature, model.time_stepping, drag).data[:, end]
         z = vars.dynamics.geopotential.data[:, end] ./ model.planet.gravity .- model.orography.orography.data
         C_land = SpeedyWeather.neutral_transfer_coefficient.(z, land.momentum_roughness.data, land.heat_roughness.data, von_Karman)
-        C_ocean = SpeedyWeather.neutral_transfer_coefficient.(z, ocean.momentum_roughness.data, ocean.heat_roughness.data, von_Karman)
+        z_ocean = min.(z, drag.ocean_transfer_height)       # over ocean at the height of the surface wind
+        @test all(z_ocean .== 10)
+        C_ocean = SpeedyWeather.neutral_transfer_coefficient.(z_ocean, ocean.momentum_roughness.data, ocean.heat_roughness.data, von_Karman)
 
         # set soil and sea surface temperature to the air temperature + ΔT and recompute the drag
         function heat_drag(ΔT, surface_wind_speed)
@@ -74,4 +76,40 @@ end
         @test all(==(drag_min), land_drag)
         @test all(==(drag_min), ocean_drag)
     end
+end
+
+@testset "BulkRichardsonDrag height of the ocean transfer coefficients" begin
+    spectral_grid = SpectralGrid(truncation = 32, nlayers = 8)
+    model = PrimitiveWetModel(spectral_grid)
+    simulation = initialize!(model)
+    run!(simulation, steps = 3)
+    vars = simulation.variables
+
+    function drags(; kwargs...)
+        drag = BulkRichardsonDrag(spectral_grid; kwargs...)
+        for ij in 1:model.geometry.npoints
+            SpeedyWeather.boundary_layer_drag!(ij, vars, drag, model)
+        end
+        coefficients(surface) = (
+            momentum = copy(surface.boundary_layer_drag_momentum.data),
+            heat = copy(surface.boundary_layer_drag_heat.data),
+            humidity = copy(surface.boundary_layer_drag_humidity.data),
+        )
+        return coefficients(vars.parameterizations.land), coefficients(vars.parameterizations.ocean)
+    end
+
+    land, ocean = drags()                                               # default 10 m
+    land_layer, ocean_layer = drags(ocean_transfer_height = Inf)        # lowermost layer
+    land_high, ocean_high = drags(ocean_transfer_height = 10_000)       # above the lowermost layer: limited to it
+
+    # larger coefficients of heat and humidity over the ocean, all others unchanged
+    (; drag_min) = model.boundary_layer.drag
+    for X in (:heat, :humidity)
+        not_minimum = ocean_layer[X] .> drag_min
+        @test any(not_minimum)
+        @test all(ocean[X][not_minimum] .> ocean_layer[X][not_minimum])
+    end
+    @test ocean.momentum == ocean_layer.momentum
+    @test land == land_layer
+    @test ocean_high == ocean_layer
 end
