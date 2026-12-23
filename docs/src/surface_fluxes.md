@@ -114,7 +114,7 @@ subtypes(SpeedyWeather.AbstractWindSlowdown)
 subtypes(SpeedyWeather.AbstractWindGust)
 ```
 
-the neutral wind speed
+(see [Wind gusts](@ref)), the neutral wind speed
 
 ```@example surface_fluxes
 subtypes(SpeedyWeather.AbstractNeutralWindSpeed)
@@ -509,6 +509,61 @@ with ``Ri_N^* = \max(0, \min(Ri_N, Ri_{cut}))`` the clamped ``Ri_N`` which
 is at least ``0`` and at most ``Ri_{cut}``, and ``C_{min} = 10^{-5}`` (`drag_min`) a minimum drag that avoids 
 vanishing surface fluxes in strongly stable conditions.
 
+## Wind gusts
+
+The surface fluxes averaged over a grid cell depend on the average wind *speed*, but the model only knows
+the speed of the average *wind*, which is always smaller as winds in different directions cancel.
+The gust ``V_{gust}`` corrects for that. All surface fluxes, the drag coefficients and the
+roughness lengths use the wind speed ``V_0 = \sqrt{u_s^2 + v_s^2 + V_{gust}^2}``.
+
+The default `SubgridWindGust` follows the gusts in
+[WRF](https://github.com/wrf-model/WRF/blob/master/phys/module_sf_sfclay.F) and adds
+the wind that isn't resolved by the grid and gusts from convection
+
+```math
+V_{gust}^2 = V_{sub}^2 + (1 - f_l) V_{conv,o}^2 + f_l V_{conv,l}^2
+```
+
+with the land fraction ``f_l``. The unresolved wind is the parameterization of [MahrtSun1995](@citet)
+
+```math
+V_{sub} = v_0 \left( \frac{\Delta x}{\Delta x_0} - 1 \right)^\gamma, \quad \Delta x = \frac{\pi R}{T}
+```
+
+with ``v_0 = 0.32~m/s``, ``\Delta x_0 = 5~km``, ``\gamma = 0.33`` and the grid spacing ``\Delta x`` as the shortest half
+wavelength at the spectral truncation ``T`` on a planet of radius ``R``. It decreases with resolution
+
+| Truncation     | T32  | T64  | T128 | T256 |
+|----------------|------|------|------|------|
+| ``\Delta x`` [km]  | 626  | 313  | 156  | 78   |
+| ``V_{sub}`` [m/s] | 1.57 | 1.25 | 0.99 | 0.78 |
+
+which agrees with the unresolved winds in the ERA5 reanalysis over land and the tropical ocean.
+Convective gusts only occur in unstable conditions, if the virtual temperature of the surface
+is larger than that of the surface air, ``\Delta T_v > 0``. Over the ocean they are
+
+```math
+V_{conv,o} = v_c \sqrt{\Delta T_v}, \quad v_c = 1~m/s/\sqrt{K}
+```
+
+and over land the free convection scaling of [Beljaars1995](@citet)
+
+```math
+V_{conv,l}^2 = \beta^3 C_H z_i \frac{g}{T_v} \Delta T_v
+```
+
+with ``\beta = 1.2``, a boundary layer depth ``z_i = 1000~m`` and a heat transfer coefficient ``C_H = 10^{-3}``.
+
+Alternatives are `BeljaarsWindGust`, which uses the scaling for land everywhere with a lower limit `min_gust`,
+independent of the resolution, and a constant gust `ConstantWindGust`. For the 5 m/s of
+Fortran SPEEDY [KucharskiMolteniBracco2006](@citep) use
+
+```@example surface_fluxes
+wind_gust = ConstantWindGust(spectral_grid, wind_gust = 5)
+surface_condition = SurfaceCondition(spectral_grid; wind_gust)
+boundary_layer = BoundaryLayer(spectral_grid; surface_condition)
+```
+
 ## Surface momentum fluxes
 
 The surface momentum flux is calculated from the surface wind velocities
@@ -516,12 +571,10 @@ The surface momentum flux is calculated from the surface wind velocities
 u_s = f_w u_N, \quad v_s = f_w v_N
 ```
 
-meaning it is scaled down by ``f_w = 0.95`` (Fortran SPEEDY default;
-[KucharskiMolteniBracco2006](@citep))
-from the lowermost layer wind velocities ``u_N, v_N``. A wind speed scale
-accounting for gustiness with ``V_{gust} = 5~m/s`` (Fortran SPEEDY default;
-[KucharskiMolteniBracco2006](@citep))
-is then defined as
+meaning the lowermost layer wind velocities ``u_N, v_N`` are scaled down by a factor ``f_w``
+that depends on the roughness and stability (`LearnedWindSlowdown`, default) or is constant
+(`ConstantWindSlowdown`, 0.95 in Fortran SPEEDY [KucharskiMolteniBracco2006](@citep)).
+A wind speed scale accounting for gustiness ``V_{gust}`` (see [Wind gusts](@ref)) is then defined as
 
 ```math
 V_0 = \sqrt{u_s^2 + v_s^2 + V_{gust}^2}

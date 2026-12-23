@@ -22,7 +22,7 @@ Adapt.@adapt_structure SurfaceCondition
 function SurfaceCondition(
         SG::SpectralGrid;
         wind_slowdown = LearnedWindSlowdown(SG),
-        wind_gust = BeljaarsWindGust(SG)
+        wind_gust = SubgridWindGust(SG)
     )
     return SurfaceCondition(wind_slowdown, wind_gust)
 end
@@ -282,7 +282,22 @@ initialize!(::BeljaarsWindGust, ::PrimitiveEquation) = nothing
 
 @propagate_inbounds function calc_wind_gust(ij, vars, wg::BeljaarsWindGust, model, surface_condition, pₛ, Tᵥ)
     (; β³, z_i, C_H, min_gust) = wg
-    (; gravity) = model.planet
+    ΔTᵥ = unstable_temperature_difference(ij, vars, model, surface_condition, pₛ, Tᵥ)
+    gust = sqrt(squared_free_convection_gust(β³, z_i, C_H, model.planet.gravity, Tᵥ, ΔTᵥ))
+    gust = max(gust, min_gust) # Maintain a small background turbulence
+
+    return gust
+end
+
+"""$(TYPEDSIGNATURES)
+Squared wind gust [m²/s²] of the convective boundary layer without mean wind, Beljaars (1995) free convection scaling."""
+@inline squared_free_convection_gust(β³, z_i, C_H, gravity, Tᵥ, ΔTᵥ) =
+    β³ * C_H * z_i * (gravity / max(Tᵥ, convert(typeof(Tᵥ), 200))) * ΔTᵥ
+
+"""$(TYPEDSIGNATURES)
+Virtual temperature of the saturated surface (land and ocean weighted by the land fraction) minus that of the
+surface air `Tᵥ` [K]. Zero in stable conditions, as only unstable conditions generate convective gusts."""
+@propagate_inbounds function unstable_temperature_difference(ij, vars, model, surface_condition, pₛ, Tᵥ)
     (; land_sea_mask, atmosphere) = model
 
     # Calculate skin temperature #TODO implement actual skin temperature parameterization
@@ -296,12 +311,75 @@ initialize!(::BeljaarsWindGust, ::PrimitiveEquation) = nothing
     # Calculate skin virtual temperature
     q_skin = saturation_humidity(T_skin, pₛ, atmosphere)
     Tᵥ_skin = virtual_temperature(T_skin, q_skin, atmosphere)
-    # Virtual temperature gradient
-    ΔTᵥ = max(Tᵥ_skin - Tᵥ, zero(Tᵥ)) # Only unstable conditions generate convective gusts
+    return max(Tᵥ_skin - Tᵥ, zero(Tᵥ))
+end
 
-    # Wind gust approximation based on Beljaars (1994) free convection scaling
-    gust = sqrt(β³ * C_H * z_i * (gravity / max(Tᵥ, convert(typeof(Tᵥ), 200))) * ΔTᵥ)
-    gust = max(gust, min_gust) # Maintain a small background turbulence
+export SubgridWindGust
 
-    return gust
+"""Wind gusts from the winds that the model doesn't resolve and from convection, following WRF
+(`module_sf_sfclay.F`), added in quadrature
+
+    gust² = subgrid² + convective²
+
+1. Unresolved wind, `subgrid = subgrid_velocity * (Δx / reference_spacing - 1)^subgrid_exponent` after
+Mahrt and Sun (1995), zero for `Δx <= reference_spacing`. The grid spacing `Δx = π * radius / truncation` is the
+shortest half wavelength of the spectral truncation. The gusts therefore decrease with resolution,
+1.6, 1.25, 1.0, 0.8 m/s at T32, T64, T128, T256.
+
+2. Convection, in unstable conditions only. Over the ocean `convective = ocean_convective_velocity * √ΔTᵥ` with ΔTᵥ [K]
+the difference in virtual temperature between the surface and the air. Over land the free convection scaling
+of Beljaars (1995) as in `BeljaarsWindGust`. Both (squared) are weighted by the land fraction.
+
+Fields and options are $(TYPEDFIELDS)"""
+@parameterized @kwdef struct SubgridWindGust{NF} <: AbstractWindGust
+    "[OPTION] Velocity scale of the unresolved wind [m/s], 0 for convective gusts only"
+    @param subgrid_velocity::NF = 0.32 (bounds = Nonnegative,)
+
+    "[OPTION] Grid spacing up to which all wind is assumed to be resolved [m]"
+    @param reference_spacing::NF = 5000 (bounds = Positive,)
+
+    "[OPTION] Exponent of the increase of the unresolved wind with the grid spacing [1]"
+    @param subgrid_exponent::NF = 0.33 (bounds = Nonnegative,)
+
+    "[OPTION] Convective gust over the ocean at a virtual temperature difference of 1 K [m/s]"
+    @param ocean_convective_velocity::NF = 1 (bounds = Nonnegative,)
+
+    "[OPTION] Beljaars (1995) free convection parameter β over land [1]"
+    @param β::NF = 1.2 (bounds = Nonnegative,)
+
+    "[OPTION] Boundary layer depth for free convection scaling over land [m]"
+    @param z_i::NF = 1000 (bounds = Nonnegative,)
+
+    "[OPTION] Typical heat transfer coefficient for free convection scaling over land [1]"
+    @param C_H::NF = 1.0e-3 (bounds = Nonnegative,)
+
+    "Spectral truncation that determines the grid spacing, set from the SpectralGrid"
+    truncation::Int = DEFAULT_TRUNCATION
+end
+
+Adapt.@adapt_structure SubgridWindGust
+SubgridWindGust(SG::SpectralGrid; kwargs...) = SubgridWindGust{SG.NF}(; truncation = SG.truncation, kwargs...)
+initialize!(::SubgridWindGust, ::PrimitiveEquation) = nothing
+
+"""$(TYPEDSIGNATURES)
+Wind speed [m/s] of the scales not resolved at the truncation of `wind_gust` on a planet of `radius` [m]."""
+@inline function subgrid_wind_speed(wind_gust::SubgridWindGust{NF}, radius) where {NF}
+    (; subgrid_velocity, reference_spacing, subgrid_exponent, truncation) = wind_gust
+    grid_spacing = NF(π) * radius / truncation      # shortest half wavelength [m]
+    return subgrid_velocity * max(grid_spacing / reference_spacing - 1, 0)^subgrid_exponent
+end
+
+@propagate_inbounds function calc_wind_gust(ij, vars, wg::SubgridWindGust, model, surface_condition, pₛ, Tᵥ)
+    (; ocean_convective_velocity, β, z_i, C_H) = wg
+    (; radius, gravity) = model.planet
+    land_fraction = model.land_sea_mask.land_fraction[ij]
+    ΔTᵥ = unstable_temperature_difference(ij, vars, model, surface_condition, pₛ, Tᵥ)
+
+    convective²_ocean = ocean_convective_velocity^2 * ΔTᵥ
+    convective²_land = squared_free_convection_gust(β^3, z_i, C_H, gravity, Tᵥ, ΔTᵥ)
+    convective² = (1 - land_fraction) * convective²_ocean + land_fraction * convective²_land
+
+    # tiny minimum for a finite derivative of the square root without any gust
+    gust² = subgrid_wind_speed(wg, radius)^2 + convective²
+    return sqrt(max(gust², eps(typeof(gust²))))
 end
