@@ -55,9 +55,10 @@ function SpeedyWeather.variables(rad::ClearSkyEcCKDRadiation{NF}, model::SpeedyW
         PV(:shortwave_up, interfaces, desc = "Upward shortwave flux", units = "W/m^2", namespace = ns),
         PV(:shortwave_down, interfaces, desc = "Downward shortwave flux", units = "W/m^2", namespace = ns),
         PV(:surface_emission, SpeedyWeather.Grid3D(n = ng_lw), desc = "Surface longwave emission per g point", units = "W/m^2", namespace = ns),
-        # work vectors of the streaming longwave solver (layer transmittance and upward source of the current g point)
+        # work vectors of the streaming longwave solver (transmittance, upward source and downward flux from above of each layer)
         PV(:longwave_transmittance, layers, desc = "Longwave layer transmittance (work)", units = "1", namespace = ns),
         PV(:longwave_source_up, layers, desc = "Longwave upward layer source (work)", units = "W/m^2", namespace = ns),
+        PV(:longwave_downwelling, layers, desc = "Downward longwave flux into the layer (work)", units = "W/m^2", namespace = ns),
         # shortwave adding-method work arrays, the fields of ShortwaveColumnScratch; all with the
         # interface length so that the seven column views share one type (the struct has one
         # array-type parameter), the layer ones use the first nlayers entries
@@ -289,12 +290,13 @@ Base.@propagate_inbounds function ecckd_longwave!(ij, vars, fluxes, longwave, at
 
     # NumericalRadiation's streaming clear-sky solver, the same sweeps that
     # radiative_fluxes!(…, CloudlessLongwave(), …) runs per g point, called once for all g
-    # points with two caller-owned work vectors so that nothing is allocated. No downward
+    # points with three caller-owned work vectors so that nothing is allocated. No downward
     # flux at the top, no longwave surface reflection (surface albedo zero).
     layer_optics = ColumnLayerOptics(longwave.optical_depth, longwave.source_top, longwave.source_bottom)
     streaming_longwave_fluxes!(fluxes.longwave_up, fluxes.longwave_down, layer_optics, emission,
                                zero(NF), zero(NF), weights, length(weights), nlayers,
-                               column(W.longwave_transmittance, ij), column(W.longwave_source_up, ij))
+                               column(W.longwave_transmittance, ij), column(W.longwave_source_up, ij),
+                               column(W.longwave_downwelling, ij))
 
     vars.parameterizations.outgoing_longwave[ij] = fluxes.longwave_up[1]
     vars.parameterizations.surface_longwave_down[ij] = fluxes.longwave_down[nlayers + 1]
