@@ -44,7 +44,7 @@ package extension that is active as soon as both packages are loaded:
   scheme's parameters.
 
 Both are NumericalRadiation's own scheme types, used like any other SpeedyWeather scheme; the
-extension adds constructors from a `SpectralGrid`. Add NumericalRadiation (version 0.2 or
+extension adds constructors from a `SpectralGrid`. Add NumericalRadiation (version 0.3 or
 later) with `Pkg.add("NumericalRadiation")`:
 
 ```julia
