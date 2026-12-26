@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- NumericalRadiation extension for NumericalRadiation 0.3: a third work vector for the streaming longwave solver [#PRNUM](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/PRNUM)
+- NumericalRadiation extension for NumericalRadiation 0.3: a third work vector for the streaming longwave solver [#1504](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1504)
 - Update GitHub Actions setup-python from 5 to 7 [#1497](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1497)
 - Bump GitHub Actions checkout from 4 to 7 [#1496](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1496)
 - `SeasonalSeaIceClimatology(spectral_grid)`: prescribed sea ice concentration from the monthly climatology `sea_ice.nc` of SpeedyWeatherAssets [#1495](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1495)
