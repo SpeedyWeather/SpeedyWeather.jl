@@ -85,7 +85,7 @@ of the one-band pair at T31 with 8 layers, and further gases of an ecCKD model a
 `SimpleSpectralRadiation` is a clear and cloudy-sky scheme for longwave and shortwave radiation that resolves
 the spectrum, but describes the absorption by gases with a few analytic functions of wavenumber
 ([Williams2026](@citet)) instead of tabulated data. It is a translation of
-[python_SSM](https://github.com/AndrewILWilliams/python_SSM) and computes both streams in one model component, which replaces
+[python_SSM](https://github.com/AndrewILWilliams/python_SSM), which takes the shortwave H₂O approximation from Roemer et al 2026 [https://www.nature.com/articles/s41612-025-01144-3] and computes both longwave and shortwave in one model component, which replaces
 the default [`Radiation`](@ref). It is never used by default
 
 ```@example radiation
@@ -114,10 +114,10 @@ u_{continuum} = m_{H_2O} \frac{e}{e_s(T_{ref})} \exp(\sigma(T_{ref} - T))
 
 with ``p_{ref} = 500~hPa``, ``T_{ref} = 260~K``, ``\sigma = 0.02~K^{-1}`` and vapor pressure ``e``. The optical depth of the layer is
 the sum of ``\kappa u`` over the absorbers. Longwave radiation is absorbed by water vapor and CO₂ (which follows the [Greenhouse gases](@ref)),
-shortwave radiation by water vapor only. **There is no ozone**, so the stratosphere is too cold, and there is no shortwave absorption by CO₂.
+shortwave radiation by water vapor only. **There is no ozone** (this could be fixed with the addition of another 'triangle'), so the stratosphere is too cold, and there is no shortwave absorption by CO₂.
 
 By default fluxes are computed at 41 wavenumbers in each of longwave and shortwave. They are spaced inversely proportional to the slope of the
-logarithm of the optical depth of a reference column, so that they are dense on the flanks of absorption bands. The cost is proportional to
+logarithm of the optical depth of a reference column (computed once at initialization), so that they are dense on the flanks of absorption bands. The cost is proportional to
 `number_of_wavenumbers`. The spectroscopic parameters are options too, e.g. for a wider CO₂ band given as (strength, centre, width)
 
 ```@example radiation
@@ -131,26 +131,24 @@ The wavenumbers depend on the spectroscopy. To compare two spectroscopies on the
 
 ### Radiative transfer
 
-- Longwave: no scattering, one angle with diffusivity factor 1.64, exact for a source that is linear in optical depth within each layer.
+- Longwave: no scattering, diffusivity factor of 1.64 (required by the two‐stream approximation), assume source that is linear in optical depth within each layer to get an exact solution for each layer.
 - Shortwave: Rayleigh scattering and delta-Eddington scaled clouds, two-stream solution of every layer following [MeadorWeaver1980](@citet) and
-  the adding method of [ShonkHogan2008](@citet).
+  the adding method of [ShonkHogan2008](@citet). This is similar to the solution method of RTE-RRTMGP [https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2019MS001621].
 
 Air temperature at the interfaces between layers is interpolated linearly in the logarithm of pressure, and extrapolated to the surface.
 
-### Clouds in the Simple Spectral Model
+### `DiagnosticClouds` in the Simple Spectral Model
 
-Clouds are diagnosed once and act on both longwave and shortwave. Any of the cloud schemes of the shortwave radiation can be used, by default
-`DiagnosticClouds`. They provide cloud cover, cloud top and base, and *prescribe* the albedo of clouds, but not how much water they
+**NOTE:** `DiagnosticClouds` does not solve for cloud condensate, which is required for radiative transfer. Hence, we approximate the cloud condensate using cloud albedo, cloud top, and cloud base.
+
+`DiagnosticClouds` provides cloud cover, cloud top and base, and *prescribes* the albedo of clouds, but not how much water they
 contain. The water path is therefore chosen such that a cloud reflects this albedo ``A`` for diffuse radiation
 
 ```math
 W = \frac{4A}{3(1 - A)(1 - g)k}
 ```
 
-with asymmetry factor ``g = 0.85`` and extinction ``k = 100~m^2/kg``. For the default albedo of 0.43 this is ``W = 0.067~kg/m^2``. The water is distributed
-over the layers from cloud top to cloud base in proportion to their mass, and also absorbs in the longwave. Stratocumulus clouds are in the layer below the cloud base and cover
-some of the area that is left by other clouds. Radiation is solved for the clear, cloudy and stratocumulus part of a grid cell
-separately and averaged by their area. Clouds are switched off with
+with asymmetry factor ``g = 0.85`` and extinction ``k = 100~m^2/kg``. For the default albedo of 0.43 this is ``W = 0.067~kg/m^2``. The water is distributed over the layers from cloud top to cloud base in proportion to their mass, and also absorbs in the longwave. Stratocumulus clouds are in the layer below the cloud base and cover some of the area that is left by other clouds. Radiation is solved for the clear, cloudy and stratocumulus part of a grid cell separately and averaged by their area. Clouds are switched off with
 
 ```@example radiation
 radiation = SimpleSpectralRadiation(spectral_grid, clouds = NoClouds(spectral_grid))
@@ -161,8 +159,7 @@ which is also needed in the `PrimitiveDryModel`.
 
 ### Update interval
 
-The scheme is more expensive than the default, in particular on CPU: calculated on every time step, a `PrimitiveWetModel` at T64 with 8 layers takes about 12x
-as long as with the default radiation on CPU, and about 3x on GPU (Apple M4). It therefore calculates radiation only once every hour (rounded to a multiple of the time step)
+The scheme is more expensive than the default, so radiation is calculated only once every hour (rounded to a multiple of the time step)
 and uses the last heating rates and surface fluxes in between. Change this with
 `update_interval`, e.g. `SimpleSpectralRadiation(spectral_grid, update_interval = Hour(3))` or `Second(0)` for every time step.
 
