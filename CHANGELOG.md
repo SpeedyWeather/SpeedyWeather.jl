@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `SpongeDrag` and `LinearDrag` initialize on GPU (no scalar indexing of `σ_full`) [#1505](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1505)
 - Update GitHub Actions setup-python from 5 to 7 [#1497](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1497)
 - Bump GitHub Actions checkout from 4 to 7 [#1496](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1496)
 - `SeasonalSeaIceClimatology(spectral_grid)`: prescribed sea ice concentration from the monthly climatology `sea_ice.nc` of SpeedyWeatherAssets [#1495](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1495)

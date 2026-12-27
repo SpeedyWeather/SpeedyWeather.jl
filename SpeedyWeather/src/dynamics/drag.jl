@@ -42,7 +42,8 @@ function initialize!(drag::LinearDrag, model::PrimitiveEquation)
     kf = 1 / Second(time_scale).value
 
     # drag only below σb, lin increasing to kf at σ=1
-    @. drag_coefs = kf * max(0, (sigma.(1:nlayers, coord) - σb) / (1 - σb))
+    σ = Array(coord.σ_full)[1:nlayers]      # on the CPU: no scalar indexing of a GPU array
+    copyto!(drag_coefs, @. kf * max(0, (σ - σb) / (1 - σb)))
     return nothing
 end
 
@@ -254,8 +255,8 @@ function initialize!(drag::SpongeDrag, model::PrimitiveEquation)
     (; nlayers) = model.geometry
     coord = model.geometry.vertical_coordinates
     r = 1 / Second(time_scale).value
-    σ = sigma.(1:nlayers, coord)
-    drag_coefs .= r .* sinpi.(max.(0, (σ_sponge .- σ) ./ σ_sponge) ./ 2) .^ 2
+    σ = Array(coord.σ_full)[1:nlayers]      # on the CPU: no scalar indexing of a GPU array
+    copyto!(drag_coefs, r .* sinpi.(max.(0, (σ_sponge .- σ) ./ σ_sponge) ./ 2) .^ 2)
     return nothing
 end
 
