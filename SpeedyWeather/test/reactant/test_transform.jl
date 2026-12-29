@@ -123,6 +123,46 @@ end
     end
 end
 
+# The quadrature is recomputed on the host when a transform is traced (the zonal-mean shift of the truncated DFT),
+# so the ring weights have to reach all layouts
+@testset "SpectralTransform on Reactant with ring weights, $layout" for (layout, keywords) in pairs(
+        (default = (;), bands = (; dft_bands = 3, legendre_bands = 3), dense = (; dft_bands = 0, legendre_bands = 0))
+    )
+    arch = ReactantDevice()
+    nlayers = 2
+    relative_error(a, b) = maximum(abs, Array(a) - Array(b)) / maximum(abs, Array(b))
+    quadrature = RingWeightsQuadrature()
+    spectral_grid = SpectralGrid(; architecture = arch, truncation = TRUNCATION, nlayers, Grid = HEALPixGrid)
+    spectral_grid_cpu = SpectralGrid(; truncation = TRUNCATION, nlayers, Grid = HEALPixGrid)
+    S = SpectralTransform(spectral_grid; quadrature, keywords...)
+    S_cpu = SpectralTransform(spectral_grid_cpu; quadrature)
+
+    # offset so that the zonal mean, which the shift adds back with the weights, is large
+    field_cpu = rand(Float32, spectral_grid_cpu.grid, nlayers) .+ 100
+    coeffs_cpu = transform(field_cpu, S_cpu)
+    field_back_cpu = transform(coeffs_cpu, S_cpu; unscale_coslat = true)
+
+    # outside of compilation
+    field = on_architecture(arch, field_cpu)
+    coeffs = transform(field, S)
+    field_back = transform(coeffs, S; unscale_coslat = true)
+    @test relative_error(coeffs.data, coeffs_cpu.data) < 1.0e-5
+    @test relative_error(field_back.data, field_back_cpu.data) < 1.0e-5
+
+    # compiled
+    coeffs2 = zeros(ComplexF32, spectral_grid.spectrum, nlayers)
+    field2 = zeros(Float32, spectral_grid.grid, nlayers)
+    function ring_weights_roundtrip!(coeffs, field_out, field_in, S)
+        transform!(coeffs, field_in, S)
+        transform!(field_out, coeffs, S; unscale_coslat = true)
+        return nothing
+    end
+    compiled_roundtrip! = @compile compile_options = SpeedyWeather.reactant_compile_options() ring_weights_roundtrip!(coeffs2, field2, field, S)
+    compiled_roundtrip!(coeffs2, field2, field, S)
+    @test relative_error(coeffs2.data, coeffs_cpu.data) < 1.0e-5
+    @test relative_error(field2.data, field_back_cpu.data) < 1.0e-5
+end
+
 # The Fourier transform as truncated DFT (the Fourier transform on Reactant) against FFTs, for correctness and
 # precision: its matrices and the traced Fourier stages ring by ring against the Fourier transform of the CPU
 # SpectralTransform (FFTW), and the whole transform against the CPU SpectralTransform in Float64 (agrees to
