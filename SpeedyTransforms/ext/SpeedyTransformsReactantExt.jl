@@ -314,7 +314,7 @@ constants for the add-back of the zonal-mean shift (`S.dft_shift`), computed fro
 is traced (`S.solid_angles` is a device array then)."""
 function dft_shift_weights(S::ReactantSpectralTransform)
     (; nlat_half) = S.grid
-    return eltype(S).(RingGrids.get_solid_angles(nonparametric_type(S.grid), nlat_half))
+    return eltype(S).(RingGrids.get_solid_angles(S.quadrature, nonparametric_type(S.grid), nlat_half))
 end
 
 # =====================================================================================

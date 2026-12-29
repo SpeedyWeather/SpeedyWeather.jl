@@ -34,6 +34,10 @@ export SpectralTransform,
 
 export MatrixSpectralTransform
 
+# QUADRATURE
+export GridQuadrature,
+    RingWeightsQuadrature
+
 # ALIASING
 export get_nlat_half
 
@@ -66,6 +70,7 @@ include("legendre_shortcuts.jl")
 include("scratch_memory.jl")
 include("gradient_arrays.jl")
 include("array_utils.jl")
+include("quadrature.jl")
 include("spectral_transform.jl")
 include("matrix_transform.jl")
 include("fourier.jl")

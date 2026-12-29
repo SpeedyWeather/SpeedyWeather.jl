@@ -153,6 +153,11 @@ struct SpectralTransform{
     # here: the kernels read the points again, the extension takes what it needs from the grid when it traces
     # the transform); unused with FFTs.
     dft_shift::Bool
+
+    # QUADRATURE of `solid_angles`, see `AbstractQuadrature`. Stored because the Reactant extension recomputes the
+    # weights on the host when it traces a transform. Not a type parameter, for a shorter type name (see
+    # test/type_name_length.jl); only read when constructing or tracing a transform, never in a kernel.
+    quadrature::AbstractQuadrature
 end
 
 # eltype of a transform is the number format used within
@@ -253,7 +258,9 @@ Generator function for a SpectralTransform struct. With `NF` the number format,
 necessary constants for the spetral transform. Also plans the Fourier transforms, retrieves the colatitudes,
 and preallocates the Legendre polynomials and quadrature weights. With `dft_bands > 0` (and always on
 Reactant) the Fourier transform is a truncated DFT; `dft_shift = true`, the default, makes its zonal mean
-as accurate as an FFT's (see the struct)."""
+as accurate as an FFT's (see the struct). `quadrature` is the [`AbstractQuadrature`](@ref) over the latitude
+rings of the forward Legendre transform, e.g. [`RingWeightsQuadrature`](@ref) for the HEALPix grids, whose
+equal-area weights do not integrate the Legendre polynomials exactly."""
 function SpectralTransform(
         spectrum::AbstractSpectrum,                     # Spectral truncation
         grid::AbstractGrid;                             # grid used and resolution, e.g. FullGaussianGrid
@@ -266,6 +273,7 @@ function SpectralTransform(
         legendre_bands::Integer = default_legendre_bands(spectrum.architecture, spectrum),              # bands of orders of the Legendre transform as batched matrix products, 0: without bands
         full_precision::Bool = true,            # matrix products in the highest precision instead of the default of the device (Reactant only)
         dft_shift::Bool = true,                 # per-ring shift before the truncated DFT for an accurate zonal mean (unused with FFTs)
+        quadrature::AbstractQuadrature = GridQuadrature(),     # quadrature over the latitude rings
     )
     (dft_bands < 0 || legendre_bands < 0) &&
         throw(ArgumentError("dft_bands = $dft_bands and legendre_bands = $legendre_bands can't be negative."))
@@ -338,7 +346,7 @@ function SpectralTransform(
     # w_j the quadrature weights that approximate the integration over latitudes φ
     # and sum up to 2 over all latitudes as ∫cos(φ)dφ = 2 over -π/2...π/2.
     # 2π/N_j is the longitude every one of the N_j grid points on ring j covers
-    solid_angles = get_solid_angles(grid)
+    solid_angles = get_solid_angles(quadrature, nonparametric_type(grid), nlat_half)
 
     # FOURIER TRANSFORM AS TRUNCATED DFT ON REACTANT, see the struct fields, empty elsewhere
     # (and with the DFT in bands of latitude rings, which has its own matrices)
@@ -493,6 +501,7 @@ function SpectralTransform(
         legendre_band_matrices_,
         full_precision,
         dft_shift,
+        quadrature,
     )
 end
 

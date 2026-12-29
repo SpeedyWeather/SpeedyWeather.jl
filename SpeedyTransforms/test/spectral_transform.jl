@@ -820,3 +820,59 @@ end
     @test SpeedyTransforms.clear_fourier_graph_cache!(gc = false) === nothing
     @test isempty(SpeedyTransforms.GRAPH_CACHES)
 end
+
+@testset "Transform: ring weights on HEALPix grids" begin
+    spectrum = Spectrum(32)
+    nlat_half = 48
+    alms = randn(LowerTriangularMatrix{ComplexF64}, spectrum)
+    for l in 1:spectrum.lmax            # zonal harmonics are real
+        alms[l, 1] = real(alms[l, 1])
+    end
+
+    roundtrip_error(S) = maximum(abs, transform(transform(alms, S), S) .- alms)
+
+    @testset for (Grid, FullGrid) in ((HEALPixGrid, FullHEALPixGrid), (OctaHEALPixGrid, FullOctaHEALPixGrid))
+        grid = Grid(nlat_half)
+        S = SpectralTransform(spectrum, grid; NF = Float64)
+        S_grid = SpectralTransform(spectrum, grid; NF = Float64, quadrature = GridQuadrature())
+        S_ring = SpectralTransform(spectrum, grid; NF = Float64, quadrature = RingWeightsQuadrature())
+
+        @test S.solid_angles == S_grid.solid_angles == RingGrids.get_solid_angles(grid)
+        @test roundtrip_error(S_ring) < roundtrip_error(S) / 5
+
+        # the full grid has the same latitudes and therefore the same ring weights
+        S_full = SpectralTransform(spectrum, FullGrid(nlat_half); NF = Float64, quadrature = RingWeightsQuadrature())
+        @test S_full.solid_angles .* RingGrids.get_nlons(FullGrid, nlat_half) ≈
+            S_ring.solid_angles .* RingGrids.get_nlons(Grid, nlat_half)
+
+        S_degree = SpectralTransform(spectrum, grid; NF = Float64, quadrature = RingWeightsQuadrature(degree = 20))
+        @test S_degree.solid_angles ≈
+            RingGrids.ring_weights(Grid, nlat_half; degree = 20) .* (2π ./ RingGrids.get_nlons(Grid, nlat_half))
+    end
+
+    @test_throws ArgumentError SpectralTransform(spectrum, FullGaussianGrid(48); quadrature = RingWeightsQuadrature())
+end
+
+@testset "Transform: quadrature error of the zonal mean with ring weights" begin
+    # largest singular value of the difference between the identity and Legendre synthesis followed by
+    # analysis at order m = 0, one degree per layer
+    function zonal_quadrature_error(S)
+        (; lmax) = S.spectrum
+        alms = zeros(ComplexF64, S.spectrum, lmax)
+        for l in 1:lmax
+            alms[l, l] = 1
+        end
+        roundtrip = transform(transform(alms, S), S)
+        return opnorm(roundtrip.data[1:lmax, :] - alms.data[1:lmax, :])
+    end
+
+    @testset for Grid in (HEALPixGrid, OctaHEALPixGrid)
+        @testset for truncation in (8, 16, 32, 64, 128)
+            spectrum = Spectrum(truncation)
+            grid = Grid(SpeedyTransforms.get_nlat_half(truncation, 3))
+            S = SpectralTransform(spectrum, grid; NF = Float64)
+            S_ring = SpectralTransform(spectrum, grid; NF = Float64, quadrature = RingWeightsQuadrature())
+            @test zonal_quadrature_error(S_ring) < zonal_quadrature_error(S) / 3
+        end
+    end
+end

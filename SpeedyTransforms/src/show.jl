@@ -73,6 +73,9 @@ function Base.show(io::IO, S::SpectralTransform{NF, AR, AT}) where {NF, AR, AT}
         println(io, styled"├ {info:Fourier}:      truncated DFT$bands_str$shift_str, matrices $dft_size_str")
     end
     println(io, styled"├ {info:Legendre}:     Polynomials $polysize_str, shortcut: $(short_name(S.LegendreShortcut))")
+    if !(S.quadrature isa GridQuadrature)
+        println(io, styled"├ {info:Quadrature}:   $(S.quadrature)")
+    end
     # precision of the matrix products of the transform, only used on Reactant
     if architecture isa ReactantDevice
         precision_str = S.full_precision ? "full" : "default of the device"
