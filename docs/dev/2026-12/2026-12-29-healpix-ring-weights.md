@@ -86,7 +86,7 @@ Its plan `2026-09-04-polar-ring-truncation.md` attributes the failure to the few
 Neither pull request reports a ten-year run on a padded grid.
 
 The ten-year runs in this plan do not contradict these results, because they used another model setup, in which the equal-area weights did not give NaN or Inf either.
-Whether the weights proposed here prevent the failure of the default model is open, see the ten-year runs under "Testing and verification".
+In one run of the default model with the current version, the weights proposed here did not fail within ten years, see "Results with the default model".
 
 ## Background
 
@@ -181,7 +181,22 @@ Both are means over the last five years.
 - Polar noise increased over years 2 to 10 by more than twice the standard error of its linear trend in four of the six corrected runs, at most by 0.14 ± 0.03 m/s per year (`HEALPixGrid(192)`), and in neither Gaussian run.
   Many quantities were tested on single runs, so chance is not excluded.
 
-The scripts and data of these runs are not part of this repository.
+### Results with the default model
+
+Default `PrimitiveWetModel` with 8 layers at T128, Float32 on GPU, from 2000-01-01 over ten years, one run per configuration, with the trial version.
+Extremes are from daily samples; polar noise and high-degree share are defined as above.
+
+| grid | weights | NaN or Inf | max wind [m/s] | temperature [K] | polar noise [m/s] | high-degree share |
+| --- | --- | --- | --- | --- | --- | --- |
+| `FullGaussianGrid(96)` | Gaussian | none in 10 years | 97.8 | 166 to 310 | 7.60 | 0.00116 |
+| `HEALPixGrid(128)` | equal-area | day 5 | | | | |
+| `HEALPixGrid(128)` | corrected | none in 10 years | 96.3 | 159 to 310 | 7.74 | 0.00131 |
+
+- Two repeats with equal-area weights on another GPU gave NaN or Inf on day 13.
+  The failure after 5.4 years that #1240 reports for this configuration was therefore not reproduced; the model version differs.
+- The annual mean of the mass-weighted mean of ``u \cos\phi`` stays between 6.0 and 6.4 m/s from the second year on with corrected weights, and between 5.9 and 6.3 m/s on the Gaussian grid.
+
+The scripts and data of all these runs are not part of this repository.
 
 ## Summary of changes
 
@@ -244,7 +259,8 @@ The weights are computed once, in `Float64` on the host, when the `SpectralTrans
 The exception is the Fourier transform with one dense matrix (`dft_bands = 0`) and `dft_shift = true`.
 There, `dft_shift_weights` in the Reactant extension recomputes the weights while the transform is traced, once per compilation, because `solid_angles` is a device array by then.
 The QR decomposition then runs inside the traced function.
-It should only see plain arrays and end up as a constant, but Reactant intercepts some function calls during tracing, and whether it leaves this LAPACK call alone is not confirmed.
+It should only see plain arrays and end up as a constant.
+Reactant intercepts some function calls during tracing, but the test below passes for the dense layout, so this does not affect the QR decomposition.
 With the equal-area weights this was no concern, as they only need simple arithmetic.
 
 - Test: `SpeedyWeather/test/reactant/test_transform.jl` compares `RingWeightsQuadrature()` with the CPU for the default, banded, and dense layouts, compiled and not compiled.
@@ -278,7 +294,7 @@ Unit tests:
   - `ArgumentError` for a degree that is too high.
 - `SpeedyTransforms/test/spectral_transform.jl` (adapted from the trial testset):
   - The default has the same solid angles as before.
-  - The round-trip error with `RingWeightsQuadrature()` is less than a fifth of that with equal-area weights at T32 and `nlat_half` = 48.
+  - The quadrature error at ``m = 0`` with `RingWeightsQuadrature()` is at rounding error at T32 and `nlat_half` = 48, where all products are integrated exactly.
   - The quadrature error at ``m = 0`` is less than a third of that with equal-area weights at T8, T16, T32, T64, and T128, at `dealiasing = 3`.
     T256 and T512 are left to the verification below to keep the unit tests short.
   - The option `degree` is passed on, and Gaussian grids throw an `ArgumentError`.
@@ -287,6 +303,7 @@ Unit tests:
 
 Test suites to run: RingGrids and SpeedyTransforms (CPU), the transform tests on CUDA, Reactant, and the Enzyme tests of the transform.
 Of these, the trial version only passed `spectral_transform.jl`, `matrix_transform.jl`, and `diffusion_stencil.jl`, plus a comparison of GPU and CPU at T32; Reactant and Enzyme were not run.
+With the final code, the RingGrids and SpeedyTransforms suites (including Enzyme) and `SpeedyWeather/test/reactant/test_transform.jl` pass, the latter also for the dense layout; CUDA was not run.
 
 Verification with the final code, at T8, T16, T32, T64, T128, T256, and T512:
 
@@ -295,7 +312,7 @@ Verification with the final code, at T8, T16, T32, T64, T128, T256, and T512:
   So far only T32 and T128 were run.
 - Ten years: `OctaHEALPixGrid(128)` at T128, because its lower default degree changes the weights.
   On `HEALPixGrid` the QR solver changes ``w_j/w^0_j`` by at most 4e-16, so the ten-year runs above stay representative.
-- Ten years with the default `PrimitiveWetModel` at T128 with 8 layers, as in #1240: `HEALPixGrid(128)` with equal-area and with corrected weights, and `FullGaussianGrid(96)`, one run each.
+- Done with the trial version: ten years with the default `PrimitiveWetModel` at T128 with 8 layers, as in #1240: `HEALPixGrid(128)` with equal-area and with corrected weights, and `FullGaussianGrid(96)`, one run each.
   They use the trial version, whose weights on `HEALPixGrid` are the same up to 4e-16.
   The runs of #1240 used an older version of the model (SpeedyWeather 0.22.1+DEV), so its equal-area result has to be reproduced first.
   Besides NaN or Inf, compare the mass-weighted mean of ``u \cos\phi``, as #1240 describes an increase in angular momentum before the failure.
