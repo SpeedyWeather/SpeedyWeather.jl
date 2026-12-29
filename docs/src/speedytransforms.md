@@ -546,7 +546,8 @@ f_{lm} = \sum_j \Delta\Omega_j \, P_{lm}(\sin\phi_j) \, \hat{f}_m(\phi_j),
 ```
 
 weighted by the solid angles ``\Delta\Omega_j = 2\pi w_j / N_j``, which combine the quadrature weight ``w_j``
-of the ring with the longitudinal extent ``2\pi / N_j`` of its ``N_j`` grid points. The Legendre polynomials are
+of the ring with the longitudinal extent ``2\pi / N_j`` of its ``N_j`` grid points (see
+[Quadrature weights](@ref quadrature_weights)). The Legendre polynomials are
 symmetric or antisymmetric about the Equator, ``P_{lm}(\sin(-\phi)) = (-1)^{l-m} P_{lm}(\sin\phi)`` (the
 north-south symmetry, see [Synthesis](@ref synthesis)), so that they are only needed on the northern rings
 ``j = 1, \dots, N_\mathrm{lat}/2``, and both directions are split into the even and odd ``l - m``,
@@ -620,6 +621,71 @@ additional scratch memory, proportional to the number of layers:
 | T256       | 51 MB                           | 27 MB (4 bands)       | 68 MB                                  |
 | T512       | 405 MB                          | 213 MB (4 bands)      | 271 MB                                 |
 | T1024      | 3.2 GB                          | 1.4 GB (16 bands)     | 964 MB                                 |
+
+## [Quadrature weights](@id quadrature_weights)
+
+The quadrature weights ``w_j`` in the forward Legendre transform have to integrate the Legendre polynomials over
+the latitude rings,
+
+```math
+\sum_j w_j \, P_l(\sin\phi_j) = 2\delta_{l0}.
+```
+
+The transform integrates products of two polynomials, so for a truncation ``T`` (1-based, highest degree
+``T - 1``) this has to hold for all degrees ``l \leq 2T - 2``. Gaussian weights on Gaussian latitudes satisfy it.
+The equal-area weights of the [HEALPix grid](@ref HEALPixGrid) and the [OctaHEALPix grid](@ref OctaHEALPixGrid)
+satisfy it only approximately, which can cause unphysical winds and temperatures near the poles in
+`PrimitiveWetModel` simulations, or make them unstable.
+
+Optionally, the equal-area weights ``w^0_j`` can be replaced by corrected ring weights
+``w_j = w^0_j (1 + \delta_j)``, where
+
+1. ``\delta_j`` is the same in both hemispheres, so that all odd degrees are exact,
+2. all even degrees ``l = 0, 2, \dots, L`` are exact,
+3. and of all solutions, the one with the smallest ``\sum_j w^0_j \delta_j^2`` is taken.
+
+This formulation was derived for SpeedyWeather and is not taken from a publication. The HEALPix software
+[Gorski2005](@citep) also distributes ring weights; how these compare has not been checked.
+
+The following quadratures are available, all subtypes of `SpeedyTransforms.AbstractQuadrature`
+
+- `GridQuadrature()` (default): the quadrature weights of the grid (`RingGrids.get_quadrature_weights`), which are
+  the equal-area weights for the HEALPix grids.
+- `RingWeightsQuadrature(; degree = nothing)`: the corrected ring weights, only for the HEALPix and OctaHEALPix
+  grids and their full counterparts. `degree` is the maximum degree ``L`` integrated exactly. With `nothing` it is
+  ``1.75`` `nlat_half` on the HEALPix and ``1.6`` `nlat_half` on the OctaHEALPix grids, rounded down to an even degree.
+  A much larger degree yields very large and negative weights, or none at all, and throws an `ArgumentError`.
+
+A quadrature is passed on as the keyword argument `quadrature` to `SpectralTransform` (or
+`MatrixSpectralTransform`), which can then be used in a model
+
+```@example speedytransforms6
+using SpeedyWeather, SpeedyWeather.SpeedyTransforms
+
+spectral_grid = SpectralGrid(truncation=32, Grid=HEALPixGrid, dealiasing=3)
+spectral_transform = SpectralTransform(spectral_grid, quadrature=RingWeightsQuadrature())
+model = PrimitiveWetModel(spectral_grid; spectral_transform)
+nothing # hide
+```
+
+With the default degree all products are exact (``L \geq 2T - 2``) from a `dealiasing` of about 3.6 on the
+`HEALPixGrid` and 4 on the `OctaHEALPixGrid`. With `dealiasing = 3` the highest degrees therefore remain
+approximate. The weights also only correct the integration over latitude, not the aliasing from the few grid
+points on the rings close to the poles. Models with these weights have not been tested with `dealiasing` below 3.
+
+New quadratures are defined by a subtype of `AbstractQuadrature` and a method of
+`RingGrids.get_quadrature_weights` that returns one weight per latitude ring, pole to pole, such that the weights
+sum up to 2. For example, the equal-area weights (the default on the HEALPix grids) as a quadrature of their own
+
+```@example speedytransforms6
+struct EqualAreaQuadrature <: SpeedyTransforms.AbstractQuadrature end
+
+RingGrids.get_quadrature_weights(::EqualAreaQuadrature, Grid::Type{<:AbstractGrid}, nlat_half::Integer) =
+    RingGrids.equal_area_weights(Grid, nlat_half)
+
+spectral_transform = SpectralTransform(spectral_grid, quadrature=EqualAreaQuadrature())
+nothing # hide
+```
 
 ## [Truncated discrete Fourier transform](@id truncated_dft)
 

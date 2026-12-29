@@ -390,6 +390,12 @@ number of longitude points is constant here)
 The modulo function comes in as there is an alternating longitudinal offset from the prime meridian (see [Implemented grids](@ref)).
 For the southern hemisphere the grid point locations can be obtained by mirror symmetry.
 
+!!! note "Quadrature on the HEALPix grid is not exact"
+    The equal-area weights of this grid do not integrate the Legendre polynomials exactly, which can cause
+    unphysical winds and temperatures near the poles in `PrimitiveWetModel` simulations, or make them unstable.
+    Optionally, use corrected weights with `SpectralTransform(spectral_grid, quadrature=RingWeightsQuadrature())`, see
+    [Quadrature weights](@ref quadrature_weights).
+
 ### Grid cell boundaries
 
 The cell boundaries are obtained by setting ``i = k + 1/2`` or ``i = k + 1/2 + j`` (half indices) into the
@@ -440,6 +446,12 @@ The longitudes with in-ring- index ``i = 1, ..., 4j`` are
 \phi = \frac{\pi}{2j}(i - \tfrac{1}{2})
 ```
 and again, the southern hemisphere grid points are obtained by symmetry.
+
+!!! note "Quadrature on the OctaHEALPix grid is not exact"
+    The equal-area weights of this grid do not integrate the Legendre polynomials exactly, which can cause
+    unphysical winds and temperatures near the poles in `PrimitiveWetModel` simulations, or make them unstable.
+    Optionally, use corrected weights with `SpectralTransform(spectral_grid, quadrature=RingWeightsQuadrature())`, see
+    [Quadrature weights](@ref quadrature_weights).
 
 ### Grid cell boundaries
 

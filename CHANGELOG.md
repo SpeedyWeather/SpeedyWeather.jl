@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Optional corrected quadrature weights for the spectral transform on HEALPix and OctaHEALPix grids, `SpectralTransform(spectral_grid, quadrature = RingWeightsQuadrature())`, against unphysical winds and temperatures near the poles; the default `GridQuadrature()` is unchanged. New quadratures are subtypes of `AbstractQuadrature`
 - Update GitHub Actions setup-python from 5 to 7 [#1497](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1497)
 - Bump GitHub Actions checkout from 4 to 7 [#1496](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1496)
 - `SeasonalSeaIceClimatology(spectral_grid)`: prescribed sea ice concentration from the monthly climatology `sea_ice.nc` of SpeedyWeatherAssets [#1495](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1495)
