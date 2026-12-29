@@ -2,6 +2,7 @@ using SpeedyTransforms
 using RingGrids
 using LowerTriangularArrays
 using JET
+using LinearAlgebra: opnorm
 using Test
 
 include("spectral_transform.jl")

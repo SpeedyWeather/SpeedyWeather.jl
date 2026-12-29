@@ -109,6 +109,21 @@ end
     end
 end
 
+@testset "MatrixSpectralTransform: Agreement with SpectralTransform, ring weights" begin
+    @testset for Grid in (HEALPixGrid, OctaHEALPixGrid)
+        spectrum = Spectrum(32)
+        grid = Grid(SpeedyTransforms.get_nlat_half(32))
+        quadrature = RingWeightsQuadrature()
+        S = SpectralTransform(spectrum, grid; NF = Float64, quadrature)
+        M = MatrixSpectralTransform(spectrum, grid; NF = Float64, quadrature)
+
+        field = randn(Float64, grid)
+        @test transform(field, M) ≈ transform(field, S)
+        spec = randn(ComplexF64, spectrum)
+        @test transform(spec, M) ≈ transform(spec, S)
+    end
+end
+
 @testset "MatrixSpectralTransform: wide batches and views" begin
     NF = Float32
     spectrum = Spectrum(32)

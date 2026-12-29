@@ -61,6 +61,7 @@ function MatrixSpectralTransform(
         nlayers::Integer = DEFAULT_NLAYERS,                                             # number of layers in the vertical (for scratch memory size)
         LegendreShortcut::Type{<:AbstractLegendreShortcut} = LegendreShortcutLinear,    # shorten Legendre loop over order m
         transform_batch = nothing,                                                      # accepted+ignored: MatrixSpectralTransform has no FFT plans to multiplex
+        quadrature::AbstractQuadrature = GridQuadrature(),                              # quadrature over the latitude rings, see SpectralTransform
     )
     (; architecture) = spectrum                       # 1-based spectral truncation order and degree
 
@@ -75,7 +76,7 @@ function MatrixSpectralTransform(
     # Create another SpectralTransform to calculate the transform matrices from (do this on the CPU)
     spectrum_cpu = on_architecture(CPU(), spectrum)
     grid_cpu = on_architecture(CPU(), grid)
-    S = SpectralTransform(spectrum_cpu, grid_cpu; NF, nlayers, LegendreShortcut)
+    S = SpectralTransform(spectrum_cpu, grid_cpu; NF, nlayers, LegendreShortcut, quadrature)
 
     npoints = get_npoints(grid)
     nharmonics = LowerTriangularArrays.nonzeros(spectrum)

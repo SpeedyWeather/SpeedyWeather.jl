@@ -101,6 +101,7 @@ using SpeedyTransforms
 
 export SpeedyTransforms, SpectralTransform
 export MatrixSpectralTransform
+export GridQuadrature, RingWeightsQuadrature
 export transform, transform!
 export curl, divergence, curl!, divergence!
 export ∇, ∇², ∇⁻², ∇!, ∇²!, ∇⁻²!

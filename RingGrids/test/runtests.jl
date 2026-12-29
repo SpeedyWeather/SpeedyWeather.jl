@@ -15,6 +15,7 @@ include("asset_cache.jl")
 include("get_asset.jl")
 include("copy_unmasked.jl")
 include("diffusion_stencil.jl")
+include("quadrature_weights.jl")
 
 # must be last due to using CairoMakie and GeoMakie
 # which export rotate! too
