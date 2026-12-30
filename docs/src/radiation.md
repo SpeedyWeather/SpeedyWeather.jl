@@ -80,6 +80,95 @@ of the one-band pair at T31 with 8 layers, and further gases of an ecCKD model a
 !!! warning "Work in progress"
     NumericalRadiation is still in an early stage and not yet fully validated.
 
+## Simple Spectral Model
+
+`SimpleSpectralRadiation` is a clear and cloudy-sky scheme for longwave and shortwave radiation that resolves
+the spectrum, but describes the absorption by gases with a few analytic functions of wavenumber
+([Williams2026](@citet)) instead of tabulated data. It is a translation of
+[python_SSM](https://github.com/AndrewILWilliams/python_SSM), which takes the shortwave H₂O approximation from Roemer et al 2026 [https://www.nature.com/articles/s41612-025-01144-3] and computes both longwave and shortwave in one model component, which replaces
+the default [`Radiation`](@ref). It is never used by default
+
+```@example radiation
+spectral_grid = SpectralGrid(truncation=32, nlayers=8)
+radiation = SimpleSpectralRadiation(spectral_grid)
+model = PrimitiveWetModel(spectral_grid; radiation)
+model.radiation
+```
+
+### Absorption
+
+The mass absorption coefficients of lines are sums of exponentials in wavenumber ``\nu``, the water vapor continuum is constant
+within wavenumber ranges
+
+```math
+\kappa(\nu) = \sum_i \kappa_i \exp\left(-\frac{|\nu - \nu_i|}{l_i}\right)
+```
+
+A layer of pressure thickness ``\Delta p`` contains the mass ``m = r \Delta p / g`` of an absorber with mixing ratio ``r``.
+To account for pressure broadening, and for the self broadening and temperature dependence of the continuum, it is scaled to
+
+```math
+u_{lines} = m \frac{p}{p_{ref}}, \quad
+u_{continuum} = m_{H_2O} \frac{e}{e_s(T_{ref})} \exp(\sigma(T_{ref} - T))
+```
+
+with ``p_{ref} = 500~hPa``, ``T_{ref} = 260~K``, ``\sigma = 0.02~K^{-1}`` and vapor pressure ``e``. The optical depth of the layer is
+the sum of ``\kappa u`` over the absorbers. Longwave radiation is absorbed by water vapor and CO₂ (which follows the [Greenhouse gases](@ref)),
+shortwave radiation by water vapor only. **There is no ozone** (this could be fixed with the addition of another 'triangle'), so the stratosphere is too cold, and there is no shortwave absorption by CO₂.
+
+By default fluxes are computed at 31 wavenumbers in the longwave and 21 in the shortwave. They are spaced inversely proportional to the slope of the
+logarithm of the optical depth of a reference column (computed once at initialization), so that they are dense on the flanks of absorption bands. The cost is proportional to
+`number_of_wavenumbers_longwave` and `number_of_wavenumbers_shortwave`. The spectroscopic parameters are options too, e.g. for a wider CO₂ band given as (strength, centre, width)
+
+```@example radiation
+spectroscopy = SimpleSpectralSpectroscopy(longwave_co2 = [(110, 667, 14)])
+radiation = SimpleSpectralRadiation(spectral_grid; spectroscopy, number_of_wavenumbers_longwave = 41)
+nothing # hide
+```
+
+The wavenumbers depend on the spectroscopy. To compare two spectroscopies on the same wavenumbers pass on a `WavenumberGrid` as
+`wavenumbers` to `SimpleSpectralLongwave` and `SimpleSpectralShortwave`.
+
+### Radiative transfer
+
+- Longwave: no scattering, diffusivity factor of 1.64 (required by the two‐stream approximation), assume source that is linear in optical depth within each layer to get an exact solution for each layer.
+- Shortwave: Rayleigh scattering and delta-Eddington scaled clouds, two-stream solution of every layer following [MeadorWeaver1980](@citet) and
+  the adding method of [ShonkHogan2008](@citet). This is similar to the solution method of RTE-RRTMGP [https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2019MS001621].
+
+Air temperature at the interfaces between layers is interpolated linearly in the logarithm of pressure, and extrapolated to the surface.
+
+### Clouds in the Simple Spectral Model
+
+Clouds are **off by default** (`clouds = NoClouds(spectral_grid)`), so that radiation is clear-sky in both longwave and shortwave.
+A planet without clouds reflects much less sunlight. With an interactive ocean expect a warmer climate, unless this is
+compensated for, e.g. with a higher surface albedo. Clouds are switched on with
+
+```@example radiation
+radiation = SimpleSpectralRadiation(spectral_grid, clouds = DiagnosticClouds(spectral_grid))
+nothing # hide
+```
+
+which needs humidity and is therefore not available in the `PrimitiveDryModel`. Clouds only absorb and emit in the longwave, and scatter and absorb in the shortwave.
+Their optical properties are the same at every wavenumber and for liquid and ice, see `SimpleSpectralCloudOptics`.
+
+**NOTE:** `DiagnosticClouds` does not solve for cloud condensate, which is required for radiative transfer. Hence, we approximate the cloud condensate using cloud albedo, cloud top, and cloud base.
+This requires several ad hoc choices and the resulting cloud radiative effects should be treated with caution.
+
+`DiagnosticClouds` provides cloud cover, cloud top and base, and *prescribes* the albedo of clouds, but not how much water they
+contain. The water path is therefore chosen such that a cloud reflects this albedo ``A`` for diffuse radiation
+
+```math
+W = \frac{4A}{3(1 - A)(1 - g)k}
+```
+
+with asymmetry factor ``g = 0.85`` and extinction ``k = 100~m^2/kg``. For the default albedo of 0.43 this is ``W = 0.067~kg/m^2``. The water is distributed over the layers from cloud top to cloud base in proportion to their mass, and also absorbs in the longwave. Stratocumulus clouds are in the layer below the cloud base and cover some of the area that is left by other clouds. Radiation is solved for the clear, cloudy and stratocumulus part of a grid cell separately and averaged by their area.
+
+### Update interval
+
+The scheme is more expensive than the default, so radiation is calculated only once every hour (rounded to a multiple of the time step)
+and uses the last heating rates and surface fluxes in between. Change this with
+`update_interval`, e.g. `SimpleSpectralRadiation(spectral_grid, update_interval = Hour(3))` or `Second(0)` for every time step.
+
 ## Longwave radiation implementations
 
 Currently implemented is
@@ -724,5 +813,5 @@ depth is `dry_absorption` by default. Use `greenhouse_gases = (;)` or `nothing` 
 
 !!! warning "Only some radiation schemes are CO2-aware"
     The default `ByrneOGormanLongwaveTransmissivity` uses `greenhouse_gases.co2`: its dry optical
-    depth grows logarithmically with CO2. `FriersonLongwaveTransmissivity` and the shortwave schemes
+    depth grows logarithmically with CO2. `SimpleSpectralRadiation` uses it in its longwave. `FriersonLongwaveTransmissivity` and the shortwave schemes
     do not use it, so with them, changing CO2 has no effect on the radiative fluxes.

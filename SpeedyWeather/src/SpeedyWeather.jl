@@ -6,6 +6,7 @@ using SpeedyWeatherInternals.Utils: TYPEDSIGNATURES
 using StyledStrings
 
 # NUMERICS
+import FastGaussQuadrature
 import Primes
 import Random
 import LinearAlgebra: LinearAlgebra, Diagonal
@@ -211,6 +212,11 @@ include("parameterizations/radiation/longwave_radiation.jl")
 include("parameterizations/radiation/longwave_transmissivity.jl")
 include("parameterizations/radiation/radiation.jl")
 include("parameterizations/radiation/greenhouse_gases.jl")
+include("parameterizations/radiation/simple_spectral/spectroscopy.jl")
+include("parameterizations/radiation/simple_spectral/clouds.jl")
+include("parameterizations/radiation/simple_spectral/longwave.jl")
+include("parameterizations/radiation/simple_spectral/shortwave.jl")
+include("parameterizations/radiation/simple_spectral/radiation.jl")
 include("parameterizations/stochastic_physics.jl")
 
 # OCEAN AND LAND
