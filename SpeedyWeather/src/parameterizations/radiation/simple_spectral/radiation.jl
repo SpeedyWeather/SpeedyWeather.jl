@@ -1,7 +1,7 @@
 export SimpleSpectralRadiation
 
 """Simple Spectral Model (SSM) of longwave and shortwave radiation, with clouds shared by both. Gas absorption is
-described by a few analytic functions of wavenumber (Williams, 2026) which are evaluated at (by default) 41 longwave and 41
+described by a few analytic functions of wavenumber (Williams, 2026) which are evaluated at (by default) 31 longwave and 21
 shortwave wavenumbers, for the water vapor and CO₂ of the model. Translated from
 [python_SSM](https://github.com/AndrewILWilliams/python_SSM). There is no ozone and
 no shortwave absorption by CO₂. Used as `PrimitiveWetModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid))`,
@@ -45,15 +45,16 @@ end
 Adapt.@adapt_structure SimpleSpectralRadiation
 
 """$(TYPEDSIGNATURES)
-Simple Spectral Model with gas absorption from `spectroscopy`, evaluated at `number_of_wavenumbers` in each of longwave and
-shortwave. For a dry model use `clouds = NoClouds(spectral_grid)`. When passing on `longwave` or `shortwave`
+Simple Spectral Model with gas absorption from `spectroscopy`, evaluated at `number_of_wavenumbers_longwave`
+and `number_of_wavenumbers_shortwave`. For a dry model use `clouds = NoClouds(spectral_grid)`. When passing on `longwave` or `shortwave`
 explicitly, construct them with the same `spectroscopy`."""
 function SimpleSpectralRadiation(
         SG::SpectralGrid;
         spectroscopy::SimpleSpectralSpectroscopy = SimpleSpectralSpectroscopy(),
-        number_of_wavenumbers::Integer = 41,
-        longwave = SimpleSpectralLongwave(SG; spectroscopy, number_of_wavenumbers),
-        shortwave = SimpleSpectralShortwave(SG; spectroscopy, number_of_wavenumbers),
+        number_of_wavenumbers_longwave::Integer = 31,
+        number_of_wavenumbers_shortwave::Integer = 21,
+        longwave = SimpleSpectralLongwave(SG; spectroscopy, number_of_wavenumbers = number_of_wavenumbers_longwave),
+        shortwave = SimpleSpectralShortwave(SG; spectroscopy, number_of_wavenumbers = number_of_wavenumbers_shortwave),
         clouds = DiagnosticClouds(SG),
         cloud_optics = SimpleSpectralCloudOptics(SG),
         kwargs...

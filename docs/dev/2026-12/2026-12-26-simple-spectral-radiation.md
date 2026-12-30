@@ -22,6 +22,11 @@ Base revision: 791bda80eb997a94c6fbd82be1f055091b81138f
 
 - `update_interval = Hour(1)`, heating rates are stored and applied on every time step.
 
+> Make the default wavenumber = 31 for longwave and = 21 for shortwave
+
+- Separate options `number_of_wavenumbers_longwave` and `number_of_wavenumbers_shortwave`. The global means and timings below, and the comparison
+  with python_SSM, are with 41 wavenumbers in each.
+
 This plan was written alongside the implementation, not before it. It has not been signed off by a human.
 
 ## Problem description

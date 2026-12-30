@@ -48,7 +48,7 @@ wavenumber instead of its integral over the interval. Other keyword arguments ar
 function SimpleSpectralLongwave(
         SG::SpectralGrid;
         spectroscopy::SimpleSpectralSpectroscopy = SimpleSpectralSpectroscopy(),
-        number_of_wavenumbers::Integer = 41,
+        number_of_wavenumbers::Integer = 31,
         wavenumbers::WavenumberGrid = longwave_wavenumbers(number_of_wavenumbers, spectroscopy),
         integrate_planck::Bool = true,
         table_temperature_min = 100,

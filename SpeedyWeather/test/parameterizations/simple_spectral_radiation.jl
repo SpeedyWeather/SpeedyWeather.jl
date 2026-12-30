@@ -55,7 +55,7 @@ function simple_spectral_column(NF; cos_zenith = 0.5, cloud_cover = 0, stratocum
 end
 
 @testset "SimpleSpectralRadiation: reproduces python_SSM" begin
-    # fluxes [W/m²] and heating rates [K/day] calculated with python_SSM (commit 19adaac)
+    # fluxes [W/m²] and heating rates [K/day] calculated with python_SSM (commit 19adaac) at 41 + 41 wavenumbers
     references = (
         (; cloud_cover = 0, stratocumulus_cover = 0) => (
             [271.802, 329.092, 399.614, 114.756, 541.403, 54.1403],
@@ -67,7 +67,9 @@ end
         ),
     )
     @testset for NF in (Float32, Float64), (clouds, (fluxes, heating)) in references
-        fluxes_julia, heating_julia, vars, model = simple_spectral_column(NF; clouds...)
+        fluxes_julia, heating_julia, vars, model = simple_spectral_column(
+            NF; clouds..., number_of_wavenumbers_longwave = 41, number_of_wavenumbers_shortwave = 41,
+        )
         @test eltype(fluxes_julia) == NF
         @test fluxes_julia ≈ fluxes atol = 3.0e-3
         @test heating_julia ≈ heating atol = 5.0e-4
@@ -146,8 +148,12 @@ end
 
     # number of wavenumbers, and options are passed on
     spectral_grid = SpectralGrid(truncation = 5, nlayers = 8)
-    radiation = SimpleSpectralRadiation(spectral_grid, number_of_wavenumbers = 11)
-    @test length(radiation.longwave.wavenumber) == length(radiation.shortwave.wavenumber) == 11
+    radiation = SimpleSpectralRadiation(spectral_grid)
+    @test length(radiation.longwave.wavenumber) == length(SimpleSpectralLongwave(spectral_grid).wavenumber) == 31
+    @test length(radiation.shortwave.wavenumber) == length(SimpleSpectralShortwave(spectral_grid).wavenumber) == 21
+    radiation = SimpleSpectralRadiation(spectral_grid, number_of_wavenumbers_longwave = 11, number_of_wavenumbers_shortwave = 7)
+    @test length(radiation.longwave.wavenumber) == 11
+    @test length(radiation.shortwave.wavenumber) == 7
     @test sum(radiation.shortwave.solar_fraction) ≈ 1
 
     # without the continuum the atmosphere is more transparent, on the same wavenumbers

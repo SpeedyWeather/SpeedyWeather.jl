@@ -116,13 +116,13 @@ with ``p_{ref} = 500~hPa``, ``T_{ref} = 260~K``, ``\sigma = 0.02~K^{-1}`` and va
 the sum of ``\kappa u`` over the absorbers. Longwave radiation is absorbed by water vapor and CO₂ (which follows the [Greenhouse gases](@ref)),
 shortwave radiation by water vapor only. **There is no ozone** (this could be fixed with the addition of another 'triangle'), so the stratosphere is too cold, and there is no shortwave absorption by CO₂.
 
-By default fluxes are computed at 41 wavenumbers in each of longwave and shortwave. They are spaced inversely proportional to the slope of the
+By default fluxes are computed at 31 wavenumbers in the longwave and 21 in the shortwave. They are spaced inversely proportional to the slope of the
 logarithm of the optical depth of a reference column (computed once at initialization), so that they are dense on the flanks of absorption bands. The cost is proportional to
-`number_of_wavenumbers`. The spectroscopic parameters are options too, e.g. for a wider CO₂ band given as (strength, centre, width)
+`number_of_wavenumbers_longwave` and `number_of_wavenumbers_shortwave`. The spectroscopic parameters are options too, e.g. for a wider CO₂ band given as (strength, centre, width)
 
 ```@example radiation
 spectroscopy = SimpleSpectralSpectroscopy(longwave_co2 = [(110, 667, 14)])
-radiation = SimpleSpectralRadiation(spectral_grid; spectroscopy, number_of_wavenumbers = 21)
+radiation = SimpleSpectralRadiation(spectral_grid; spectroscopy, number_of_wavenumbers_longwave = 41)
 nothing # hide
 ```
 

@@ -29,7 +29,7 @@ of its integral over the interval."""
 function SimpleSpectralShortwave(
         SG::SpectralGrid;
         spectroscopy::SimpleSpectralSpectroscopy = SimpleSpectralSpectroscopy(),
-        number_of_wavenumbers::Integer = 41,
+        number_of_wavenumbers::Integer = 21,
         wavenumbers::WavenumberGrid = shortwave_wavenumbers(number_of_wavenumbers, spectroscopy),
         integrate_planck::Bool = true,
     )
