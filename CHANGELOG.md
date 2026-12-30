@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `SimpleSpectralRadiation(spectral_grid)`: optional longwave and shortwave radiation with shared clouds, using the Simple Spectral Modeling approach. Gas absorption by water vapor and CO₂ from analytic functions of wavenumber, calculated once every hour (`update_interval`) [#NNN](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/NNN)
+- `SimpleSpectralRadiation(spectral_grid)`: optional longwave and shortwave radiation, clear-sky by default with optional clouds in both, using the Simple Spectral Modeling approach. Gas absorption by water vapor and CO₂ from analytic functions of wavenumber, calculated once every hour (`update_interval`) [#1513](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1513)
 - Update GitHub Actions setup-python from 5 to 7 [#1497](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1497)
 - Bump GitHub Actions checkout from 4 to 7 [#1496](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1496)
 - `SeasonalSeaIceClimatology(spectral_grid)`: prescribed sea ice concentration from the monthly climatology `sea_ice.nc` of SpeedyWeatherAssets [#1495](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1495)

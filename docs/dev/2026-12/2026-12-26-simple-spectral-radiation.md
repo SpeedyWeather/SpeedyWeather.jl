@@ -27,6 +27,11 @@ Base revision: 791bda80eb997a94c6fbd82be1f055091b81138f
 - Separate options `number_of_wavenumbers_longwave` and `number_of_wavenumbers_shortwave`. The global means and timings below, and the comparison
   with python_SSM, are with 41 wavenumbers in each.
 
+> Make NoClouds the default, update the docs and tests to match
+
+- Clear-sky by default, because coupling `DiagnosticClouds` needs ad hoc choices, see Clouds below. `clouds = DiagnosticClouds(spectral_grid)` switches
+  clouds on. The global means and timings below for "SSM" are with `DiagnosticClouds`.
+
 This plan was written alongside the implementation, not before it. It has not been signed off by a human.
 
 ## Problem description

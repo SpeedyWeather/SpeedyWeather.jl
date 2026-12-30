@@ -1,6 +1,6 @@
 export SimpleSpectralRadiation
 
-"""Simple Spectral Model (SSM) of longwave and shortwave radiation, with clouds shared by both. Gas absorption is
+"""Simple Spectral Model (SSM) of longwave and shortwave radiation, with optional clouds shared by both. Gas absorption is
 described by a few analytic functions of wavenumber (Williams, 2026) which are evaluated at (by default) 31 longwave and 21
 shortwave wavenumbers, for the water vapor and CO₂ of the model. Translated from
 [python_SSM](https://github.com/AndrewILWilliams/python_SSM). There is no ozone and
@@ -13,7 +13,7 @@ replacing the default [`Radiation`](@ref). Fields are $(TYPEDFIELDS)"""
     "[OPTION] Shortwave coefficients"
     @component shortwave::S
 
-    "[OPTION] Cloud scheme, `<: AbstractShortwaveClouds`"
+    "[OPTION] Cloud scheme, `<: AbstractShortwaveClouds`, `NoClouds` by default"
     @component clouds::C
 
     "[OPTION] Optical properties of clouds"
@@ -46,7 +46,8 @@ Adapt.@adapt_structure SimpleSpectralRadiation
 
 """$(TYPEDSIGNATURES)
 Simple Spectral Model with gas absorption from `spectroscopy`, evaluated at `number_of_wavenumbers_longwave`
-and `number_of_wavenumbers_shortwave`. For a dry model use `clouds = NoClouds(spectral_grid)`. When passing on `longwave` or `shortwave`
+and `number_of_wavenumbers_shortwave`. Clouds are off by default, use
+`clouds = DiagnosticClouds(spectral_grid)` to include them (not in dry models), see [`cloud_regions`](@ref) for the assumptions this needs. When passing on `longwave` or `shortwave`
 explicitly, construct them with the same `spectroscopy`."""
 function SimpleSpectralRadiation(
         SG::SpectralGrid;
@@ -55,7 +56,7 @@ function SimpleSpectralRadiation(
         number_of_wavenumbers_shortwave::Integer = 21,
         longwave = SimpleSpectralLongwave(SG; spectroscopy, number_of_wavenumbers = number_of_wavenumbers_longwave),
         shortwave = SimpleSpectralShortwave(SG; spectroscopy, number_of_wavenumbers = number_of_wavenumbers_shortwave),
-        clouds = DiagnosticClouds(SG),
+        clouds = NoClouds(SG),
         cloud_optics = SimpleSpectralCloudOptics(SG),
         kwargs...
     )

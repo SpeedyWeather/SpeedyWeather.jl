@@ -137,9 +137,22 @@ The wavenumbers depend on the spectroscopy. To compare two spectroscopies on the
 
 Air temperature at the interfaces between layers is interpolated linearly in the logarithm of pressure, and extrapolated to the surface.
 
-### `DiagnosticClouds` in the Simple Spectral Model
+### Clouds in the Simple Spectral Model
+
+Clouds are **off by default** (`clouds = NoClouds(spectral_grid)`), so that radiation is clear-sky in both longwave and shortwave.
+A planet without clouds reflects much less sunlight. With an interactive ocean expect a warmer climate, unless this is
+compensated for, e.g. with a higher surface albedo. Clouds are switched on with
+
+```@example radiation
+radiation = SimpleSpectralRadiation(spectral_grid, clouds = DiagnosticClouds(spectral_grid))
+nothing # hide
+```
+
+which needs humidity and is therefore not available in the `PrimitiveDryModel`. Clouds only absorb and emit in the longwave, and scatter and absorb in the shortwave.
+Their optical properties are the same at every wavenumber and for liquid and ice, see `SimpleSpectralCloudOptics`.
 
 **NOTE:** `DiagnosticClouds` does not solve for cloud condensate, which is required for radiative transfer. Hence, we approximate the cloud condensate using cloud albedo, cloud top, and cloud base.
+This requires several ad hoc choices and the resulting cloud radiative effects should be treated with caution.
 
 `DiagnosticClouds` provides cloud cover, cloud top and base, and *prescribes* the albedo of clouds, but not how much water they
 contain. The water path is therefore chosen such that a cloud reflects this albedo ``A`` for diffuse radiation
@@ -148,14 +161,7 @@ contain. The water path is therefore chosen such that a cloud reflects this albe
 W = \frac{4A}{3(1 - A)(1 - g)k}
 ```
 
-with asymmetry factor ``g = 0.85`` and extinction ``k = 100~m^2/kg``. For the default albedo of 0.43 this is ``W = 0.067~kg/m^2``. The water is distributed over the layers from cloud top to cloud base in proportion to their mass, and also absorbs in the longwave. Stratocumulus clouds are in the layer below the cloud base and cover some of the area that is left by other clouds. Radiation is solved for the clear, cloudy and stratocumulus part of a grid cell separately and averaged by their area. Clouds are switched off with
-
-```@example radiation
-radiation = SimpleSpectralRadiation(spectral_grid, clouds = NoClouds(spectral_grid))
-nothing # hide
-```
-
-which is also needed in the `PrimitiveDryModel`.
+with asymmetry factor ``g = 0.85`` and extinction ``k = 100~m^2/kg``. For the default albedo of 0.43 this is ``W = 0.067~kg/m^2``. The water is distributed over the layers from cloud top to cloud base in proportion to their mass, and also absorbs in the longwave. Stratocumulus clouds are in the layer below the cloud base and cover some of the area that is left by other clouds. Radiation is solved for the clear, cloudy and stratocumulus part of a grid cell separately and averaged by their area.
 
 ### Update interval
 

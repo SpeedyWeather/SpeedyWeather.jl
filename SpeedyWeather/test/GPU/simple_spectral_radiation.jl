@@ -2,7 +2,7 @@
     # the same model state on CPU and GPU, one call of the radiation for all columns
     function simple_spectral_radiation(arch)
         spectral_grid = SpectralGrid(truncation = 32, nlayers = 8, architecture = arch)
-        radiation = SimpleSpectralRadiation(spectral_grid)
+        radiation = SimpleSpectralRadiation(spectral_grid, clouds = DiagnosticClouds(spectral_grid))
         # rain rate and geopotential are zero, clouds are diagnosed from humidity
         model = PrimitiveWetModel(spectral_grid; radiation, parameterizations = (:radiation,))
         initialize!(model.radiation, model)

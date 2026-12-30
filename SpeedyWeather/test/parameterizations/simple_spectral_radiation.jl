@@ -168,6 +168,7 @@ end
     spectral_grid = SpectralGrid(truncation = 16, nlayers = 8)
     radiation = SimpleSpectralRadiation(spectral_grid)
     @test radiation.update_interval == Hour(1)
+    @test radiation.clouds isa NoClouds             # clear-sky by default
     model = PrimitiveWetModel(spectral_grid; radiation, parameterizations = (:radiation,))
     vars = initialize!(model).variables
     vars.parameterizations.surface_pressure .= 1.0e5
@@ -204,9 +205,9 @@ end
 @testset "SimpleSpectralRadiation: in models" begin
     spectral_grid = SpectralGrid(truncation = 16, nlayers = 8)
     models = (
-        PrimitiveWetModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid)),
         PrimitiveWetModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid), greenhouse_gases = nothing),
-        PrimitiveDryModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid, clouds = NoClouds(spectral_grid))),
+        PrimitiveWetModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid, clouds = DiagnosticClouds(spectral_grid))),
+        PrimitiveDryModel(spectral_grid; radiation = SimpleSpectralRadiation(spectral_grid)),
     )
     @testset for model in models
         simulation = initialize!(model)
